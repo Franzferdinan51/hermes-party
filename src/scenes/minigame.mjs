@@ -240,8 +240,9 @@ export class MinigameScene {
       text(g, this.mg.title, 320, 124, {size: 22, color: C.navy, align: 'center', shadow: null})
       text(g, KIND_LABEL[this.mg.kind] ?? this.mg.kind, 320, 142, {size: 10, color: '#5C5CC8', align: 'center', shadow: null})
       g.font = 'bold 12px "Mona Sans","Helvetica Neue",Arial,sans-serif'
-      const lines = wrap(g, this.mg.rules, 360)
-      lines.slice(0, 4).forEach((line, i) => text(g, line, 320, 168 + i * 16, {size: 12, color: ink, align: 'center', shadow: null}))
+      // 300 px keeps every rules line inside the centre parchment of the HD-2D intro background
+      const lines = wrap(g, this.mg.rules, 300)
+      lines.slice(0, 5).forEach((line, i) => text(g, line, 320, 162 + i * 15, {size: 12, color: ink, align: 'center', shadow: null}))
       text(g, 'Controls', 320, 240, {size: 10, color: '#5C5CC8', align: 'center', shadow: null})
       g.font = 'normal 10px "Mona Sans","Helvetica Neue",Arial,sans-serif'
       wrap(g, this.mg.controls, 360).slice(0, 2).forEach((line, i) => text(g, line, 320, 254 + i * 13, {size: 10, weight: 'normal', color: ink, align: 'center', shadow: null}))
