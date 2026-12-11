@@ -352,7 +352,8 @@ export default {
         drawCards(g);
         if (flow.playing && flow.time - lastWaveT < 0.5 && waves <= 2) text(g, 'GET OFF THE RED!', 320, 76, { size: 14, align: 'center', color: RED.glow });
         fx.drawOverlay(g);
-        drawCountdown(g, flow, 'Stay off RED tiles!   A = shove rivals in');
+        // hint in the gap between the status HUD and the tile floor: mid-floor it covered P3/P4 (round-3 re-verify)
+        drawCountdown(g, flow, 'Stay off RED tiles!   A = shove rivals in', 55);
         if (carding) fx.drawFinishCard(g, flow.st.result, players);
       },
       dispose() {},

@@ -147,7 +147,8 @@ export function drawTopBar(g, title, fx, flow) {
 }
 
 // 3-2-1-GO plus a one-line goal hint (readable in 1 s) during the countdown.
-export function drawCountdown(g, flow, hint) {
+// hintY: top of the 30 px hint strip; a game passes a band free of characters (default sits mid-low).
+export function drawCountdown(g, flow, hint, hintY = 236) {
   const st = flow.st;
   let label = null, k = 0;
   if (st.phase === 'count') {
@@ -158,7 +159,7 @@ export function drawCountdown(g, flow, hint) {
   if (!label) return;
   if (st.phase === 'count') {
     g.globalAlpha = 0.35; rect(g, 0, 28, 640, 332, PAL.deep); g.globalAlpha = 1;
-    if (hint) { panel(g, 120, 236, 400, 30, PAL.navy, PAL.peri); text(g, hint, 320, 257, { size: 14, align: 'center' }); }
+    if (hint) { panel(g, 120, hintY, 400, 30, PAL.navy, PAL.peri); text(g, hint, 320, hintY + 21, { size: 14, align: 'center' }); }
   }
   const size = Math.round(64 - Math.min(1, k * 3) * 16);
   text(g, label, 320, 200, { size, align: 'center', color: label === 'GO!' ? PAL.white : PAL.peri, shadow: 4, shadowColor: PAL.navy });
