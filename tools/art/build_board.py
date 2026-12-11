@@ -17,11 +17,11 @@ SCALE = 4
 W, H = 1280, 720
 
 # Walkway palette (Hermes navy / periwinkle slate). check_art.py reads WALK_COLORS.
-OUTLINE = (13, 13, 36)       # #0D0D24
+OUTLINE = (40, 40, 92)       # navy outline (daytime board: cream marble path, khope 2026-12-11)
 EDGE = (133, 133, 249)       # #8585F9 periwinkle rim
-STONE = (92, 92, 150)
-STONE_HI = (112, 112, 172)
-JOINT = (66, 66, 116)
+STONE = (224, 218, 204)
+STONE_HI = (242, 238, 228)
+JOINT = (186, 176, 160)
 WALK_COLORS = [EDGE, STONE, STONE_HI, JOINT]
 HALF = 7      # stone half-width in low-res px (15 px wide = 60 world px, fits 48 px tiles)
 RIM = 1       # periwinkle rim
