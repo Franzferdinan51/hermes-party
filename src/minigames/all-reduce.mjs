@@ -312,6 +312,7 @@ export default {
         fx.drawOverlay(g);
         drawFlow(g, W, H, flow, 'ALL-REDUCE', 'Press the SAME key as your partner within 0.25 s. Climb to the top!', {
           sec: 1.5,
+          y: 208, lineH: 20,   // ends at 258, clear of the climbers' tags (top ~269)
           lines: [
             { s: 'Press the SAME key as your partner within 0.25 s', color: PAL.white },
             { s: teams.map((tm) => 'TEAM ' + tm.label + ': ' + tm.members.map((m) => seatLabel(m.p)).join('+')).join('   vs   '), color: PAL.peri },

@@ -306,7 +306,8 @@ export function drawHud(g, title, fx, flow) {
 }
 
 // 3-2-1-GO plus a one-line goal hint during the countdown (goal readable in 1 s).
-export function drawCountdown(g, flow, hint, hintY = 236) {
+// numX: x of the big 3-2-1/GO! label, for games whose characters stand on the centre line.
+export function drawCountdown(g, flow, hint, hintY = 236, numX = 320) {
   const st = flow.st;
   let label = null, k = 0;
   if (st.phase === 'count') {
@@ -320,7 +321,7 @@ export function drawCountdown(g, flow, hint, hintY = 236) {
     if (hint) { panel(g, 90, hintY, 460, 30, PAL.navy, PAL.peri); text(g, hint, 320, hintY + 21, { size: 13, align: 'center' }); }
   }
   const size = Math.round(64 - Math.min(1, k * 3) * 16);
-  text(g, label, 320, 200, { size, align: 'center', color: label === 'GO!' ? PAL.white : PAL.peri, shadow: 4, shadowColor: PAL.navy });
+  text(g, label, numX, 200, { size, align: 'center', color: label === 'GO!' ? PAL.white : PAL.peri, shadow: 4, shadowColor: PAL.navy });
 }
 
 // Juice finish card (winner 2x jumping, losers slumped, confetti, FINISH! banner sweeping to the top) plus the game's

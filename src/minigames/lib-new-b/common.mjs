@@ -193,9 +193,10 @@ export function drawFlow(g, W, H, flow, title, hint, banner) {
     const n = Math.max(1, Math.ceil(flow.countSec - flow.t - 1e-9));
     text(g, title, W / 2, H / 2 - 58, { size: 22, color: PAL.peri });
     if (banner && flow.t < banner.sec) {
-      const L = banner.lines, h = 10 + L.length * 22;
-      panel(g, W / 2 - 240, H / 2 + 34, 480, h, PAL.navy, PAL.white);
-      L.forEach((ln, i) => text(g, ln.s, W / 2, H / 2 + 34 + 16 + i * 22, { size: 15, color: ln.color || PAL.white }));
+      // banner.y / banner.lineH (optional): place the panel in a band free of characters and tags
+      const L = banner.lines, lh = banner.lineH || 22, by = banner.y != null ? banner.y : H / 2 + 34, h = 10 + L.length * lh;
+      panel(g, W / 2 - 240, by, 480, h, PAL.navy, PAL.white);
+      L.forEach((ln, i) => text(g, ln.s, W / 2, by + 5 + lh / 2 + i * lh, { size: 15, color: ln.color || PAL.white }));
     } else text(g, hint, W / 2, H / 2 + 48, { size: 12, color: PAL.white });
     text(g, String(n), W / 2, H / 2, { size: 52, mono: true, color: PAL.white, shadowColor: PAL.blue });
   } else if (flow.phase === 'play' && flow.playT < 0.6) {

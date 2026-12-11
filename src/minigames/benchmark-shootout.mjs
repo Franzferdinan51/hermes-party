@@ -267,7 +267,7 @@ export default {
         drawJuiceFlow(g, W, H, flow, fx, ctx.players, 'BENCHMARK SHOOTOUT', 'Press A to stop your bar ON or just before the TARGET. 3 rounds.', [
           { s: 'A: stop your bar as close to the TARGET as you dare', color: PAL.white },
           { s: 'Past it = OVERFIT (50 error). Round 3 counts x2', color: PAL.red },
-        ]);
+        ], { x: 120, w: 500, y: 300, lineH: 20, size: 13 });   // bottom band, right of the lane tags: covers no one
       },
       dispose() {},
     };

@@ -289,7 +289,8 @@ export default {
         if (flow.playing && flow.timeLeft <= 5) text(g, 'THROTTLE SPEEDS UP!', 320, 50, { size: 14, align: 'center', color: PAL.white, shadowColor: THR_COL });
       }
       drawHud(g, 'Rate Limit Dash', fx, flow);
-      drawCountdown(g, flow, 'A = jump orange 429   Up/Down = dodge red   Outrun the THROTTLE', 58);
+      // hint right under the HUD (above P1's tag and crown), count on the empty road ahead of the pack
+      drawCountdown(g, flow, 'A = jump orange 429   Up/Down = dodge red   Outrun the THROTTLE', 30, 470);
       drawFinish(g, fx, flow, players, S.map((s) => `P${seatOf(s.p) + 1}: ${s.out ? 'out' : Math.floor(s.d / 10) + 'm'}`).join('    '));
     }
 
