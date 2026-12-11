@@ -1,6 +1,7 @@
-import { outlineSprite } from '../lib-fx/juice.mjs';
+import { outlineSprite, createJuice, JUICE } from '../lib-fx/juice.mjs';
 // Shared helpers for mini-b minigames (jailbreak-dodge, gpu-heist, pair-programming,
 // benchmark-shootout). Pure: no globals, no timers; all time comes from update(dt).
+export { JUICE };
 
 export const PAL = {
   bg: '#191930', deep: '#0D0D24', text: '#E6E6EF', white: '#FAFAFF',
@@ -234,3 +235,105 @@ export function rankBy(players, score, asc = false) {
 }
 
 export function names(ps) { return ps.map((p) => p.name || ('P' + (seatOf(p) + 1))).join(' & '); }
+
+// ---------- round 3: juice kit, HD-2D background, finish card ----------
+// Juice kit for a mini-b game. The kit makes its one ctx.rng() call here, so create it before any other rng use.
+// ctx.juice === false disables every cosmetic (results must not change: the sim runs on the raw play dt).
+export function makeJuice(ctx) { return createJuice(ctx, { enabled: ctx.juice !== false }); }
+
+/** C1: true when ctx.bg is a drawable image (null/missing/failed load -> procedural fallback). */
+export function hasBg(ctx) { return !!(ctx && usable(ctx.bg)); }
+
+/** C1: draw ctx.bg at (0,0) as the backdrop, else run the procedural fallback. Draw-only. */
+export function drawBg(g, ctx, W, H, fallback) {
+  if (hasBg(ctx)) { g.drawImage(ctx.bg, 0, 0, W, H); return true; }
+  if (fallback) fallback();
+  return false;
+}
+
+/** C2: translucent play-field overlay with a 2 px dark outline (readable on HD-2D art). */
+export function veil(g, x, y, w, h, color, alpha = 0.6, outline = true) {
+  const a = g.globalAlpha;
+  if (outline) { g.globalAlpha = a * 0.85; rect(g, x - 2, y - 2, w + 4, 2, PAL.deep); rect(g, x - 2, y + h, w + 4, 2, PAL.deep);
+    rect(g, x - 2, y, 2, h, PAL.deep); rect(g, x + w, y, 2, h, PAL.deep); }
+  g.globalAlpha = a * alpha; rect(g, x, y, w, h, color);
+  g.globalAlpha = a;
+}
+
+/** Character with feet at (x, y) through the kit (flash, squash, reactions, seat outline). st: {moving, air, t, flip, alpha, h, frame, stars} */
+export function drawActor(g, fx, p, x, y, st = {}) {
+  const fi = st.frame != null ? st.frame : st.air ? 3 : st.moving ? 1 + (Math.floor((st.t || 0) * 8) % 2) : 0;
+  const a = g.globalAlpha;
+  if (st.alpha != null) g.globalAlpha = a * st.alpha;
+  fx.drawSprite(g, p, x, y, { frame: fi, flip: !!st.flip, size: st.h || 48, stars: !!st.stars });
+  g.globalAlpha = a;
+}
+
+// Countdown 3-2-1-GO -> play (playSec, raw dt) -> FINISH! slow-mo (0.6 s raw) -> finish card (1.3 s) -> done.
+// Time left over in the frame that ends the play phase carries into the slow-mo, so the true max is
+// countSec + playSec + 0.6 + 1.3 (+ one frame) and durationSec (D5) holds at any dt.
+export function makeJuiceFlow(ctx, fx, playSec, opts = {}) {
+  const countSec = opts.countSec != null ? opts.countSec : 3;
+  const SLOW = JUICE.SLOWMO.sec, HOLD = JUICE.CARD.hold;
+  let lastBeep = Math.ceil(countSec) + 1, spill = 0;
+  const f = {
+    phase: 'count', t: 0, left: playSec, playSec, countSec, sinceGo: -1, endT: 0, result: null, banner: '',
+    get playing() { return f.phase === 'play'; },
+    get done() { return f.phase === 'done'; },
+    get carding() { return f.phase === 'card' || f.phase === 'done'; },
+    step(dt) {
+      let rest = dt, play = 0;
+      spill = 0;
+      if (f.phase === 'count') {
+        const use = Math.min(rest, countSec - f.t);
+        f.t += use; rest -= use;
+        const n = Math.ceil(countSec - f.t - 1e-9);
+        if (n < lastBeep && n > 0) { lastBeep = n; fx.sfx('menu_move', 'count'); }
+        if (f.t >= countSec - 1e-9) { f.phase = 'play'; f.sinceGo = 0; fx.sfx('start'); }
+      }
+      if (f.phase === 'play' && rest > 0) {
+        const use = Math.min(rest, f.left);
+        f.left -= use; f.sinceGo += use; play = use; rest -= use;
+        if (f.left < 1e-9) { f.left = 0; spill = rest; }
+      } else if (f.phase === 'slow' || f.phase === 'card') f.endT += dt;
+      if (f.phase === 'slow' && f.endT >= SLOW - 1e-9) { f.phase = 'card'; f.endT = Math.max(0, f.endT - SLOW); fx.finish(f.result); }
+      if (f.phase === 'card' && f.endT >= HOLD - 1e-9) f.phase = 'done';
+      return play;
+    },
+    timeUp() { return f.phase === 'play' && f.left <= 0; },
+    finish(result, banner) {
+      if (f.phase !== 'play') return;
+      f.phase = 'slow'; f.endT = spill; f.result = result; f.banner = banner || '';
+      fx.slowmo(); fx.sfx('finish'); fx.shake(JUICE.SHAKE.finish);
+    },
+  };
+  return f;
+}
+
+/** Count (title, 1.5 s role banner, then hint), GO!, FINISH! during slow-mo, then the kit finish card with the
+ *  result line at the top once the FINISH! banner has settled. roles: [{s, color}] */
+export function drawJuiceFlow(g, W, H, flow, fx, players, title, hint, roles) {
+  if (flow.phase === 'count') {
+    const a = g.globalAlpha;
+    g.globalAlpha = a * 0.45; rect(g, 0, 0, W, H, PAL.deep); g.globalAlpha = a;
+    const n = Math.max(1, Math.ceil(flow.countSec - flow.t - 1e-9));
+    text(g, title, W / 2, H / 2 - 58, { size: 22, color: PAL.peri });
+    if (roles && roles.length && flow.t < 1.5) {
+      const h = 10 + roles.length * 22;
+      panel(g, W / 2 - 250, H / 2 + 34, 500, h, PAL.navy, PAL.white);
+      roles.forEach((ln, i) => text(g, ln.s, W / 2, H / 2 + 34 + 16 + i * 22, { size: 14, color: ln.color || PAL.white }));
+    } else if (hint) text(g, hint, W / 2, H / 2 + 48, { size: 12, color: PAL.white });
+    text(g, String(n), W / 2, H / 2, { size: 52, mono: true, color: PAL.white, shadowColor: PAL.blue });
+  } else if (flow.phase === 'play' && flow.sinceGo < 0.6) {
+    text(g, 'GO!', W / 2, H / 2, { size: 52, color: PAL.white, shadowColor: PAL.blue });
+  } else if (flow.phase === 'slow') {
+    text(g, 'FINISH!', W / 2, H / 2 - 30, { size: 44, color: PAL.white, shadowColor: PAL.blue });
+    if (flow.banner) { panel(g, W / 2 - 180, H / 2 + 2, 360, 26, PAL.navy, PAL.peri); text(g, flow.banner, W / 2, H / 2 + 15, { size: 12, color: PAL.white }); }
+  } else if (flow.carding) {
+    fx.drawFinishCard(g, flow.result, players);
+    if (flow.banner && flow.endT >= JUICE.CARD.bannerSec) {
+      panel(g, W / 2 - 190, 44, 380, 24, PAL.navy, PAL.peri);
+      text(g, flow.banner, W / 2, 56, { size: 12, color: PAL.white });
+    }
+  }
+}

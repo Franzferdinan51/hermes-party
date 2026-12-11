@@ -1,5 +1,5 @@
 // Standalone preview runner for mini-b minigames (tools/preview/<id>.html).
-// Query: ?seed=7&speed=1&human=1&t=12&teams=ABBB
+// Query: ?seed=7&speed=1&human=1&t=12&teams=ABBB&bg=0&juice=0
 //   human=1 -> P1 human (WASD + F), t=N -> fast-forward N simulated seconds then run live.
 const LOGINS = ['teknium1', 'jquesnelle', 'notwitcheer', 'alt-glitch'];
 const NAMES = ['Teknium', 'emozilla', 'witcheer', 'alt-glitch'];
@@ -50,8 +50,14 @@ export async function runPreview(mod, defaults = {}) {
   addEventListener('keyup', (e) => { for (let i = 0; i < 4; i++) { const k = KEYMAP[i][e.code]; if (k) held.delete(i + k); } });
   const input = { down: (i, k) => held.has(i + k), pressed: (i, k) => fresh.has(i + k) };
 
+  // C3: the module's own HD-2D background (assets/bg/mg/<id>.png) as ctx.bg; a failed load passes null (C1 fallback).
+  // ?bg=0 previews the procedural fallback.
+  const bgImg = q.get('bg') === '0' ? null : await loadImg(`../../assets/bg/mg/${mod.id}.png`);
+  const bg = bgImg && bgImg.naturalWidth > 0 ? bgImg : null;
+
   const sfxLog = [];
-  const game = mod.create({ width: 640, height: 360, players, input, sfx: (n) => sfxLog.push(n), rng: mulberry32(seed), speed });
+  const game = mod.create({ width: 640, height: 360, players, input, sfx: (n) => sfxLog.push(n), rng: mulberry32(seed), speed, bg,
+    juice: q.get('juice') !== '0' });
 
   function fit() {
     const s = Math.max(1, Math.floor(Math.min(innerWidth / 640, (innerHeight - 30) / 360)));
