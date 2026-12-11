@@ -117,6 +117,29 @@ test('score pops merge within 0.25 s on the same player; size 14 / 18', () => {
   assert.equal(fx.pops.length, 0, 'pops live 0.6 s');
 });
 
+test('R-J1: pop merge window is measured on the raw flow clock, not the hit-stop/slow-mo frozen clock', () => {
+  // verifier repro (qa/fun-verify/repros.mjs `juice`): 0.30 s of game time apart across a 90 ms hit-stop -> two pops
+  const fx = createJuice(makeCtx());
+  fx.pop('p0', '+1', 10, 10); fx.hitStop(JUICE.HITSTOP_MS.ko); fx.update(0.30); fx.pop('p0', '+1', 10, 10);
+  assert.ok(Math.abs(fx.t - 0.3) < 1e-9);
+  assert.deepEqual(fx.pops.map((p) => p.text), ['+1', '+1']);
+  // same thing in 60 Hz steps: the pop animation stays frozen during hit-stop, the merge window does not stretch
+  const fy = createJuice(makeCtx());
+  fy.pop('p0', '+1', 10, 10); fy.hitStop(JUICE.HITSTOP_MS.ko);
+  for (let i = 0; i < 18; i++) fy.update(DT); // 0.30 s raw, 0.21 s sim
+  assert.ok(Math.abs(fy.pops[0].age - (0.30 - 0.09)) < 1e-9, 'pop animation follows sim time');
+  fy.pop('p0', '+1', 10, 10);
+  assert.deepEqual(fy.pops.map((p) => p.text), ['+1', '+1']);
+  // winner slow-mo (x0.3) does not stretch it either
+  const fs = createJuice(makeCtx());
+  fs.slowmo(); fs.pop('p1', '+2', 10, 10); fs.update(0.30); fs.pop('p1', '+2', 10, 10);
+  assert.deepEqual(fs.pops.map((p) => p.text), ['+2', '+2']);
+  // within 0.25 s of raw time they still merge across a hit-stop
+  const fz = createJuice(makeCtx());
+  fz.pop('p0', '+1', 10, 10); fz.hitStop(JUICE.HITSTOP_MS.ko); fz.update(0.20); fz.pop('p0', '+1', 10, 10);
+  assert.deepEqual(fz.pops.map((p) => p.text), ['+2']);
+});
+
 test('last 5 s: tempo x1.25 at timeLeft <= 5, menu_move tick each whole second', () => {
   const ctx = makeCtx();
   const fx = createJuice(ctx);

@@ -12,7 +12,8 @@
 //                               capped at 0.8 s per game, then skipped. Returns the ms actually granted.
 //   fx.flash(playerId)          white silhouette for 2 updates, then a 0.5 s blink at 10 Hz.
 //   fx.pop(playerId, text, x, y, color?, size?)  rising score pop; numeric pops ("+1", "-2") on the same player within
-//                               0.25 s merge into one counter. color defaults to the seat colour.
+//                               0.25 s of RAW flow time (hit-stop/slow-mo do not stretch it) merge into one counter.
+//                               color defaults to the seat colour.
 //   fx.burst(x, y, color, n?)   n (default 6-10) 2x2 particles; elimination = burst(x, y, JUICE.PART.koColor, 20).
 //   fx.squash(playerId, 'land'|'jump')
 //   fx.sfx(name, playerId?)     ctx.sfx with an 80 ms throttle per (name, player); coin_gain gets {rate} pitch steps.
@@ -217,12 +218,13 @@ export function createJuice(ctx, opts = {}) {
       const sized = (v) => size || (Math.abs(v) >= 3 ? P.big : P.small);
       if (NUM.test(s)) {
         const v = parseInt(s, 10);
-        const m = pops.find((p) => p.id === id && p.value !== null && p.age < P.merge);
+        // merge window is measured on the raw flow clock t (not p.age, which freezes in hit-stop / slows in slow-mo)
+        const m = pops.find((p) => p.id === id && p.value !== null && t - p.mergeT < P.merge);
         if (m) {
-          m.value += v; m.text = (m.value > 0 ? '+' : '') + m.value; m.size = sized(m.value); m.age = 0;
+          m.value += v; m.text = (m.value > 0 ? '+' : '') + m.value; m.size = sized(m.value); m.age = 0; m.mergeT = t;
           return;
         }
-        pops.push({ id, text: s, value: v, x, y, color: color || seatColor(byId.get(id)), size: sized(v), age: 0 });
+        pops.push({ id, text: s, value: v, x, y, color: color || seatColor(byId.get(id)), size: sized(v), age: 0, mergeT: t });
         return;
       }
       pops.push({ id, text: s, value: null, x, y, color: color || seatColor(byId.get(id)), size: size || P.small, age: 0 });
