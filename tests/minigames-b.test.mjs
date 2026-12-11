@@ -231,6 +231,48 @@ for (const id of IDS) {
   });
 }
 
+// ---- round 3: juice is cosmetic: ctx.juice === false gives the same result, finish tick and draw has no rng ----
+for (const id of IDS) {
+  const mod = mods[id];
+  test(`${id}: juice on vs off gives the same result over 20 seeds (CPU-only)`, () => {
+    const go = (seed, juice) => {
+      const ctx = { width: 640, height: 360, players: makePlayers(4, TEAMS[KIND[id]]), input: { down: () => false, pressed: () => false },
+        sfx() {}, rng: mulberry32(seed), speed: 1, juice };
+      const game = mod.create(ctx);
+      let res = null, ticks = 0;
+      while (!res && ticks < 3600) { res = game.update(1 / 60); ticks++; }
+      return { res, ticks };
+    };
+    for (let seed = 1; seed <= 20; seed++) {
+      const on = go(seed, true), off = go(seed, false);
+      assert.deepEqual(off.res, on.res, `${id}: seed ${seed} result depends on juice`);
+      assert.equal(off.ticks, on.ticks, `${id}: seed ${seed} finish tick depends on juice`);
+    }
+  });
+}
+
+// ---- C1: ctx.bg is drawn at (0,0) when present and never changes the result ----
+for (const id of IDS) {
+  const mod = mods[id];
+  test(`${id}: ctx.bg drawn as the backdrop, same result with and without it`, () => {
+    const bg = { complete: true, naturalWidth: 640, naturalHeight: 360, width: 640, height: 360 };
+    const go = (withBg) => {
+      let first = null;
+      const g = new Proxy({}, { get: (t, k) => (k in t ? t[k] : k === 'measureText' ? () => ({ width: 10 }) : k === 'drawImage'
+        ? (img, x, y) => { if (first === null) first = { img, x, y }; } : () => {}), set: (t, k, v) => { t[k] = v; return true; } });
+      const ctx = { width: 640, height: 360, players: makePlayers(4, TEAMS[KIND[id]]), input: { down: () => false, pressed: () => false },
+        sfx() {}, rng: mulberry32(9), speed: 1, bg: withBg ? bg : null };
+      const game = mod.create(ctx);
+      let res = null, ticks = 0;
+      while (!res && ticks < 3600) { res = game.update(1 / 60); if (ticks % 10 === 0) game.draw(g); ticks++; }
+      return { res, first };
+    };
+    const a = go(true), b = go(false);
+    assert.deepEqual(a.res, b.res);
+    assert.ok(a.first && a.first.img === bg && a.first.x === 0 && a.first.y === 0, `${id}: ctx.bg is not the first image drawn at (0,0)`);
+  });
+}
+
 // ---- D5: the result arrives at or before durationSec (countdown + play + FINISH hold) ----
 for (const id of IDS) {
   const mod = mods[id];
@@ -327,7 +369,7 @@ test('benchmark-shootout: error, total and place columns stay apart (worst case 
   for (let k = 0; k < 60 * 40 && !res; k++) {
     res = game.update(1 / 60);
     log.length = 0; game.draw(g);
-    const errs = log.filter((e) => /^(MISS |±)\d/.test(e.s));
+    const errs = log.filter((e) => /^(MISS |OVER |±)\d/.test(e.s));
     if (!errs.length) continue;
     sawReveal = true;
     for (const err of errs) {
@@ -336,7 +378,7 @@ test('benchmark-shootout: error, total and place columns stay apart (worst case 
       const total = row.find((e) => /^\d+\.\d$/.test(e.s));
       const place = row.find((e) => /^(1st|2nd|3rd|4th)$/.test(e.s));
       assert.ok(total && total.align === 'right', 'total drawn right-aligned on the same row');
-      const errRight = err.x + Math.max(mono('MISS 99.9', err), mono('±99.9', err));
+      const errRight = err.x + Math.max(mono('MISS 99.9', err), mono('OVER 100', err), mono('±180.0', err));
       const totalLeft = total.x - mono('999.9', total);
       assert.ok(errRight + 4 <= totalLeft, `error ends ${errRight.toFixed(1)} >= total starts ${totalLeft.toFixed(1)}`);
       assert.ok(err.x >= 120 + 360 + 4, 'error starts right of the bar track');
