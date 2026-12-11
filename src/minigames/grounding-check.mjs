@@ -291,7 +291,8 @@ export default {
         if (age < 0 || age >= P.life) continue;
         const [wx, wy] = wellXY(w);
         g.globalAlpha = age > P.life - P.fade ? Math.max(0, (P.life - age) / P.fade) : 1;
-        text(g, 'STOLEN!', wx, Math.round(wy - 58 - P.rise * (age / P.life)), { size: 12, align: 'center', color: PAL.text });
+        // 22 px above the winner's +N pop (which rises from wy - 58) so the two never overlap
+        text(g, 'STOLEN!', wx, Math.round(wy - 80 - P.rise * (age / P.life)), { size: 12, align: 'center', color: PAL.text });
         g.globalAlpha = 1;
       }
     }

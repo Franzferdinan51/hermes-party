@@ -187,6 +187,10 @@ function ticks(inst, rig, count, keys = []) {
     [dx, dy] = dash(['right']); near(dx, 60, 'right dx'); near(dy, 0, 'right dy');
     [dx, dy] = dash(['down', 'left']); near(dx, -42, 'down-left dx'); near(dy, 42, 'down-left dy');
     [dx, dy] = dash([]); near(dx, 60, 'no input -> last facing (right) dx'); near(dy, 0, 'no input dy');
+    // cancelling keys are held input with a zero vector: no dash, never the last-facing fallback
+    [dx, dy] = dash(['up', 'down']); near(dx, 0, 'up+down dx'); near(dy, 0, 'up+down dy');
+    [dx, dy] = dash(['left', 'right']); near(dx, 0, 'left+right dx'); near(dy, 0, 'left+right dy');
+    [dx, dy] = dash(['up', 'left', 'right']); near(dx, 0, 'up+left+right dx'); near(dy, -60, 'up+left+right dy');
   });
 }
 
