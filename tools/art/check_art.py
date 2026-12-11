@@ -24,7 +24,7 @@ SIZES = {
     "assets/ui/logo.png": None,
 }
 for t in ["blue", "red", "star", "item", "friend", "duel", "event", "start"]:
-    SIZES["assets/ui/spaces/%s.png" % t] = (24, 24)
+    SIZES["assets/ui/spaces/%s.png" % t] = (48, 48)
 
 errors = []
 for path, size in SIZES.items():

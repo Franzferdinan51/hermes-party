@@ -114,12 +114,22 @@ def star_pedestal():
     return im
 
 
+def plain_tile(fill, light, dark):
+    # Mario Party DS blue / red space: colour only, no +/- glyph, a small glossy highlight.
+    im, d = disc(fill, light, dark)
+    d.ellipse([7, 5, 12, 8], fill=light)
+    return im
+
+
+TILE_SIZE = 48  # drawn on a 24 px grid, scaled x2 nearest so the pixels stay chunky
+
+
 def spaces():
     out = os.path.join(UI, "spaces")
     os.makedirs(out, exist_ok=True)
     tiles = {
-        "blue": icon_tile((40, 60, 242, 255), (120, 150, 255, 255), NAVY2, "plus"),
-        "red": icon_tile((222, 48, 64, 255), (255, 130, 140, 255), (130, 20, 40, 255), "minus"),
+        "blue": plain_tile((40, 60, 242, 255), (120, 150, 255, 255), NAVY2),
+        "red": plain_tile((222, 48, 64, 255), (255, 130, 140, 255), (130, 20, 40, 255)),
         "event": icon_tile((44, 170, 90, 255), (130, 230, 160, 255), (20, 100, 50, 255), "q"),
         "item": icon_tile(PERI, (200, 200, 255, 255), PERI_D, "box"),
         "friend": icon_tile((236, 110, 180, 255), (255, 180, 220, 255), (150, 50, 110, 255), "heart"),
@@ -128,6 +138,7 @@ def spaces():
         "star": star_pedestal(),
     }
     for k, im in tiles.items():
+        im = im.resize((TILE_SIZE, TILE_SIZE), Image.Resampling.NEAREST)
         im.save(os.path.join(out, k + ".png"))
     return tiles
 
