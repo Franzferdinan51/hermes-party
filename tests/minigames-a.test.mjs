@@ -192,3 +192,25 @@ for (const id of IDS) {
   });
 }
 
+// ---- rate-limit-dash: runners in one lane stay readable ----
+test('rate-limit-dash: four runners in the same lane are spread apart, tags drawn after all sprites', async () => {
+  const mod = (await import('../src/minigames/rate-limit-dash.mjs')).default;
+  const ctx = makeCtx(7, 4);
+  ctx.players.forEach((p) => { p.cpu = false; });
+  ctx.input = { down: () => false, pressed: (i, k) => k === 'down' }; // everybody piles into the bottom lane
+  const inst = mod.create(ctx);
+  for (let k = 0; k < 60 * 2.8; k++) inst.update(DT);
+  const g = recG();
+  inst.draw(g);
+  inst.dispose();
+  const imgs = g.log.map((e, i) => ({ ...e, i })).filter((e) => e.op === 'img');
+  assert.equal(imgs.length, 4, 'four runner sprites drawn');
+  const xs = imgs.map((e) => e.x).sort((a, b) => a - b);
+  assert.equal(new Set(imgs.map((e) => e.y)).size, 1, 'all four in one lane (same feet y)');
+  for (let k = 1; k < xs.length; k++) assert.ok(xs[k] - xs[k - 1] >= 29, `sprites ${xs} overlap by more than 21 px`);
+  const tags = g.log.map((e, i) => ({ ...e, i })).filter((e) => e.op === 'text' && /^P[1-4]$/.test(e.s));
+  assert.deepEqual(tags.map((t) => t.s).sort(), ['P1', 'P2', 'P3', 'P4']);
+  const tx = tags.map((t) => t.x).sort((a, b) => a - b);
+  for (let k = 1; k < tx.length; k++) assert.ok(tx[k] - tx[k - 1] >= 22, `tags ${tx} overlap (tag is 22 px wide)`);
+  assert.ok(Math.min(...tags.map((t) => t.i)) > Math.max(...imgs.map((e) => e.i)), 'a sprite is drawn over a tag');
+});

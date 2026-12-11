@@ -169,17 +169,28 @@ export default {
       }
       // players, back lanes first
       const order = S.map((s, i) => i).sort((a, b) => (S[a].fromLane + (S[a].lane - S[a].fromLane) * S[a].sw) - (S[b].fromLane + (S[b].lane - S[b].fromLane) * S[b].sw));
+      // Runners sharing a lane are spread apart (draw-only, never changes the race): within each
+      // lane, left to right by screen x (ties by seat), each runner sits at least SPREAD px right of
+      // the previous one, so every sprite stays mostly visible and no P# tag overlaps another.
+      const SPREAD = 30;
+      const sx = S.map((s) => s.d - cam);
+      const behind = sx.map((x) => x < 24);
+      for (let l = 0; l < LANES; l++) {
+        const inLane = S.map((s, i) => i).filter((i) => S[i].lane === l)
+          .sort((a, b) => (Math.max(24, sx[a]) - Math.max(24, sx[b])) || (seatOf(S[a].p) - seatOf(S[b].p)));
+        let prev = -Infinity;
+        for (const i of inLane) { sx[i] = Math.max(24, sx[i], prev + SPREAD); prev = sx[i]; }
+      }
+      const fyOf = (s) => feetOf(s.fromLane) + (feetOf(s.lane) - feetOf(s.fromLane)) * s.sw;
       for (const i of order) {
-        const s = S[i];
-        const fy = feetOf(s.fromLane) + (feetOf(s.lane) - feetOf(s.fromLane)) * s.sw;
-        // runners sharing a lane at the same distance are staggered a few px so none disappears
-        const mates = S.filter((r, k) => k < i && r.lane === s.lane && Math.abs(r.d - s.d) < 20).length;
-        let x = s.d - cam - mates * 16;
-        const behind = x < 24;
-        x = Math.max(24, x);
-        drawPlayer(g, s.p, x, fy - s.y, s.anim, { moving: s.stun <= 0 && s.y === 0 && flow.playing, air: s.y > 0, stunned: s.stun > 0, groundY: fy });
+        const s = S[i], fy = fyOf(s);
+        drawPlayer(g, s.p, sx[i], fy - s.y, s.anim, { moving: s.stun <= 0 && s.y === 0 && flow.playing, air: s.y > 0, stunned: s.stun > 0, groundY: fy });
+      }
+      // tags and pops after every sprite, so a runner never hides another runner's tag
+      for (const i of order) {
+        const s = S[i], fy = fyOf(s), x = sx[i];
         tag(g, s.p, x, fy - s.y - 50);
-        if (behind) text(g, '<', 8, fy - 20, { size: 14, color: seatCol(s.p) });
+        if (behind[i]) text(g, '<', 8, fy - 20, { size: 14, color: seatCol(s.p) });
         s.pops.forEach((q) => text(g, q.txt, x, fy - 60 - q.t * 26, { size: 13, align: 'center', color: q.c }));
       }
       // distance strip
