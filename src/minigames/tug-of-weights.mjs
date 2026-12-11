@@ -227,7 +227,8 @@ export default {
         drawCountdown(g, W, H, t, 'TUG OF WEIGHTS', 'Alternate LEFT / RIGHT. Same key twice = SLIP.');
         if (phase === 'card' || phase === 'done') {
           fx.drawFinishCard(g, result, ctx.players);
-          text(g, how, W / 2, 64, { size: 14, color: PAL.peri });
+          // shown once the FINISH! banner has settled at the top (y 30) so the moving banner never crosses it
+          if (cardT >= JUICE.CARD.bannerSec) text(g, how, W / 2, 64, { size: 14, color: PAL.peri });
         }
       },
 

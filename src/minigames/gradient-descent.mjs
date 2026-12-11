@@ -257,11 +257,12 @@ export default {
         drawCountdown(g, W, H, t, 'GRADIENT DESCENT', 'HOLD A to brake. Stop at MIN — past it you OVERFIT.');
         if (phase === 'card' || phase === 'done') {
           fx.drawFinishCard(g, result, ctx.players);
-          // below the FINISH! banner's whole path (y 150 -> 30) and above WINS!/sprites (y 272+)
-          text(g, how, W / 2, 170, { size: 14, color: PAL.peri });
-          text(g, score, W / 2, 202, { size: 28, color: PAL.white, shadowColor: PAL.blue });
-          text(g, 'RUNS', W / 2, 222, { size: 10, color: PAL.text });
-          text(g, `RUN ${run + 1}/${GD.runs}`, W / 2, 238, { size: 10, color: PAL.peri });
+          // the result line appears once the FINISH! banner has settled at the top (y 30), so the moving banner
+          // never crosses it; the score sits in a left column, clear of the winner sprites (centre +-110 px)
+          if (cardT >= JUICE.CARD.bannerSec) text(g, how, W / 2, 64, { size: 14, color: PAL.peri });
+          text(g, score, 110, 170, { size: 28, color: PAL.white, shadowColor: PAL.blue });
+          text(g, 'RUNS', 110, 190, { size: 10, color: PAL.text });
+          text(g, `RUN ${run + 1}/${GD.runs}`, 110, 206, { size: 10, color: PAL.peri });
         }
       },
 
