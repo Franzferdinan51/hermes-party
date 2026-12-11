@@ -116,11 +116,11 @@ export default {
           t.alive = false; t.fade = 0; t.caught = true;
           if (t.red) {
             s.score = Math.max(0, s.score - 2); s.stun = 0.5;
-            s.pops.push({ t: 0, txt: '-2', c: PAL.red });
+            s.pops = [{ t: 0, txt: '-2', c: PAL.red }];
             ctx.sfx && ctx.sfx('coin_lose');
           } else {
             s.score += 1;
-            s.pops.push({ t: 0, txt: '+1', c: PAL.gold });
+            s.pops = [{ t: 0, txt: '+1', c: PAL.gold }];
             ctx.sfx && ctx.sfx('coin_gain');
           }
         } else if (t.y >= FLOOR) { t.alive = false; t.fade = 0; t.y = FLOOR; }
@@ -162,7 +162,7 @@ export default {
       S.forEach((s) => {
         drawPlayer(g, s.p, s.x, FLOOR - s.y, s.anim, { moving: s.vx !== 0 && s.y === 0, air: s.y > 0, flip: s.face < 0, stunned: s.stun > 0, groundY: FLOOR });
         tag(g, s.p, s.x, FLOOR - s.y - 52);
-        s.pops.forEach((q) => text(g, q.txt, s.x, FLOOR - s.y - 62 - q.t * 30, { size: 14, align: 'center', color: q.c }));
+        s.pops.forEach((q) => text(g, q.txt, s.x, FLOOR - s.y - 70 - q.t * 30, { size: 14, align: 'center', color: q.c }));
       });
       // score strip
       S.forEach((s, i) => {

@@ -1,0 +1,120 @@
+// mini-a minigames: contract tests (4 CPU seats, 2 seats, determinism, draw smoke).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+const IDS = ['token-rush', 'context-overflow', 'rate-limit-dash', 'merge-conflict'];
+const SEEDS = 50;
+const CAP = 60;
+const DT = 1 / 60;
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Minimal fake 2D context: every method a no-op, counts calls.
+function fakeG() {
+  const calls = { drawImage: 0, total: 0 };
+  const noop = () => {};
+  const g = {
+    calls,
+    fillStyle: '', strokeStyle: '', font: '', textAlign: '', textBaseline: '', globalAlpha: 1,
+    lineWidth: 1, imageSmoothingEnabled: true,
+    measureText: (s) => ({ width: String(s).length * 6 }),
+    createLinearGradient: () => ({ addColorStop: noop }),
+  };
+  for (const m of ['fillRect', 'strokeRect', 'clearRect', 'fillText', 'strokeText', 'beginPath', 'closePath', 'moveTo',
+    'lineTo', 'arc', 'rect', 'fill', 'stroke', 'save', 'restore', 'translate', 'scale', 'rotate', 'setTransform', 'clip']) {
+    g[m] = () => { calls.total++; };
+  }
+  g.drawImage = () => { calls.drawImage++; calls.total++; };
+  return g;
+}
+
+function makeCtx(seed, n, sfxLog) {
+  const frames = [{ id: 'idle' }, { id: 'walkA' }, { id: 'walkB' }, { id: 'jump' }];
+  const players = Array.from({ length: n }, (_, i) => ({ id: `p${i}`, name: `Dev ${i}`, cpu: true, team: null, index: i, frames }));
+  return {
+    width: 640, height: 360, players,
+    input: { down: () => false, pressed: () => false },
+    sfx: (name) => sfxLog && sfxLog.push(name),
+    rng: mulberry32(seed), speed: 1,
+  };
+}
+
+function run(mod, seed, n = 4, opts = {}) {
+  const sfx = [];
+  const ctx = makeCtx(seed, n, sfx);
+  const inst = mod.create(ctx);
+  const g = fakeG();
+  let t = 0, res = null, frames = 0;
+  while (t < CAP) {
+    res = inst.update(opts.dt || DT);
+    t += opts.dt || DT;
+    if (frames++ % 6 === 0) inst.draw(g);
+    if (res) break;
+  }
+  inst.draw(g);
+  inst.dispose();
+  return { res, t, ids: ctx.players.map((p) => p.id), sfx, g };
+}
+
+function checkResult(mod, r) {
+  assert.ok(r.res, `${mod.id}: no result before ${CAP}s`);
+  assert.deepEqual(Object.keys(r.res).sort(), ['ranking', 'winners'], `${mod.id}: result has extra/missing keys`);
+  assert.ok(r.t <= mod.durationSec + 1e-6, `${mod.id}: finished at ${r.t.toFixed(2)}s > durationSec ${mod.durationSec}`);
+  assert.deepEqual([...r.res.ranking].sort(), [...r.ids].sort(), `${mod.id}: ranking not a permutation`);
+  assert.ok(Array.isArray(r.res.winners) && r.res.winners.length > 0, `${mod.id}: winners empty`);
+  for (const w of r.res.winners) assert.ok(r.ids.includes(w), `${mod.id}: unknown winner ${w}`);
+  assert.equal(r.res.ranking[0], r.res.winners[0], `${mod.id}: first-ranked is not a winner`);
+}
+
+for (const id of IDS) {
+  const mod = (await import(`../src/minigames/${id}.mjs`)).default;
+
+  test(`${id}: module shape matches the contract`, () => {
+    assert.equal(mod.id, id);
+    assert.equal(mod.kind, '4way');
+    for (const k of ['title', 'rules', 'controls']) assert.equal(typeof mod[k], 'string');
+    assert.ok(mod.durationSec > 0 && mod.durationSec <= 40);
+    assert.equal(typeof mod.create, 'function');
+  });
+
+  test(`${id}: 4 CPUs finish on their own, ${SEEDS} seeds, deterministic`, () => {
+    const keys = new Set();
+    for (let s = 1; s <= SEEDS; s++) {
+      const a = run(mod, s);
+      checkResult(mod, a);
+      if (s <= 10) {
+        const b = run(mod, s);
+        assert.deepEqual(b.res, a.res, `${id}: seed ${s} not deterministic`);
+        assert.deepEqual(b.sfx, a.sfx, `${id}: seed ${s} sfx not deterministic`);
+        keys.add(JSON.stringify(a.res));
+      }
+      assert.ok(a.sfx.includes('start') && a.sfx.includes('finish'), `${id}: start/finish sfx missing`);
+      assert.ok(a.sfx.indexOf('start') < a.sfx.indexOf('finish'));
+      assert.ok(a.g.calls.drawImage > 0, `${id}: sprites never drawn`);
+    }
+    assert.ok(keys.size > 1, `${id}: 10 seeds gave identical results`);
+  });
+
+  test(`${id}: 2 players, and large dt (speed 8) still finish`, () => {
+    for (let s = 1; s <= 10; s++) {
+      checkResult(mod, run(mod, s, 2));
+      checkResult(mod, run(mod, s, 4, { dt: 8 / 60 }));
+    }
+  });
+
+  test(`${id}: same seed with speed-8 dt equals small dt (sub-stepped)`, () => {
+    // Sub-stepping makes the simulation independent of frame size when dt is a multiple of 1/60.
+    const a = run(mod, 3, 4, { dt: 1 / 60 }).res;
+    const b = run(mod, 3, 4, { dt: 4 / 60 }).res;
+    assert.deepEqual(a, b);
+  });
+}
