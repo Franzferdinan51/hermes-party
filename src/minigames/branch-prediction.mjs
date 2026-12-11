@@ -6,7 +6,7 @@
 // All rules run on the RAW flow clock (lib-new-b makeFlow). The juice kit is cosmetic except the last-5 s tempo
 // x1.25 (a rule: shorter escape window in round 4). draw() reads state only and never touches ctx.rng.
 import {
-  createJuice, JUICE, seatColor, PAL, tools, splitSolo, makeFlow, text, rect, panel, arrow, shadow, tag,
+  createJuice, JUICE, seatColor, PAL, tools, splitSolo, makeFlow, text, rect, panel, shadow, tag, keycap,
   drawBackdrop, drawFlow, seatLabel,
 } from './lib-new-b/common.mjs';
 
@@ -84,14 +84,14 @@ export default {
         for (const r of alive()) {
           if (r.p.cpu) {
             if (!r.locked && r.lockAt <= t1) { r.locked = true; r.pick = cpuRunnerPick(r); fx.sfx('menu_move', r.p.id); }
-          } else {
+          } else if (!r.locked) { // R-B1: the first press locks the pick for this round
             const k = pickKey(r.p.index);
             if (k) { r.pick = KEY_BR[k]; r.locked = true; humanKeys.delete(r.p.index); fx.sfx('menu_move', r.p.id); fx.squash(r.p.id, 'jump'); }
           }
         }
         if (solo.p.cpu) {
           if (!solo.locked && solo.lockAt <= t1) { solo.locked = true; fx.sfx('menu_move', solo.p.id); }
-        } else {
+        } else if (!solo.locked) {
           const k = pickKey(solo.p.index);
           if (k) { solo.pick = KEY_BR[k]; solo.locked = true; humanKeys.delete(solo.p.index); fx.sfx('menu_move', solo.p.id); }
         }
@@ -207,6 +207,8 @@ export default {
     // ---------- drawing ----------
     function trainPos() {
       // front x and track y of the locomotive (read-only)
+      // R-B2: parked on screen at the fork during the countdown so the CI train and its driver read at once
+      if (flow.phase === 'count' || (stage === 'pick' && round === 0)) return { x: FORK_X0 - 6, y: TRUNK_Y };
       if (stage === 'pick') return { x: -20 + Math.min(1, st / 0.5) * (FORK_X0 - 6 + 20), y: TRUNK_Y };
       if (stage === 'reveal') return { x: FORK_X0 - 6, y: TRUNK_Y };
       const toward = (x) => {
@@ -281,7 +283,13 @@ export default {
       shadow(g, sx, top + 8, 22);
       fx.drawSprite(g, solo.p, sx, top + 8, { size: 40, frame: stage === 'escape' ? 3 : 0 });
       tag(g, solo.p, sx, top - 34, ' CI');
-      if (stage === 'pick' && x > 40) bubble(g, sx + 26, top - 30, solo.locked ? 'OK' : '?', solo.locked ? PAL.green : PAL.white);
+      if (stage === 'pick' && flow.playing && x > 40) secretBubble(g, sx + 30, top - 30, solo.locked);
+    }
+
+    // R-B1: the only pick-phase mark is this neutral bubble. It depends on "locked", never on the branch:
+    // '...' while thinking, '?' (green edge) once locked. Same for humans and CPUs.
+    function secretBubble(g, x, y, locked) {
+      bubble(g, x, y, locked ? '?' : '...', locked ? PAL.green : PAL.dim);
     }
 
     function bubble(g, x, y, s, color) {
@@ -290,8 +298,11 @@ export default {
       text(g, s, x, y - 1, { size: 10, color, shadow: false });
     }
 
+    // the escape key to press next (the other one after a press; LEFT first)
+    const mashNext = (r) => (r.lastKey ? (r.lastKey === 'left' ? 'right' : 'left') : (r.mash % 2 ? 'right' : 'left'));
+
     function drawRunners(g) {
-      const fog = stage === 'pick';
+      const fog = stage === 'pick' && flow.playing; // countdown: runners stand clear at the fork, no fog
       if (fog) {
         const a = g.globalAlpha;
         g.globalAlpha = a * 0.82;
@@ -303,7 +314,7 @@ export default {
       for (const r of runners) {
         if (!r.alive && r.outRound !== round) continue;
         let y;
-        if (fog) y = TRUNK_Y + 10;
+        if (stage === 'pick') y = TRUNK_Y + 10;
         else {
           y = BR_Y[r.pick];
           if (r.escaped) y -= SIDE;
@@ -312,18 +323,16 @@ export default {
         fx.drawSprite(g, r.p, r.x, y, { size: SPR, frame: r.trapped ? 1 + (r.mash % 2) : 0, flip: r.trapped && r.mash % 2 === 1 });
         if (!r.alive) continue;
         tag(g, r.p, r.x, y - SPR - 4);
-        if (fog) {
-          bubble(g, r.x + 22, y - SPR - 8, r.locked ? 'OK' : '?', r.locked ? PAL.green : PAL.white);
-          if (!r.p.cpu && r.locked) arrow(g, r.x - 24, y - SPR - 6, ['up', 'right', 'down'][r.pick], seatColor(r.p), 2);
-        }
+        if (fog && flow.playing) secretBubble(g, r.x + 22, y - SPR - 8, r.locked);
         if (r.trapped && !r.escaped) {
-          // mash meter: 8 pips + blinking arrows
+          // mash meter: 8 pips + the two arrow key caps, lit alternately (the key to press next)
           const mx = r.x - 26, my = y - SPR - 26;
           panel(g, mx - 4, my - 4, 60, 12, PAL.deep, PAL.red);
           for (let i = 0; i < MASH; i++) rect(g, mx + i * 7, my, 5, 4, i < r.mash ? PAL.green : PAL.dim);
-          const blink = Math.floor(fx.t * 8) % 2;
-          arrow(g, r.x - 40, y - 26, 'left', blink ? PAL.white : PAL.red, 2);
-          arrow(g, r.x + 40, y - 26, 'right', blink ? PAL.red : PAL.white, 2);
+          const nextLeft = mashNext(r) === 'left';
+          // under the runner's feet (runners are 86 px apart, so neighbours' caps never overlap)
+          keycap(g, r.x - 13, y + 20, 'left', { size: 20, lit: nextLeft, edge: PAL.red });
+          keycap(g, r.x + 13, y + 20, 'right', { size: 20, lit: !nextLeft, edge: PAL.red });
         }
       }
     }
@@ -390,7 +399,13 @@ export default {
         fx.endWorld(g);
         drawHud(g);
         fx.drawOverlay(g);
-        drawFlow(g, W, H, flow, 'BRANCH PREDICTION', 'Pick a branch in secret. Dodge the CI train. Mash to escape!');
+        drawFlow(g, W, H, flow, 'BRANCH PREDICTION', 'Pick a branch in secret. Dodge the CI train. Mash to escape!', {
+          sec: 1.5,
+          lines: [
+            { s: seatLabel(solo.p) + ' = CI TRAIN \u00B7 catch a runner', color: PAL.red },
+            { s: 'RUNNERS: pick a branch, then MASH \u2190 \u2192 to escape', color: PAL.green },
+          ],
+        });
         if (flow.phase === 'card' || flow.phase === 'done') fx.drawFinishCard(g, flow.result, ctx.players);
       },
       dispose() { humanKeys.clear(); },

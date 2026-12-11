@@ -128,6 +128,15 @@ export function arrow(g, cx, cy, dir, color, px = 3) {
   });
 }
 
+// Keyboard key cap with an arrow: size px square; lit = bright cap (the key to press now).
+export function keycap(g, cx, cy, dir, o = {}) {
+  const s = o.size || 22, lit = o.lit !== false;
+  const edge = o.edge || (lit ? PAL.white : PAL.dim);
+  rect(g, cx - s / 2, cy - s / 2 + 3, s, s, '#000'); // key depth
+  panel(g, cx - s / 2, cy - s / 2, s, s, lit ? (o.fill || PAL.white) : PAL.stone2, edge);
+  arrow(g, cx, cy, dir, o.color || (lit ? PAL.navy : PAL.marbleD), o.px || Math.max(2, Math.floor(s / 10)));
+}
+
 export function shadow(g, x, y, w = 26) {
   const a = g.globalAlpha;
   g.globalAlpha = a * 0.35;
@@ -135,9 +144,9 @@ export function shadow(g, x, y, w = 26) {
   g.globalAlpha = a;
 }
 
-// Seat tag above a head: "P3" (+extra) in the seat colour.
-export function tag(g, p, x, y, extra) {
-  const c = seatColor(p);
+// Seat tag above a head: "P3" (+extra) in the seat colour (or `color`, e.g. a red DESYNC flash).
+export function tag(g, p, x, y, extra, color) {
+  const c = color || seatColor(p);
   const lbl = seatLabel(p) + (extra || '');
   const w = 8 + lbl.length * 6;
   rect(g, x - w / 2, y - 11, w, 11, c);
@@ -165,13 +174,19 @@ export function drawFloor(g, x, y, w, h, tile = 32) {
 }
 
 // Countdown overlay with title + one-line goal, GO!, and the FINISH banner during slow-mo.
-export function drawFlow(g, W, H, flow, title, hint) {
+// banner = { sec, lines: [{ s, color }] }: a big role/goal panel shown instead of the hint for the first
+// `sec` seconds of the countdown (the start screen).
+export function drawFlow(g, W, H, flow, title, hint, banner) {
   if (flow.phase === 'count') {
     const a = g.globalAlpha;
     g.globalAlpha = a * 0.45; rect(g, 0, 0, W, H, PAL.deep); g.globalAlpha = a;
     const n = Math.max(1, Math.ceil(flow.countSec - flow.t - 1e-9));
     text(g, title, W / 2, H / 2 - 58, { size: 22, color: PAL.peri });
-    text(g, hint, W / 2, H / 2 + 48, { size: 12, color: PAL.white });
+    if (banner && flow.t < banner.sec) {
+      const L = banner.lines, h = 10 + L.length * 22;
+      panel(g, W / 2 - 240, H / 2 + 34, 480, h, PAL.navy, PAL.white);
+      L.forEach((ln, i) => text(g, ln.s, W / 2, H / 2 + 34 + 16 + i * 22, { size: 15, color: ln.color || PAL.white }));
+    } else text(g, hint, W / 2, H / 2 + 48, { size: 12, color: PAL.white });
     text(g, String(n), W / 2, H / 2, { size: 52, mono: true, color: PAL.white, shadowColor: PAL.blue });
   } else if (flow.phase === 'play' && flow.playT < 0.6) {
     text(g, 'GO!', W / 2, H / 2, { size: 52, color: PAL.white, shadowColor: PAL.blue });

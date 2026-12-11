@@ -186,6 +186,110 @@ if (mods['branch-prediction']) {
   });
 }
 
+// Recording 2D context: logs fillRect / fillText / drawImage in world coordinates (translate tracked) with the fill.
+function recG() {
+  const log = [];
+  let tx = 0, ty = 0;
+  const stack = [];
+  const t = {
+    globalAlpha: 1, fillStyle: '#000',
+    save() { stack.push([tx, ty]); }, restore() { [tx, ty] = stack.pop() || [0, 0]; },
+    translate(x, y) { tx += x; ty += y; },
+    fillRect(x, y, w, h) { log.push(['r', x + tx, y + ty, w, h, t.fillStyle]); },
+    fillText(s, x, y) { log.push(['t', String(s), x + tx, y + ty, t.fillStyle]); },
+    drawImage(img, ...a) { log.push(['i', ...a.map((v) => (typeof v === 'number' ? Math.round(v) : 0))]); },
+    measureText: (s) => ({ width: String(s).length * 6 }),
+  };
+  return { log, g: new Proxy(t, { get: (o, k) => (k in o ? o[k] : () => {}), set: (o, k, v) => { o[k] = v; return true; } }) };
+}
+
+// Drive a game tick by tick: keysAt(tick, game) -> array of '<index><key>' pressed this tick; drawAt(tick) -> bool.
+function drive(mod, seed, players, ticks, keysAt, drawAt) {
+  const base = mulberry32(seed), sfxLog = [];
+  let pressed = new Set();
+  const ctx = {
+    width: 640, height: 360, players, speed: 1, sfx: (n) => sfxLog.push(n), rng: base,
+    input: { down: () => false, pressed: (i, k) => pressed.has(i + k) },
+  };
+  const game = mod.create(ctx);
+  const frames = [];
+  let res = null;
+  for (let tick = 0; tick < ticks && !res; tick++) {
+    pressed = new Set(keysAt ? keysAt(tick, game) : []);
+    res = game.update(1 / 60);
+    if (drawAt && drawAt(tick)) { const r = recG(); game.draw(r.g); frames.push({ tick, log: r.log }); }
+  }
+  return { game, frames, sfxLog, res };
+}
+const COUNT = 180; // 3 s countdown at 60 fps
+
+if (mods['branch-prediction']) {
+  const mod = mods['branch-prediction'];
+  const layout = ['A', 'B', 'B', 'B'];
+  const human1 = () => { const ps = makePlayers(4, layout); ps[1].cpu = false; return ps; };
+  const inPick = (tick) => tick >= COUNT && tick < COUNT + 118 && tick % 3 === 0; // round 1 pick phase (2 s)
+
+  test('branch-prediction R-B1: pick-phase draw call logs are identical for two different human picks', () => {
+    for (let seed = 1; seed <= 10; seed++) {
+      const up = drive(mod, seed, human1(), COUNT + 118, (t) => (t === COUNT + 10 ? ['1up'] : []), inPick);
+      const down = drive(mod, seed, human1(), COUNT + 118, (t) => (t === COUNT + 10 ? ['1down'] : []), inPick);
+      assert.ok(up.frames.length > 30);
+      assert.deepEqual(down.frames, up.frames, `seed ${seed}: the human's pick shows on the shared screen`);
+      // after the lock the runner shows the neutral '?' bubble, not an arrow or 'OK'
+      const last = up.frames.at(-1).log.filter((e) => e[0] === 't').map((e) => e[1]);
+      assert.ok(last.includes('?') && !last.includes('OK'));
+    }
+    // sanity: the picks do differ once revealed (runner on a different branch)
+    const reveal = (t) => t === COUNT + 125;
+    const a = drive(mod, 1, human1(), COUNT + 126, (t) => (t === COUNT + 10 ? ['1up'] : []), reveal);
+    const b = drive(mod, 1, human1(), COUNT + 126, (t) => (t === COUNT + 10 ? ['1down'] : []), reveal);
+    assert.notDeepEqual(a.frames, b.frames);
+  });
+
+  test('branch-prediction R-B1: the first press locks the pick (UP then DOWN stays UP)', () => {
+    for (let seed = 1; seed <= 10; seed++) {
+      const every = (t) => t >= COUNT && t % 4 === 0;
+      const end = COUNT + 60 * 5; // through reveal and escape of round 1
+      const upOnly = drive(mod, seed, human1(), end, (t) => (t === COUNT + 10 ? ['1up'] : []), every);
+      const upDown = drive(mod, seed, human1(), end, (t) => (t === COUNT + 10 ? ['1up'] : t === COUNT + 40 ? ['1down'] : []), every);
+      const downOnly = drive(mod, seed, human1(), end, (t) => (t === COUNT + 10 ? ['1down'] : []), every);
+      assert.deepEqual(upDown.frames, upOnly.frames, `seed ${seed}: a second press changed the locked pick`);
+      assert.deepEqual(upDown.sfxLog, upOnly.sfxLog);
+      assert.notDeepEqual(downOnly.frames, upOnly.frames);
+    }
+  });
+
+  test('branch-prediction R-B2: start screen shows the CI train + solo tag on screen and the role banner for 1.5 s', () => {
+    const at = (t) => t === 30 || t === 120;
+    const { frames } = drive(mod, 7, makePlayers(4, ['B', 'A', 'B', 'B']), 121, null, at);
+    const texts = (f) => f.log.filter((e) => e[0] === 't');
+    const early = texts(frames[0]).map((e) => e[1]), late = texts(frames[1]).map((e) => e[1]);
+    assert.ok(early.includes('P2 = CI TRAIN \u00B7 catch a runner'), early.join('|'));
+    assert.ok(early.includes('RUNNERS: pick a branch, then MASH \u2190 \u2192 to escape'));
+    assert.ok(!late.includes('P2 = CI TRAIN \u00B7 catch a runner'), 'banner must go after 1.5 s');
+    const ci = texts(frames[0]).find((e) => e[1] === 'P2 CI');
+    assert.ok(ci && ci[2] > 20 && ci[2] < 620, 'solo CI tag must be on screen at the start');
+    assert.ok(frames[0].log.some((e) => e[0] === 't' && e[1] === 'CI' && e[2] > 0), 'CI train on screen');
+  });
+
+  test('branch-prediction R-B2: a caught runner sees LEFT/RIGHT key caps, lit alternately', () => {
+    // human solo P1 and human runner P2 both pick UP -> P2 is caught every time
+    const ps = makePlayers(4, layout); ps[0].cpu = false; ps[1].cpu = false;
+    const escStart = COUNT + 120 + 36; // pick 2 s + reveal 0.6 s
+    const keys = (t) => (t === COUNT + 5 ? ['0up', '1up'] : t === escStart + 6 ? ['1left'] : []);
+    const { frames } = drive(mod, 3, ps, escStart + 12, keys, (t) => t === escStart + 3 || t === escStart + 9);
+    // key cap faces (20 px cap -> 16 px face) beside P2's tag (other caught runners have their own pair)
+    const p2x = (f) => f.log.find((e) => e[0] === 't' && e[1] === 'P2' && e[3] > 40)[2];
+    const caps = (f) => f.log.filter((e) => e[0] === 'r' && e[3] === 16 && e[4] === 16
+      && ['#FAFAFF', '#34345E'].includes(e[5]) && Math.abs(Math.abs(e[1] + 8 - p2x(f)) - 13) < 2);
+    const lit = (f) => caps(f).filter((e) => e[5] === '#FAFAFF').map((e) => e[1]);
+    const before = caps(frames[0]), b = lit(frames[0]), a = lit(frames[1]);
+    assert.equal(before.length, 2, 'two key caps (LEFT, RIGHT)');
+    assert.equal(b.length, 1); assert.equal(a.length, 1);
+    assert.ok(b[0] < a[0], 'LEFT lit first, RIGHT lit after pressing LEFT');
+  });
+}
+
 if (mods['all-reduce']) {
   const mod = mods['all-reduce'];
   test('all-reduce: every 2v2 layout x 50 seeds, winners = exactly one team ranked first; both teams win sometimes', () => {
