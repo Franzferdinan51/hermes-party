@@ -3,7 +3,7 @@
 Pure, browser-independent, seeded Mario Party DS rules. No DOM, no timers, no `Math.random` in the engine.
 
 ```js
-import {BoardGame} from './engine.mjs'
+import {BoardGame, effectiveType} from './engine.mjs'
 import {OLYMPUS, BOARD_ART} from './boards/olympus.mjs'
 import {chooseAction, randomMinigameResult, seededRng} from './cpu.mjs'
 
@@ -33,7 +33,8 @@ Encounter: `{id, title, lines:[{speaker,text}], effect?, choices?:[{id,label,cos
 ## Rules
 
 - 10 starting coins, coins clamped to 0..999. Dice 1-10.
-- `blue` +3, `red` -3 (both doubled during the Frenzy), `item` gives one item (max 3 held: `double-dice` 2 dice, `triple-dice` 3 dice, `golden-pipe` warps to the space just before the star), `friend` pick another player, both +5, `duel` pick a rival and stake 5 or 10, `event` encounter (counts toward the Happening Star), `start`/`star` nothing on landing.
+- `blue` +3, `red` -3 (both doubled during the Frenzy), `item` gives one item (max 3 held: `double-dice` 2 dice, `triple-dice` 3 dice, `golden-pipe` warps to the space just before the star), `friend` pick another player, both +5, `duel` pick a rival and stake 5 or 10 (see Duels below), `event` encounter (counts toward the Happening Star), `start`/`star` nothing on landing.
+- Duels (MPDS): before the Final 5 Frenzy there are no duels, `duel` spaces act as `friend`. From the frenzy round on, `friend` spaces act as `duel`. `effectiveType(spaceOrType, frenzy)` (exported) gives the type that applies; landing resolves by it, `land.kind` and `player.lastSpace` carry it. Draw tiles with `effectiveType(space, state.frenzy)`. The shell settles a duel with a real 2-player minigame and dispatches `duel-result`; stake stays 5 or 10, capped by the loser's coins.
 - Star: offered when passing **or** landing (20 coins). After buying, the star moves to a different `starSpots` entry, then movement continues.
 - Branches: edges may cost coins (`Temple Path` = 5); unaffordable edges are disabled.
 - One item per turn, before rolling.
@@ -65,7 +66,7 @@ After the last player's `end`: `minigame` -> next round's `roll`, or `results` a
 - `move {player, from, to, remaining}` one per step
 - `branch {player, space, options[{id,label,cost,enabled,starDistance}]}`
 - `star-offer {player, space, cost, affordable}`, `star {player, space, stars, next, reason?}` (`space:null, reason:'frenzy'` for the roulette star), `star-skip {player, space}`
-- `land {player, space, kind}`
+- `land {player, space, kind, base}`: `kind` = effective type (see Duels), `base` = the board's type
 - `coins {player, amount, balance, reason}` reason: `blue red branch star event toll friend duel minigame battle frenzy`
 - `item {player, item, action:'get'|'use'|'full'}`, `warp {player, from, to, reason:'golden-pipe'|'event'}`
 - `encounter {player, id, title, lines, space, options[]}`, `event-resolved {player, id, option}`, `swap-coins {player, other, reason}`
@@ -81,7 +82,7 @@ After the last player's `end`: `minigame` -> next round's `roll`, or `results` a
 
 ## State (`game.state`, a deep copy)
 
-`{phase, round, rounds, frenzy, frenzyRound, active, order, players[{id, space, coins, stars, items, lastSpace, stats:{minigameCoins, maxCoins, happenings}}], remaining, star, starDistance, options[{id,label,cost,enabled,...}], usableItems, encounter, dice, armedItem, pending, winners, standings, bonusStars}`
+`{phase, round, rounds, frenzy, frenzyRound, active, order, players[{id, space, coins, stars, items, lastSpace (effective type), stats:{minigameCoins, maxCoins, happenings}}], remaining, star, starDistance, options[{id,label,cost,enabled,...}], usableItems, encounter, dice, armedItem, pending, winners, standings, bonusStars}`
 
 `pending` is `{type:'minigame', kind, teams, colors}` in phase `minigame`, `{type:'duel', player, rival, stake}` in `duel-result`.
 `starDistance` = steps from the active player's space to the star (free edges).

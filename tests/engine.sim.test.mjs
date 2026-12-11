@@ -55,6 +55,30 @@ test('200 seeded full CPU games on Olympus end in results after exactly 10 round
   assert.ok(frenzyStars > 0)
 })
 
+test('200 seeds: no duel before the Frenzy round; friend/duel spaces resolve by their effective type', () => {
+  let duelsAfter = 0
+  let duelLandingsBefore = 0
+  for (let seed = 1; seed <= 200; seed += 1) {
+    const {game, log} = playCpuGame(seed)
+    const frenzyRound = game.state.frenzyRound
+    assert.equal(frenzyRound, 6)
+    let round = 1
+    for (const event of log) {
+      if (event.type === 'round') round = event.round
+      if (event.type.startsWith('duel')) {
+        assert.ok(round >= frenzyRound, `seed ${seed}: ${event.type} in round ${round}`)
+        if (event.type === 'duel') duelsAfter += 1
+      }
+      if (event.type === 'land' && (event.base === 'friend' || event.base === 'duel')) {
+        assert.equal(event.kind, round >= frenzyRound ? 'duel' : 'friend', `seed ${seed} round ${round}`)
+        if (event.base === 'duel' && round < frenzyRound) duelLandingsBefore += 1
+      }
+    }
+  }
+  assert.ok(duelsAfter > 0, 'some duels happen from the Frenzy on')
+  assert.ok(duelLandingsBefore > 0, 'duel spaces are landed on before the Frenzy (and act as friend)')
+})
+
 test('CPU games with 1-3 players always get 4way minigames and finish', () => {
   for (let count = 1; count <= 3; count += 1) {
     for (let seed = 1; seed <= 10; seed += 1) {
