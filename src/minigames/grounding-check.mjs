@@ -36,9 +36,10 @@ export default {
     const players = ctx.players;
     const n = players.length;
     let viewT = 0, spawnAcc = SPAWN0 - 0.35, orbSeq = 0, goldHintT = -1;
+    const wellPops = new Map(); // well -> {t0}: one STOLEN! label per well; a newer one replaces the old (never stacked)
     const orbs = []; // {id, w, kind:'fact'|'red'|'gold', state:'rumble'|'up', age, fooled:[bool]}
     const S = players.map((p, i) => ({
-      p, i, w: [5, 6, 1, 2][i] ?? i, hop: null, buf: null, bufT: 0, holdT: 0, stampBuf: 0,
+      p, i, w: [5, 6, 1, 2][i] ?? i, hop: null, buf: null, bufT: 0, holdT: 0, stampBuf: 0, stampAt: 0,
       stampT: 0, lock: 0, stun: 0, score: 0, face: false,
       vx: 0, vy: 0, vlift: 0,
       cpu: { next: 0.25 + 0.1 * i, target: -1 },
@@ -87,9 +88,9 @@ export default {
 
     const canAct = (s) => !s.hop && s.stun <= 0 && s.lock <= 0 && s.stampT <= 0;
 
-    function human(s, hm, h) {
+    function human(s, hm, h, time) {
       for (const d of Object.keys(DIRS)) if (hm.pressed[d]) { s.buf = d; s.bufT = 0.2; }
-      if (hm.pressed.a) s.stampBuf = 0.15;
+      if (hm.pressed.a) { if (s.stampBuf <= 0) s.stampAt = time; s.stampBuf = 0.15; } // a buffered stamp keeps its start time
       const held = Object.keys(DIRS).find((d) => hm.down[d]);
       s.holdT = held ? s.holdT + h : 0;
       const stamps = [];
@@ -111,7 +112,7 @@ export default {
         c.next = time + CPU_REACT[0] + rng() * (CPU_REACT[1] - CPU_REACT[0]);
         const here = orbAt(s.w);
         const wants = (o) => o.kind !== 'red' || o.fooled[s.i];
-        if (!s.hop && here && here.state === 'up' && wants(here)) stamp = true;
+        if (!s.hop && here && here.state === 'up' && wants(here)) { stamp = true; s.stampAt = time; }
         else {
           let best = -1, bestV = 0;
           for (const o of orbs) {
@@ -144,7 +145,11 @@ export default {
       for (const [o, who] of claims) {
         orbs.splice(orbs.indexOf(o), 1);
         const [wx, wy] = wellXY(o.w);
-        for (const s of who) {
+        // one orb resolves for exactly one player: earliest stamp start wins; an exact tie is a seeded coin flip
+        const first = Math.min(...who.map((q) => q.stampAt));
+        const tied = who.filter((q) => q.stampAt <= first + 1e-9);
+        const s = tied.length > 1 ? tied[Math.floor(rng() * tied.length)] : tied[0];
+        {
           const id = s.p.id;
           if (o.kind === 'red') {
             const lost = s.score - Math.floor(s.score / 2);
@@ -163,8 +168,8 @@ export default {
             else fx.sfx('coin_gain', id);
           }
         }
-        if (o.kind !== 'red') {
-          for (const s of S) if (!who.includes(s) && !s.hop && s.w === o.w) fx.pop(s.p.id, 'STOLEN!', s.vx, s.vy - 58, PAL.text, 12);
+        if (o.kind !== 'red' && S.some((q) => q !== s && (who.includes(q) || (!q.hop && q.w === o.w)))) {
+          wellPops.set(o.w, { t0: viewT }); // the loser(s) see one STOLEN! over the well; replaces any older one
         }
       }
     }
@@ -208,7 +213,7 @@ export default {
           s.lock = Math.max(0, s.lock - h);
           if (s.stun > 0) { s.stun -= h; if (s.stun <= 0) { s.stun = 0; fx.reaction(s.p.id, null); } }
           const hm = humans[s.i];
-          const st = hm ? human(s, hm, h) : cpu(s, time);
+          const st = hm ? human(s, hm, h, time) : cpu(s, time);
           if (st) stampers.push(s);
         }
         if (stampers.length) resolve(stampers);
@@ -278,6 +283,19 @@ export default {
       if (k > 0.5) { rect(g, wx - 16, wy - 2, 4, 2, PAL.white); rect(g, wx + 12, wy - 2, 4, 2, PAL.white); }
     }
 
+    function drawWellPops(g) {
+      if (!fx.enabled) return; // cosmetic only, like the kit's pops
+      const P = JUICE.POP;
+      for (const [w, wp] of wellPops) {
+        const age = viewT - wp.t0;
+        if (age < 0 || age >= P.life) continue;
+        const [wx, wy] = wellXY(w);
+        g.globalAlpha = age > P.life - P.fade ? Math.max(0, (P.life - age) / P.fade) : 1;
+        text(g, 'STOLEN!', wx, Math.round(wy - 58 - P.rise * (age / P.life)), { size: 12, align: 'center', color: PAL.text });
+        g.globalAlpha = 1;
+      }
+    }
+
     function drawCards(g) {
       const cw = 150, x0 = Math.round(320 - (n * cw + (n - 1) * 6) / 2);
       S.forEach((s, k) => {
@@ -305,6 +323,7 @@ export default {
           tag(g, s.p, s.vx, s.vy - s.vlift - 46);
           if (fx.leader === s.p.id) fx.drawCrown(g, s.vx, s.vy - s.vlift - 56);
         }
+        drawWellPops(g);
         fx.endWorld(g);
         drawTopBar(g, 'Grounding Check', fx, flow);
         drawCards(g);
@@ -317,7 +336,7 @@ export default {
         const ph = flow.st.phase;
         if (ph === 'card' || ph === 'done') fx.drawFinishCard(g, flow.st.result, players);
       },
-      dispose() { orbs.length = 0; },
+      dispose() { orbs.length = 0; wellPops.clear(); },
     };
   },
 };

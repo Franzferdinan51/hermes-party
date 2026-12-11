@@ -86,6 +86,110 @@ function checkResult(mod, r, label = '') {
   assert.equal(r.res.ranking[0], r.res.winners[0], `${id}: first-ranked is not a winner`);
 }
 
+// Scripted humans: rng returns `values` in order (then 0.01); keys go in per tick.
+function humanRig(n, values = []) {
+  let k = 0;
+  const pressed = new Set(), down = new Set();
+  const frames = [{ id: 'idle' }, { id: 'walkA' }, { id: 'walkB' }, { id: 'jump' }];
+  const players = Array.from({ length: n }, (_, i) => ({ id: `p${i}`, name: `Dev ${i}`, cpu: false, team: null, index: i, frames }));
+  const ctx = {
+    width: 640, height: 360, players, speed: 1, sfx: () => {}, rng: () => values[k++] ?? 0.01,
+    input: { pressed: (i, key) => pressed.has(`${i}:${key}`), down: (i, key) => down.has(`${i}:${key}`) },
+  };
+  return { ctx, pressed, down, rngCalls: () => k };
+}
+function ticks(inst, rig, count, keys = []) {
+  for (let t = 0; t < count; t++) {
+    if (t === 0) for (const key of keys) rig.pressed.add(key);
+    inst.update(DT);
+    rig.pressed.clear();
+  }
+}
+
+{
+  const mod = (await import('../src/minigames/grounding-check.mjs')).default;
+  // rng: juice seed, spawn well 5 (255,232), FACT, not fooled x n, then the tie flip.
+  // P1 starts on well 5, P2 on 6 (hops left), P3 on 1 (hops down). Orb is up at play 0.60..1.50 s.
+  const setup = (n, tie) => {
+    const rig = humanRig(n, [0.01, 0.44, 0.5, ...Array(n).fill(0.8), tie]);
+    const inst = mod.create(rig.ctx);
+    ticks(inst, rig, 115);                                           // count-in + 0.12 s
+    ticks(inst, rig, 11, n > 2 ? ['1:left', '2:down'] : ['1:left']); // everyone gathers at well 5
+    ticks(inst, rig, 23);                                            // orb is up
+    return { rig, inst };
+  };
+  const scores = (inst) => {
+    const g = fakeG(); inst.draw(g);
+    return g.log.filter((e) => e.op === 'text' && e.y === 49 && /^\d+$/.test(e.s)).sort((a, b) => a.x - b.x).map((e) => +e.s);
+  };
+
+  test('grounding-check R-A1: two players stamp one orb on the same tick -> scores sum to the orb value', () => {
+    for (const [tie, winner] of [[0.01, 0], [0.99, 1]]) {
+      const { rig, inst } = setup(2, tie);
+      assert.deepEqual(scores(inst), [0, 0]);
+      const before = rig.rngCalls();
+      ticks(inst, rig, 1, ['0:a', '1:a']);
+      assert.equal(rig.rngCalls(), before + 1, 'exact tie draws one seeded coin flip in update');
+      const sc = scores(inst);
+      assert.equal(sc[0] + sc[1], 1, `tie ${tie}: one FACT orb paid ${sc}`);
+      assert.equal(sc[winner], 1, `tie ${tie}: coin flip, not seat order, picks the scorer (${sc})`);
+    }
+  });
+
+  test('grounding-check R-A1: the earliest stamp start wins over a later same-tick stamp', () => {
+    // P2 hops left and buffers A mid-hop; it lands and stamps on the same tick P1 presses A. P1 is seat 0 and
+    // the coin would favour P1, so only the earlier start can make P2 the scorer.
+    const rig = humanRig(2, [0.01, 0.44, 0.5, 0.8, 0.8, 0.01]);
+    const inst = mod.create(rig.ctx);
+    ticks(inst, rig, 108 + 42);                 // orb up (play 0.70 s)
+    ticks(inst, rig, 2, ['1:left']);
+    ticks(inst, rig, 7, ['1:a']);               // buffered during the hop
+    assert.deepEqual(scores(inst), [0, 0], 'P2 still hopping');
+    ticks(inst, rig, 1, ['0:a']);               // P2 lands + stamps, P1 stamps
+    assert.deepEqual(scores(inst), [0, 1]);
+  });
+
+  test('grounding-check R-A1: losers on one well get one STOLEN! label, never stacked', () => {
+    const { rig, inst } = setup(3, 0.5);
+    ticks(inst, rig, 1, ['0:a', '1:a', '2:a']);
+    const sc = scores(inst);
+    assert.equal(sc.reduce((a, b) => a + b, 0), 1, `3 stamps on one orb paid ${sc}`);
+    ticks(inst, rig, 3);
+    const g = fakeG(); inst.draw(g);
+    const stolen = g.log.filter((e) => e.op === 'text' && e.s === 'STOLEN!' && e.c === '#E6E6EF');
+    assert.equal(stolen.length, 1, `STOLEN! drawn ${stolen.length}x`);
+  });
+}
+
+{
+  const mod = (await import('../src/minigames/cache-eviction.mjs')).default;
+  // P1 stands on tile (1,2), P2 on (6,2); both humans, idle. Dash 0.2 s at 300 px/s = 60 px.
+  const pos = (inst) => { const g = fakeG(); inst.draw(g); const t = g.log.find((e) => e.op === 'text' && e.s === 'P1'); return [t.x, t.y]; };
+  const dash = (held) => {
+    const rig = humanRig(2);
+    const inst = mod.create(rig.ctx);
+    ticks(inst, rig, 114);
+    const a = pos(inst);
+    for (const k of held) rig.down.add(`0:${k}`);
+    ticks(inst, rig, 1, ['0:a']);
+    rig.down.clear();
+    ticks(inst, rig, 12);
+    const b = pos(inst);
+    return [b[0] - a[0], b[1] - a[1]];
+  };
+
+  test('cache-eviction R-A2: dash follows the held input vector (pure vertical keeps x)', () => {
+    // direction is exact; distance is 12-13 sub-steps of 5 px (float end of the 0.2 s dash)
+    const near = (v, want, label) => assert.ok(want === 0 ? v === 0 : Math.abs(v - want) <= 6, `${label}: ${v} vs ${want}`);
+    let [dx, dy] = dash(['up']); near(dx, 0, 'up dx'); near(dy, -60, 'up dy');
+    [dx, dy] = dash(['down']); near(dx, 0, 'down dx'); near(dy, 60, 'down dy');
+    [dx, dy] = dash(['left']); near(dx, -60, 'left dx'); near(dy, 0, 'left dy');
+    [dx, dy] = dash(['right']); near(dx, 60, 'right dx'); near(dy, 0, 'right dy');
+    [dx, dy] = dash(['down', 'left']); near(dx, -42, 'down-left dx'); near(dy, 42, 'down-left dy');
+    [dx, dy] = dash([]); near(dx, 60, 'no input -> last facing (right) dx'); near(dy, 0, 'no input dy');
+  });
+}
+
 for (const id of IDS) {
   const mod = (await import(`../src/minigames/${id}.mjs`)).default;
 
