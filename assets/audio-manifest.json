@@ -1,0 +1,151 @@
+{
+  "bgm": {
+    "title": {
+      "file": "assets/bgm/title.ogg",
+      "loopStart": 22.25,
+      "loopEnd": 40.030159,
+      "gain": 0.8,
+      "track": "Grand Opening"
+    },
+    "select": {
+      "file": "assets/bgm/select.ogg",
+      "loopStart": 4.0,
+      "loopEnd": 13.731429,
+      "gain": 0.8,
+      "track": "Let's Choose Settings"
+    },
+    "board": {
+      "file": "assets/bgm/board.ogg",
+      "loopStart": 44.5,
+      "loopEnd": 83.691383,
+      "gain": 0.8,
+      "track": "Wiggler's Garden"
+    },
+    "board_alt": {
+      "file": "assets/bgm/board_alt.ogg",
+      "loopStart": 34.25,
+      "loopEnd": 66.799229,
+      "gain": 0.8,
+      "track": "DK's Stone Statue"
+    },
+    "frenzy": {
+      "file": "assets/bgm/frenzy.ogg",
+      "loopStart": 2.75,
+      "loopEnd": 23.379796,
+      "gain": 0.8,
+      "track": "Final Five Frenzy"
+    },
+    "minigame_intro": {
+      "file": "assets/bgm/minigame_intro.ogg",
+      "loopStart": 15.25,
+      "loopEnd": 51.258367,
+      "gain": 0.8,
+      "track": "How To Play"
+    },
+    "minigame": [
+      {
+        "file": "assets/bgm/minigame_1.ogg",
+        "loopStart": 13.5,
+        "loopEnd": 37.505601,
+        "gain": 0.8,
+        "track": "Fresh As Mint"
+      },
+      {
+        "file": "assets/bgm/minigame_2.ogg",
+        "loopStart": 4.25,
+        "loopEnd": 31.256281,
+        "gain": 0.8,
+        "track": "Another Crazy Match"
+      },
+      {
+        "file": "assets/bgm/minigame_3.ogg",
+        "loopStart": 16.75,
+        "loopEnd": 43.42288,
+        "gain": 0.8,
+        "track": "Bouncing Around"
+      },
+      {
+        "file": "assets/bgm/minigame_4.ogg",
+        "loopStart": 10.5,
+        "loopEnd": 30.504649,
+        "gain": 0.8,
+        "track": "Get Into It"
+      },
+      {
+        "file": "assets/bgm/minigame_5.ogg",
+        "loopStart": 4.0,
+        "loopEnd": 25.270567,
+        "gain": 0.8,
+        "track": "They're Neck & Neck"
+      }
+    ],
+    "results": {
+      "file": "assets/bgm/results.ogg",
+      "loopStart": 23.0,
+      "loopEnd": 47.005578,
+      "gain": 0.8,
+      "track": "Congrats, Superstar"
+    }
+  },
+  "jingles": {
+    "minigame_win": {
+      "file": "assets/bgm/jingle_minigame_win.ogg",
+      "gain": 0.8,
+      "track": "Easy Victory!"
+    },
+    "minigame_lose": {
+      "file": "assets/bgm/jingle_minigame_lose.ogg",
+      "gain": 0.8,
+      "track": "How Could I Lose"
+    },
+    "star_get": {
+      "file": "assets/bgm/jingle_star_get.ogg",
+      "gain": 0.8,
+      "track": "You Got a Star!"
+    },
+    "turn_start": {
+      "file": "assets/bgm/jingle_turn_start.ogg",
+      "gain": 0.8,
+      "track": "Go For It, Superstar"
+    },
+    "game_end": {
+      "file": "assets/bgm/jingle_game_end.ogg",
+      "gain": 0.8,
+      "track": "Strike A Pose!"
+    }
+  },
+  "sfx": {
+    "menu_move": "assets/sfx/mpds-item-focus.wav",
+    "menu_ok": "assets/sfx/mpds-menu.wav",
+    "menu_back": "assets/sfx/mpds-start.wav",
+    "dice_spin": "assets/sfx/mpds-dice-spin.wav",
+    "dice_hit": "assets/sfx/mpds-die-hit.wav",
+    "step": "assets/sfx/mpds-board-step.wav",
+    "coin_gain": "assets/sfx/mpds-coin.wav",
+    "coin_lose": "assets/sfx/mpds-coin-contact.wav",
+    "star": "assets/bgm/jingle_star_get.ogg",
+    "roulette": "assets/sfx/mpds-roulette.wav",
+    "turn_banner": "assets/sfx/mpds-turn-banner.wav",
+    "item": "assets/sfx/mpds-item-confirm.wav",
+    "start": "assets/sfx/mpds-native-start.wav",
+    "finish": "assets/sfx/mpds-native-finish.wav",
+    "whoosh": "assets/sfx/mpds-x-whoosh.wav"
+  },
+  "sfxGain": {
+    "menu_move": 1.0,
+    "menu_ok": 0.57,
+    "menu_back": 0.36,
+    "dice_spin": 0.35,
+    "dice_hit": 0.39,
+    "step": 1.0,
+    "coin_gain": 0.37,
+    "coin_lose": 0.42,
+    "star": 0.8,
+    "roulette": 0.62,
+    "turn_banner": 0.5,
+    "item": 0.72,
+    "start": 0.41,
+    "finish": 0.41,
+    "whoosh": 0.5
+  }
+}
