@@ -261,6 +261,14 @@ function recG() {
   return g;
 }
 const GOLD = '#F5C542', PINK = '#F28DC8';
+// Round 3: gold is allowed only on reward draws (D3: coins, stars, gold tokens): the golden H100 token card/glow,
+// its bank particles and pops; benchmark-shootout's leader crown (1x1 px) and BENCHMAXXED pop. Nothing else.
+const GOLD_OK = {
+  'gpu-heist': (e) => (e.op === 'rect' && ((e.w === 20 && e.h === 14) || (e.w === 30 && e.h === 22) || (e.w === 2 && e.h === 2)))
+    || (e.op === 'text' && /^(GOLDEN H100!|x3!|\+\d+)$/.test(e.s)),
+  'benchmark-shootout': (e) => (e.op === 'rect' && e.w === 1 && e.h === 1) || (e.op === 'text' && /^BENCHMAXXED/.test(e.s))
+    || (e.op === 'rect' && e.w === 2 && e.h === 2),
+};
 
 // ---- D2/D3: labels and colours by p.seat (fallback p.index), P4 pink, no gold ----
 // Seats 1..3 on compact indices 0..2 (seat 0 OFF). Shared lib-b headTag() is shell scope, so the label check
@@ -284,7 +292,8 @@ for (const id of IDS) {
     const cols = new Set(g.log.map((e) => e.c));
     // gpu-heist draws no seat colour of its own (only via lib-b headTag/drawChar, shell scope)
     if (id !== 'gpu-heist') assert.ok(cols.has(PINK), `${id}: seat 3 (P4) colour ${PINK} never drawn`);
-    assert.ok(!cols.has(GOLD), `${id}: gold drawn outside rewards`);
+    const badGold = g.log.filter((e) => e.c === GOLD && !(GOLD_OK[id] && GOLD_OK[id](e)));
+    assert.equal(badGold.length, 0, `${id}: gold drawn outside rewards ${JSON.stringify(badGold.slice(0, 3))}`);
     const texts = g.log.filter((e) => e.op === 'text').map((e) => e.s);
     if (OWN_LABEL[id]) {
       assert.ok(texts.some((s) => OWN_LABEL[id].test(s)), `${id}: no seat-based label ${OWN_LABEL[id]} in ${[...new Set(texts)].slice(0, 20)}`);
