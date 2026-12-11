@@ -1,0 +1,229 @@
+{
+  "source": {
+    "game": "Mario Party DS (USA) (Rev 2)",
+    "romId": "A8TE",
+    "romSha1": "96054049ac831720f1c7c63023cf18907352d45c",
+    "archive": "data/MPDS_sound.sdat",
+    "archiveSha256": "d4d9e08c4d5f356785498847867f6ed1e16cc6b8ebb09739d727f847ca172f65",
+    "waveArchive": "MPDS_SE",
+    "sourceCatalog": "https://www.planetemu.net/en/rom/nintendo-nintendo-ds-decrypted/mario-party-ds-usa-rev-2"
+  },
+  "capture": {
+    "emulator": "DeSmuME libretro headless build 0.9.12",
+    "method": "SPU KeyOn recorded wave identity and core frame from original game. DSP output suppressed background music and rendered only sound-effect wave channels. WAV clips retain cartridge timing and sample ordering.",
+    "sample_rate": 44100,
+    "core_frames_per_second": 59.8261
+  },
+  "effects": {
+    "mpds-coin.wav": {
+      "core_frames": [
+        6144,
+        6262
+      ],
+      "clip_source_pcm_samples": [
+        3466204,
+        3552998
+      ],
+      "sample_rate": 44100,
+      "channels": 2,
+      "normalization": 1.9913991689682007,
+      "swav_indices": [
+        442
+      ],
+      "bytes": 347220,
+      "sha256": "60becfb08d8898c1bcab3ad2b4f75a4b0acdcefd4d12e7f0b4f6ec08e356fc0a",
+      "observation": {
+        "originalAction": "Confirmed the opening gift of 10 coins on the Wiggler\u2019s Garden board",
+        "confirmCoreFrame": 6110,
+        "balanceBefore": 0,
+        "balanceAfter": 10,
+        "activeNoteFrames": [
+          6144,
+          6153,
+          6162,
+          6172,
+          6181,
+          6191,
+          6200,
+          6210,
+          6219,
+          6228
+        ]
+      }
+    },
+    "mpds-coin-blue.wav": {
+      "core_frames": [
+        7848,
+        7899
+      ],
+      "clip_source_pcm_samples": [
+        4722654,
+        4759690
+      ],
+      "sample_rate": 44100,
+      "channels": 2,
+      "normalization": 2.31868577003479,
+      "swav_indices": [
+        442
+      ],
+      "bytes": 148188,
+      "sha256": "fce9bb3a07592d225a09fa6eda10461dd8d9f718fefe12240574d128d7caaf45",
+      "observation": {
+        "originalAction": "Yoshi landed on a blue space in Wiggler\u2019s Garden",
+        "balanceBefore": 10,
+        "balanceAfter": 13,
+        "screenAfter": "Coin +3",
+        "activeNoteFrames": [
+          7848,
+          7858,
+          7866,
+          7879
+        ]
+      }
+    },
+    "mpds-die-hit.wav": {
+      "core_frames": [
+        9374,
+        9438
+      ],
+      "clip_source_pcm_samples": [
+        11797,
+        58971
+      ],
+      "sample_rate": 44100,
+      "channels": 2,
+      "normalization": 1.2266643047332764,
+      "swav_indices": [
+        448,
+        436,
+        382
+      ],
+      "bytes": 188740,
+      "sha256": "ecc3ad666302e4c25209c0302a2b434cc3e8e5b235ec5d07ab767df112830f1c",
+      "observation": {
+        "originalAction": "Touched the lower-screen normal Dice Block while Mario stood below it",
+        "inputCoreFrame": 9358,
+        "activeNoteFrames": [
+          9374,
+          9377,
+          9379
+        ],
+        "screenBefore": "Tap the Dice Block.",
+        "screenAfter": "Mario jumps, cube bursts, 7 result appears",
+        "isolation": "Only verified impact channels 448, 436, 382 rendered in a deterministic rerun"
+      }
+    },
+    "mpds-dice-spin.wav": {
+      "core_frames": [
+        9359,
+        9460
+      ],
+      "clip_source_pcm_samples": [
+        1077,
+        75188
+      ],
+      "sample_rate": 44100,
+      "channels": 2,
+      "normalization": 20.72674560546875,
+      "swav_indices": [
+        447
+      ],
+      "bytes": 296488,
+      "sha256": "befd1d08546b287cba9c2d5d7c340431c0f56558ee7587ee6324fb113b6702fd",
+      "observation": {
+        "originalAction": "Waited with the normal Dice Block visible, before touching it",
+        "firstAudibleCoreFrame": 9359,
+        "isolation": "Only SWAV 447 rendered in deterministic rerun"
+      }
+    },
+    "mpds-board-step.wav": {
+      "core_frames": [
+        9425,
+        9440
+      ],
+      "clip_source_pcm_samples": [
+        49943,
+        60445
+      ],
+      "sample_rate": 44100,
+      "channels": 2,
+      "normalization": 7.130859851837158,
+      "swav_indices": [
+        360
+      ],
+      "bytes": 42052,
+      "sha256": "316ecf735d7d21ed4935d0b1ed56cbda8ecc242abdea1534c4c36cbeb392f77b",
+      "observation": {
+        "originalAction": "Mario began counting spaces after the normal roll",
+        "activeNoteFrames": [
+          9425
+        ],
+        "isolation": "First step cue bounded before the next space cue"
+      }
+    },
+    "mpds-menu.wav": {
+      "core_frames": [
+        6110,
+        6138
+      ],
+      "clip_source_pcm_samples": [
+        3441383,
+        3461593
+      ],
+      "sample_rate": 44100,
+      "channels": 2,
+      "normalization": 7.504121780395508,
+      "swav_indices": [
+        357
+      ],
+      "bytes": 80884,
+      "sha256": "92acc25159bd300202e62834ef45875cd0c8e840c4abe9afcbf9dca7b92e0408",
+      "observation": {
+        "originalAction": "A accepted the starting coin message before the actual award",
+        "activeNoteFrames": [
+          6110,
+          6116
+        ]
+      }
+    },
+    "mpds-turn-banner.wav": {
+      "core_frames": [
+        8788,
+        8884
+      ],
+      "clip_source_pcm_samples": [
+        628565,
+        697768
+      ],
+      "sample_rate": 44100,
+      "channels": 2,
+      "normalization": 1.7533040321039557,
+      "swav_indices": [
+        446
+      ],
+      "bytes": 276856,
+      "sha256": "ddd7d520394de3c351038f712475661710b0161a3d6cd1e694bb8ae5699e2469",
+      "observation": {
+        "originalAction": "Original cartridge advances from Luigi to Mario on Wiggler\u2019s Garden. A blue Go, Mario! banner slides in.",
+        "activeNoteFrames": [
+          8788,
+          8803,
+          8818,
+          8833,
+          8848
+        ],
+        "sequenceArchive": "SQA_SEBOD",
+        "program": "SE_BDS_001",
+        "beforeScreenshot": {
+          "file": "qa/audio/native-turn-before.png",
+          "captureFrame": 850
+        },
+        "bannerScreenshot": {
+          "file": "qa/audio/native-turn-banner.png",
+          "captureFrame": 890
+        },
+        "isolation": "Deterministic DeSmuME rerun kept only the five MPDS_SE 446 channel onsets observed for Mario\u2019s turn; the original cue includes the slide entrance and later echo."
+      }
+    }
+  }
+}

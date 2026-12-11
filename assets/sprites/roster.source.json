@@ -1,0 +1,265 @@
+{
+ "tier1_nous_github": [
+  {
+   "login": "teknium1",
+   "display": "Teknium",
+   "role": "co-founder, Hermes Agent lead",
+   "commits": 32980,
+   "twitter": "Teknium",
+   "avatar": "https://avatars.githubusercontent.com/u/127238744?v=4"
+  },
+  {
+   "login": "jquesnelle",
+   "display": "emozilla",
+   "role": "co-founder/CTO",
+   "commits": 583,
+   "twitter": "theemozilla",
+   "avatar": "https://avatars.githubusercontent.com/u/687076?v=4"
+  },
+  {
+   "login": "kshitijk4poor",
+   "display": "kshitij",
+   "role": "agents @NousResearch",
+   "commits": 6353,
+   "twitter": null,
+   "avatar": "https://avatars.githubusercontent.com/u/82637225?v=4"
+  },
+  {
+   "login": "ethernet8023",
+   "display": "ethernet",
+   "role": "@nousresearch",
+   "commits": 2404,
+   "twitter": null,
+   "avatar": "https://avatars.githubusercontent.com/u/666465?v=4"
+  },
+  {
+   "login": "unsupportedpastels",
+   "display": "Mark S.",
+   "role": "security @NousResearch",
+   "commits": 2202,
+   "twitter": "mark_s",
+   "avatar": "https://avatars.githubusercontent.com/u/274530371?v=4"
+  },
+  {
+   "login": "BearHuddleston",
+   "display": "Bear",
+   "role": "staff eng core @nousresearch",
+   "commits": 1963,
+   "twitter": null,
+   "avatar": "https://avatars.githubusercontent.com/u/196404565?v=4"
+  },
+  {
+   "login": "alt-glitch",
+   "display": "sidbing",
+   "role": "@NousResearch",
+   "commits": 1511,
+   "twitter": "sidbing",
+   "avatar": "https://avatars.githubusercontent.com/u/52913345?v=4"
+  },
+  {
+   "login": "helix4u",
+   "display": "Gille",
+   "role": "NousResearch",
+   "commits": 426,
+   "twitter": "btgille",
+   "avatar": "https://avatars.githubusercontent.com/u/4317663?v=4"
+  },
+  {
+   "login": "xxxigm",
+   "display": "xxxigm",
+   "role": "@NousResearch",
+   "commits": 325,
+   "twitter": null,
+   "avatar": "https://avatars.githubusercontent.com/u/54813621?v=4"
+  },
+  {
+   "login": "calvinnwq",
+   "display": "Calvin Ng",
+   "role": "eng @NousResearch",
+   "commits": 83,
+   "twitter": "calvinnwq",
+   "avatar": "https://avatars.githubusercontent.com/u/580008?v=4"
+  },
+  {
+   "login": "notwitcheer",
+   "display": "witcheer",
+   "role": "community lead, Hermes Agent",
+   "commits": 30,
+   "twitter": null,
+   "avatar": null
+  }
+ ],
+ "tier1_nous_web_only": [
+  {
+   "name": "Karan Malhotra",
+   "display": "mephisto",
+   "role": "co-founder, head of behavior"
+  },
+  {
+   "name": "Dillon Rolnick",
+   "display": "Dill",
+   "role": "CEO"
+  },
+  {
+   "name": "Shivani Mitra",
+   "display": "Shivani",
+   "role": "co-founder"
+  },
+  {
+   "name": "Bowen Peng",
+   "display": "Bowen",
+   "role": "researcher (YaRN)"
+  },
+  {
+   "name": "shannonsands",
+   "display": "Shannon Sands",
+   "role": "founding engineer (3rd-party list)"
+  }
+ ],
+ "tier2_top_contributors": [
+  {
+   "login": "OutThisLife",
+   "commits": 4589,
+   "display": "brooklyn!",
+   "twitter": "imbabybrooklyn"
+  },
+  {
+   "login": "c2h5oh",
+   "commits": 2893,
+   "display": "Maciej Lisiewski",
+   "twitter": null
+  },
+  {
+   "login": "ghgoodreau",
+   "commits": 783,
+   "display": "hunty",
+   "twitter": "cuprunnethover"
+  },
+  {
+   "login": "yoniebans",
+   "commits": 726,
+   "display": "jonny",
+   "twitter": "yoniebans"
+  },
+  {
+   "login": "liuhao1024",
+   "commits": 693,
+   "display": "liuhao1024",
+   "twitter": null
+  },
+  {
+   "login": "benbarclay",
+   "commits": 680,
+   "display": "Ben Barclay",
+   "twitter": null
+  },
+  {
+   "login": "austinpickett",
+   "commits": 592,
+   "display": "Austin Pickett",
+   "twitter": "austinkpickett"
+  },
+  {
+   "login": "fangliquanflq",
+   "commits": 371,
+   "display": "fangliquanflq",
+   "twitter": null
+  },
+  {
+   "login": "JoaoMarcos44",
+   "commits": 331,
+   "display": "Dias",
+   "twitter": null
+  },
+  {
+   "login": "KoNit-K",
+   "commits": 331,
+   "display": "KoNit.",
+   "twitter": null
+  },
+  {
+   "login": "jonpol01",
+   "commits": 288,
+   "display": "John Paul Soliva",
+   "twitter": null
+  },
+  {
+   "login": "victor-kyriazakos",
+   "commits": 283,
+   "display": "victor-kyriazakos",
+   "twitter": null
+  },
+  {
+   "login": "Adolanium",
+   "commits": 270,
+   "display": "Adolanium",
+   "twitter": "adolandev"
+  },
+  {
+   "login": "erosika",
+   "commits": 264,
+   "display": "Eri Barrett",
+   "twitter": "3rosika"
+  },
+  {
+   "login": "dokterdok",
+   "commits": 238,
+   "display": "David Dudok de Wit",
+   "twitter": "david_ddw"
+  },
+  {
+   "login": "100yenadmin",
+   "commits": 226,
+   "display": "EVA",
+   "twitter": "ElectricSheepIO"
+  },
+  {
+   "login": "kvnloo",
+   "commits": 203,
+   "display": "Kevin Rajan",
+   "twitter": "_kvnloo"
+  },
+  {
+   "login": "0xbyt4",
+   "commits": 200,
+   "display": "0xbyt4",
+   "twitter": "0xbyt4"
+  },
+  {
+   "login": "itpartypattaya",
+   "commits": 196,
+   "display": "Anton V",
+   "twitter": null
+  },
+  {
+   "login": "HexLab98",
+   "commits": 188,
+   "display": "HexLab",
+   "twitter": null
+  },
+  {
+   "login": "afourniernv",
+   "commits": 179,
+   "display": "Alex Fournier",
+   "twitter": null
+  },
+  {
+   "login": "dskwe",
+   "commits": 156,
+   "display": "dskwe",
+   "twitter": null
+  },
+  {
+   "login": "briandevans",
+   "commits": 149,
+   "display": "Brian D. Evans",
+   "twitter": "briandevans"
+  },
+  {
+   "login": "kokhlo",
+   "commits": 137,
+   "display": "Konstantin Khlopkov",
+   "twitter": null
+  }
+ ]
+}

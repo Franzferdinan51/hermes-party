@@ -1,0 +1,12 @@
+{
+  "mpds-item-focus.wav": {
+    "archive": "data/MPDS_sound.sdat:MPDS_SE",
+    "wave": 355,
+    "sha256": "d2b6ba66f4bdac81684259fe4c63c2706d2f2ce9db8941e1ec7608961a1d1a45"
+  },
+  "mpds-item-confirm.wav": {
+    "archive": "data/MPDS_sound.sdat:MPDS_SE",
+    "wave": 356,
+    "sha256": "19ce211d2bc957857d29f6b146dccd2e1237b71a0452ae17970419a1368e3a86"
+  }
+}

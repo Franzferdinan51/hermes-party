@@ -1,0 +1,95 @@
+{
+  "source": {
+    "game": "Mario Party DS (USA) (Rev 2)",
+    "romSha1": "96054049ac831720f1c7c63023cf18907352d45c",
+    "archive": "data/MPDS_sound.sdat",
+    "archiveSha256": "d4d9e08c4d5f356785498847867f6ed1e16cc6b8ebb09739d727f847ca172f65",
+    "emulator": "DeSmuME 0.9.12 libretro",
+    "pressFrame": 18193,
+    "markerContactFrame": 18242,
+    "delayCoreFrames": 49,
+    "visualEvidence": [
+      "qa/audio/native-hex-place-before.png",
+      "qa/audio/native-hex-place-contact.png",
+      "qa/audio/native-hex-place-no-input.png"
+    ],
+    "method": "Three deterministic reruns from a native 10-Coin Hex target state. A-confirm run traces all channels, matching no-input control traces none of the two cue waves, isolated A-confirm run renders SWAV 356 and SWAV 382. Original blue award capture starts with the first verified wave 442 note."
+  },
+  "effects": {
+    "mpds-hex-confirm-native.wav": {
+      "swavIndices": [
+        356
+      ],
+      "originalAction": "A Place confirmation at the target selection",
+      "activeNoteCoreFrames": [
+        18193,
+        18200,
+        18206,
+        18212,
+        18218,
+        18225
+      ],
+      "noInputControlNotes": [],
+      "captureSampleRange": [
+        1369,
+        34839
+      ],
+      "sampleRate": 44100,
+      "channels": 2,
+      "duration": 0.7589569160997732,
+      "normalizationGain": 1.7567139588100686,
+      "sha256": "23b08afa9413f207762258816f698e0176783860fa55572073aed66b2489c50a",
+      "bytes": 133924
+    },
+    "mpds-hex-plant-native.wav": {
+      "swavIndices": [
+        382
+      ],
+      "originalAction": "Physical Hex marker contact on the board",
+      "activeNoteCoreFrames": [
+        18242,
+        18250,
+        18259,
+        18267,
+        18276,
+        18284
+      ],
+      "noInputControlNotes": [],
+      "captureSampleRange": [
+        37464,
+        72976
+      ],
+      "sampleRate": 44100,
+      "channels": 2,
+      "duration": 0.8052607709750567,
+      "normalizationGain": 3.95189586703927,
+      "linearFadeOutSamples": 1147,
+      "sha256": "a7f4ae4b1de798c01c354eaf8797cd3f2a3889c4738bb42270e85e4b41fd46b8",
+      "bytes": 142092
+    },
+    "mpds-coin-contact.wav": {
+      "swavIndices": [
+        442
+      ],
+      "originalAction": "The first isolated note at Yoshi\u2019s Blue Space pickup",
+      "activeNoteCoreFrames": [
+        7848,
+        7858,
+        7866,
+        7879
+      ],
+      "captureCoreFrame": 7848,
+      "captureSampleRange": [
+        0,
+        6836
+      ],
+      "sourceCapture": "mpds-coin-blue.wav",
+      "sourceCaptureSha256": "fce9bb3a07592d225a09fa6eda10461dd8d9f718fefe12240574d128d7caaf45",
+      "sampleRate": 44100,
+      "channels": 2,
+      "duration": 0.15501133786848073,
+      "sha256": "98336ded4df277ce4101c47d74ad6687d5a4fceabeabfd13f9880701fc309783",
+      "bytes": 27388
+    }
+  }
+}

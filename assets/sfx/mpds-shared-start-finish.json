@@ -1,0 +1,61 @@
+{
+  "cartridge": {
+    "game": "Mario Party DS (USA) (Rev 2)",
+    "romId": "A8TE",
+    "romSha1": "96054049ac831720f1c7c63023cf18907352d45c",
+    "archive": "data/MPDS_sound.sdat",
+    "archiveSha256": "d4d9e08c4d5f356785498847867f6ed1e16cc6b8ebb09739d727f847ca172f65",
+    "waveArchive": "MPDS_SE",
+    "sourceCatalog": "https://www.planetemu.net/en/rom/nintendo-nintendo-ds-decrypted/mario-party-ds-usa-rev-2",
+    "overlay_asset": "data/mg_130_data_LZ.bin",
+    "sequence_archive": "SQA_SEM130"
+  },
+  "capture": {
+    "emulator": "DeSmuME libretro headless build 0.9.12",
+    "method": "SPU KeyOn recorded wave identity and core frame from original game. DSP output suppressed background music and rendered only sound-effect wave channels. WAV clips retain cartridge timing and sample ordering.",
+    "sample_rate": 44100,
+    "core_frames_per_second": 59.8261,
+    "probe": "Minigame Mode > Free Play > Soap Surfers. Load saved Rules screen at core frame 3307, wait 60 frames, press A for four frames, release 56. Move right for 29 of every 30 frames at relative frames 480 through 779. Compare with identical no-direction-input run. Rerun one SWAV at a time.",
+    "isolated_effects_export": "Trim native contiguous cue plus three leading samples; sum stereo at original speed, peak-normalize to .82 and fade 32 samples at each edge; export mono signed 16-bit PCM at capture rate. No cue synthesis.",
+    "wave_trigger_evidence": "qa/audio/soap-native-sequences.log",
+    "frame_evidence": "qa/audio/soap-native-action-witnesses.png"
+  },
+  "effects": {
+    "mpds-native-start.wav": {
+      "wave_archive": "MPDS_SE",
+      "wave": 459,
+      "capture_branch": "right",
+      "start_sample": 303633,
+      "end_sample_exclusive": 330493,
+      "core_frame": 3718,
+      "native_context": "Start transition into active match, original banner already on screen",
+      "duration": 0.6090702947845805,
+      "sha256": "1a2ff9e03b340855b017d288d20cb618f96b7439718af7b4cb162f589f4f5f38",
+      "bytes": 53764,
+      "channels": 1,
+      "sample_rate": 44100,
+      "codec": "pcm_s16le",
+      "sequence_archive": "shared game cue",
+      "sequence": null,
+      "source_wave_archive": "data/MPDS_sound.sdat:MPDS_SE"
+    },
+    "mpds-native-finish.wav": {
+      "wave_archive": "MPDS_SE",
+      "wave": 459,
+      "capture_branch": "right",
+      "start_sample": 649403,
+      "end_sample_exclusive": 707032,
+      "core_frame": 4187,
+      "native_context": "Original Finish sequence at final fall",
+      "duration": 1.306780045351474,
+      "sha256": "088d038f83e14acc36709303bc10ab95c3ad4aa5967243a649dfed6c64e675c8",
+      "bytes": 115302,
+      "channels": 1,
+      "sample_rate": 44100,
+      "codec": "pcm_s16le",
+      "sequence_archive": "shared game cue",
+      "sequence": null,
+      "source_wave_archive": "data/MPDS_sound.sdat:MPDS_SE"
+    }
+  }
+}
