@@ -159,3 +159,36 @@ for (const id of IDS) {
     for (let s = 1; s <= SEEDS; s++) for (const dt of [DT, 8 / 60]) checkResult(mod, run(mod, s, 4, { dt }));
   });
 }
+
+// Recording 2D context: logs fillRect colours, fillText strings and drawImage x positions in order.
+function recG() {
+  const log = [];
+  const g = { log, fillStyle: '', strokeStyle: '', font: '', textAlign: '', textBaseline: '', globalAlpha: 1, lineWidth: 1,
+    imageSmoothingEnabled: true, measureText: (s) => ({ width: String(s).length * 6 }), createLinearGradient: () => ({ addColorStop() {} }) };
+  for (const m of ['strokeRect', 'clearRect', 'strokeText', 'beginPath', 'closePath', 'moveTo', 'lineTo', 'arc', 'rect', 'fill', 'stroke',
+    'save', 'restore', 'translate', 'scale', 'rotate', 'setTransform', 'clip']) g[m] = () => {};
+  g.fillRect = (x, y, w, h) => log.push({ op: 'rect', c: String(g.fillStyle).toUpperCase(), x, y, w, h });
+  g.fillText = (s, x, y) => log.push({ op: 'text', s: String(s), c: String(g.fillStyle).toUpperCase(), x, y });
+  g.drawImage = (img, x, y) => log.push({ op: 'img', x, y });
+  return g;
+}
+const GOLD = '#F5C542', PINK = '#F28DC8';
+
+// ---- D2/D3: colours by p.seat (fallback p.index), P4 pink, no gold outside coins/tokens ----
+// Seats 1..3 on compact indices 0..2 (seat 0 OFF): the shared lib-a tag() still colours by index (shell scope),
+// so with indices 0..2 any gold or pink seen here comes from the module itself.
+for (const id of IDS) {
+  const mod = (await import(`../src/minigames/${id}.mjs`)).default;
+  test(`${id}: D2/D3 seat colours (P4 pink by seat), gold only for coin tokens`, () => {
+    const ctx = makeCtx(5, 3);
+    ctx.players.forEach((p, i) => { p.seat = i + 1; });
+    const inst = mod.create(ctx);
+    const g = recG();
+    for (let k = 0; k < 60 * 12; k++) { inst.update(DT); if (k % 30 === 0) inst.draw(g); }
+    inst.dispose();
+    const cols = new Set(g.log.map((e) => e.c));
+    assert.ok(cols.has(PINK), `${id}: seat 3 (P4) colour ${PINK} never drawn`);
+    if (id !== 'token-rush') assert.ok(!cols.has(GOLD), `${id}: gold drawn outside rewards`);
+  });
+}
+

@@ -1,9 +1,15 @@
 // Context Overflow (4way): a block slides over your column; A drops it. Overhang is cut, so the stack narrows.
 // Miss the stack entirely and your context overflows (you are out). Tallest stack after 30 s, or last one standing, wins.
 import {
-  PAL, PCOL, createFlow, cpuDelay, text, rect, panel, drawPlayer, tag, shortName,
+  PAL, createFlow, cpuDelay, text, rect, panel, drawPlayer, tag, shortName,
   drawOlympus, drawTimeHud, drawCountdown, drawFinish,
 } from './lib-a/common.mjs';
+
+// Seat identity (D2) and seat colours (D3): label and colour by the select-screen seat
+// (p.seat, falling back to p.index); P4 is pink, gold is kept for coins/stars/tokens only.
+const SEAT_COL = ['#8585F9', '#F26D6D', '#6DF2A4', '#F28DC8'];
+const seatOf = (p) => ((p && (p.seat ?? p.index)) || 0) % 4;
+const seatCol = (p) => SEAT_COL[seatOf(p)];
 
 const PLAY = 30;
 const COL_W = 150;
@@ -75,7 +81,7 @@ export default {
         if (d.x < l) s.cuts.push({ x: d.x, w: l - d.x, y, vy: 0, vx: -40, t: 0 });
         if (d.x + d.w > r) s.cuts.push({ x: r, w: d.x + d.w - r, y, vy: 0, vx: 40, t: 0 });
         s.stack.push({ x: l, w: r - l });
-        s.pops = [{ t: 0, txt: '+1', c: PCOL[s.p.index % 4] }];
+        s.pops = [{ t: 0, txt: '+1', c: seatCol(s.p) }];
         ctx.sfx && ctx.sfx('step');
       } else {
         s.cuts.push({ x: d.x, w: d.w, y, vy: 0, vx: d.x < t.x ? -60 : 60, t: 0 });
@@ -167,20 +173,20 @@ export default {
           if (k === 0) return;
           const y = BASE_Y - k * BH + oy;
           if (y > 330) return;
-          blockRect(g, b.x, y, b.w, s.out ? PAL.marbleDark : (k % 2 ? PAL.marble : PAL.marbleMid), PCOL[s.p.index % 4], b.perfect);
+          blockRect(g, b.x, y, b.w, s.out ? PAL.marbleDark : (k % 2 ? PAL.marble : PAL.marbleMid), seatCol(s.p), b.perfect);
         });
-        s.cuts.forEach((c) => { g.globalAlpha = Math.max(0, 1 - c.t / 1.2); blockRect(g, c.x, c.y + oy, c.w, PAL.marbleMid, PCOL[s.p.index % 4]); g.globalAlpha = 1; });
+        s.cuts.forEach((c) => { g.globalAlpha = Math.max(0, 1 - c.t / 1.2); blockRect(g, c.x, c.y + oy, c.w, PAL.marbleMid, seatCol(s.p)); g.globalAlpha = 1; });
         const ty = topY(s) + oy;
         if (s.block) {
           const b = s.block;
-          blockRect(g, b.x, ty - HOVER, b.w, PAL.white, PCOL[s.p.index % 4]);
+          blockRect(g, b.x, ty - HOVER, b.w, PAL.white, seatCol(s.p));
           // guide ticks
-          rect(g, b.x, ty - HOVER + BH + 2, 2, 4, PCOL[s.p.index % 4]);
-          rect(g, b.x + b.w - 2, ty - HOVER + BH + 2, 2, 4, PCOL[s.p.index % 4]);
+          rect(g, b.x, ty - HOVER + BH + 2, 2, 4, seatCol(s.p));
+          rect(g, b.x + b.w - 2, ty - HOVER + BH + 2, 2, 4, seatCol(s.p));
         }
         if (s.drop) {
           const k = Math.min(1, s.drop.t / DROP_T);
-          blockRect(g, s.drop.x, ty - HOVER + (HOVER - BH) * k, s.drop.w, PAL.white, PCOL[s.p.index % 4]);
+          blockRect(g, s.drop.x, ty - HOVER + (HOVER - BH) * k, s.drop.w, PAL.white, seatCol(s.p));
         }
         // player on top (jump arc while the block slides under)
         const hopY = s.hop > 0 ? Math.sin(Math.min(1, s.hop / 0.34) * Math.PI) * 26 : 0;
@@ -195,7 +201,7 @@ export default {
         // column frame
         rect(g, L - 2, 28, 2, 296, PAL.stoneHi); rect(g, L + COL_W, 28, 2, 296, PAL.stoneHi);
         // score
-        panel(g, L, 326, COL_W, 30, PAL.deep, s.out ? PAL.marbleDark : PCOL[s.p.index % 4]);
+        panel(g, L, 326, COL_W, 30, PAL.deep, s.out ? PAL.marbleDark : seatCol(s.p));
         text(g, shortName(s.p, 10), L + 8, 345, { size: 10, color: s.out ? PAL.marbleMid : PAL.text });
         text(g, s.out ? 'OUT' : String(height(s)), L + COL_W - 8, 347, { size: 15, mono: true, align: 'right', color: s.out ? PAL.red : PAL.white });
       });

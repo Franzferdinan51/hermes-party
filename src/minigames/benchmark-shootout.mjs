@@ -4,8 +4,14 @@
 import {
   PAL, rng as mkRng, makeSfx, readHuman, makeFlow, text, rect, panel,
   drawChar, shadow, headTag, drawTimer, drawFlowOverlay, drawBackdrop, drawFloor,
-  tagColor, rankBy,
+  rankBy,
 } from './lib-b/common.mjs';
+
+// Seat identity (D2) and seat colours (D3): label and colour by the select-screen seat
+// (p.seat, falling back to p.index); P4 is pink, gold is kept for coins/stars/tokens only.
+const SEAT_COL = ['#8585F9', '#F26D6D', '#6DF2A4', '#F28DC8'];
+const seatOf = (p) => ((p && (p.seat ?? p.index)) || 0) % 4;
+const seatCol = (p) => SEAT_COL[seatOf(p)];
 
 const PLAY = 25.5;        // hard cap for the three rounds: 3 + 25.5 + 1.3 hold = 29.8 s <= durationSec (D5)
 const ROUNDS = 3;
@@ -63,7 +69,7 @@ export default {
       const ids = rankBy(S, (s) => s.total + (3 - s.errs.length) * 100, true);
       result = { ranking: ids, winners: [ids[0]] };
       const best = S.find((s) => s.p.id === ids[0]);
-      flow.finish((best.p.name || 'P' + (best.p.index + 1)) + ' wins: total error ' + best.total.toFixed(1));
+      flow.finish((best.p.name || 'P' + (seatOf(best.p) + 1)) + ' wins: total error ' + best.total.toFixed(1));
     }
 
     function stepPlay(dt) {
@@ -120,7 +126,7 @@ export default {
         S.forEach((s, i) => {
           const y = top + i * laneH;
           const by = y + laneH / 2 - 9;
-          const col = tagColor(s.p);
+          const col = seatCol(s.p);
           // character
           shadow(g, 56, y + laneH - 4, 22);
           drawChar(g, s.p, 56, y + laneH - 4 - (s.hop > 0 ? 6 : 0), { h: Math.min(48, laneH - 10), air: s.hop > 0, t: s.t });

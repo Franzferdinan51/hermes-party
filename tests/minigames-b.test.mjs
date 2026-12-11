@@ -247,3 +247,49 @@ for (const id of IDS) {
     assert.ok(worst <= mod.durationSec, `${id}: worst ${worst.toFixed(2)} s > ${mod.durationSec}`);
   });
 }
+
+// Recording 2D context: logs fillRect colours, fillText strings and drawImage x positions in order.
+function recG() {
+  const log = [];
+  const g = { log, fillStyle: '', strokeStyle: '', font: '', textAlign: '', textBaseline: '', globalAlpha: 1, lineWidth: 1,
+    imageSmoothingEnabled: true, measureText: (s) => ({ width: String(s).length * 6 }), createLinearGradient: () => ({ addColorStop() {} }) };
+  for (const m of ['strokeRect', 'clearRect', 'strokeText', 'beginPath', 'closePath', 'moveTo', 'lineTo', 'arc', 'rect', 'fill', 'stroke',
+    'save', 'restore', 'translate', 'scale', 'rotate', 'setTransform', 'clip']) g[m] = () => {};
+  g.fillRect = (x, y, w, h) => log.push({ op: 'rect', c: String(g.fillStyle).toUpperCase(), x, y, w, h });
+  g.fillText = (s, x, y) => log.push({ op: 'text', s: String(s), c: String(g.fillStyle).toUpperCase(), x, y });
+  g.drawImage = (img, x, y) => log.push({ op: 'img', x, y });
+  return g;
+}
+const GOLD = '#F5C542', PINK = '#F28DC8';
+
+// ---- D2/D3: labels and colours by p.seat (fallback p.index), P4 pink, no gold ----
+// Seats 1..3 on compact indices 0..2 (seat 0 OFF). Shared lib-b headTag() is shell scope, so the label check
+// covers the labels the module draws itself (INJECTOR/GUARD/key-owner/winner banner).
+const OWN_LABEL = {
+  'jailbreak-dodge': /^INJECTOR P2$/, 'gpu-heist': /^GUARD P2 /, 'pair-programming': /^P[234]$/, 'benchmark-shootout': null,
+};
+for (const id of IDS) {
+  const mod = mods[id];
+  test(`${id}: D2/D3 labels and colours by seat (P4 pink), no gold`, () => {
+    const layout = { '1v3': ['A', 'B', 'B'], '2v2': ['A', 'A', 'B'], battle: null }[KIND[id]];
+    const players = makePlayers(3, layout);
+    players.forEach((p, i) => { p.seat = i + 1; p.name = ''; });
+    const ctx = { width: 640, height: 360, players, input: { down: () => false, pressed: () => false }, sfx() {}, rng: mulberry32(5), speed: 1 };
+    const game = mod.create(ctx);
+    const g = recG();
+    let res = null;
+    for (let k = 0; k < 60 * 40 && !res; k++) { res = game.update(1 / 60); if (k % 20 === 0) game.draw(g); }
+    game.draw(g);
+    game.dispose();
+    const cols = new Set(g.log.map((e) => e.c));
+    // gpu-heist draws no seat colour of its own (only via lib-b headTag/drawChar, shell scope)
+    if (id !== 'gpu-heist') assert.ok(cols.has(PINK), `${id}: seat 3 (P4) colour ${PINK} never drawn`);
+    assert.ok(!cols.has(GOLD), `${id}: gold drawn outside rewards`);
+    const texts = g.log.filter((e) => e.op === 'text').map((e) => e.s);
+    if (OWN_LABEL[id]) {
+      assert.ok(texts.some((s) => OWN_LABEL[id].test(s)), `${id}: no seat-based label ${OWN_LABEL[id]} in ${[...new Set(texts)].slice(0, 20)}`);
+      assert.ok(!texts.some((s) => /^(INJECTOR |GUARD )P1\b/.test(s)), `${id}: label uses compact index, not seat`);
+    }
+    if (id === 'pair-programming') assert.ok(texts.includes('P4'), 'pair-programming: seat 3 key owner shown as P4');
+  });
+}

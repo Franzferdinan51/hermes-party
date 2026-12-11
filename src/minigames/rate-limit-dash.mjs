@@ -1,9 +1,15 @@
 // Rate Limit Dash (4way): side-scrolling 4-lane race. 429 walls approach: A jumps low walls,
 // up/down switch lanes around tall walls. A hit costs a 1 s stun. Furthest distance at 25 s wins.
 import {
-  PAL, PCOL, createFlow, rankBy, cpuDelay, text, rect, panel, drawPlayer, tag, shortName,
+  PAL, createFlow, rankBy, cpuDelay, text, rect, panel, drawPlayer, tag, shortName,
   drawOlympus, drawTimeHud, drawCountdown, drawFinish,
 } from './lib-a/common.mjs';
+
+// Seat identity (D2) and seat colours (D3): label and colour by the select-screen seat
+// (p.seat, falling back to p.index); P4 is pink, gold is kept for coins/stars/tokens only.
+const SEAT_COL = ['#8585F9', '#F26D6D', '#6DF2A4', '#F28DC8'];
+const seatOf = (p) => ((p && (p.seat ?? p.index)) || 0) % 4;
+const seatCol = (p) => SEAT_COL[seatOf(p)];
 
 const PLAY = 25;
 const LANES = 4;
@@ -173,14 +179,14 @@ export default {
         x = Math.max(24, x);
         drawPlayer(g, s.p, x, fy - s.y, s.anim, { moving: s.stun <= 0 && s.y === 0 && flow.playing, air: s.y > 0, stunned: s.stun > 0, groundY: fy });
         tag(g, s.p, x, fy - s.y - 50);
-        if (behind) text(g, '<', 8, fy - 20, { size: 14, color: PCOL[s.p.index % 4] });
+        if (behind) text(g, '<', 8, fy - 20, { size: 14, color: seatCol(s.p) });
         s.pops.forEach((q) => text(g, q.txt, x, fy - 60 - q.t * 26, { size: 13, align: 'center', color: q.c }));
       }
       // distance strip
       const n = S.length, bw = Math.floor(624 / n);
       S.forEach((s, i) => {
         const bx = 8 + i * bw;
-        panel(g, bx, 314, bw - 6, 40, PAL.deep, PCOL[s.p.index % 4]);
+        panel(g, bx, 314, bw - 6, 40, PAL.deep, seatCol(s.p));
         text(g, shortName(s.p, 11), bx + 8, 330, { size: 10, color: PAL.text });
         text(g, `${Math.floor(s.d / 10)}m`, bx + bw - 14, 347, { size: 14, mono: true, align: 'right', color: PAL.white });
       });

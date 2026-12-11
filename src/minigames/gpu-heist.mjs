@@ -7,6 +7,12 @@ import {
   names,
 } from './lib-b/common.mjs';
 
+// Seat identity (D2) and seat colours (D3): label and colour by the select-screen seat
+// (p.seat, falling back to p.index); P4 is pink, gold is kept for coins/stars/tokens only.
+const SEAT_COL = ['#8585F9', '#F26D6D', '#6DF2A4', '#F28DC8'];
+const seatOf = (p) => ((p && (p.seat ?? p.index)) || 0) % 4;
+const seatCol = (p) => SEAT_COL[seatOf(p)];
+
 const PLAY = 30;
 const AR = { x0: 34, x1: 606, y0: 96, y1: 346 };   // feet area
 const BANK = { x0: 34, x1: 112, y0: 120, y1: 330 };
@@ -162,7 +168,7 @@ export default {
         flow.finish(names(team) + ' bank ' + banked + ' GPUs!');
         result = { ranking: [...teamOrder, solo.id], winners: team.map((p) => p.id) };
       } else {
-        flow.finish('Guard ' + (solo.name || 'P' + (solo.index + 1)) + ' holds the vault!');
+        flow.finish('Guard ' + (solo.name || 'P' + (seatOf(solo) + 1)) + ' holds the vault!');
         result = { ranking: [solo.id, ...teamOrder], winners: [solo.id] };
       }
     }
@@ -227,7 +233,7 @@ export default {
         panel(g, 8, 4, 168, 22, PAL.deep, PAL.peri);
         text(g, 'BANKED ' + banked + ' / ' + TARGET, 92, 15, { size: 11, color: PAL.white });
         panel(g, W - 168, 4, 160, 22, PAL.deep, PAL.red);
-        text(g, 'GUARD P' + (solo.index + 1) + '  TAGS ' + G.tags, W - 88, 15, { size: 11, color: PAL.white });
+        text(g, 'GUARD P' + (seatOf(solo) + 1) + '  TAGS ' + G.tags, W - 88, 15, { size: 11, color: PAL.white });
         drawFlowOverlay(g, W, H, flow, 'GPU HEIST', 'Raiders: carry GPUs to the BANK  |  Guard: tag the raiders');
       },
       dispose() { gpus.length = 0; fx.length = 0; },

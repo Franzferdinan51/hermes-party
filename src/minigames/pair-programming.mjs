@@ -4,8 +4,14 @@
 import {
   PAL, rng as mkRng, makeSfx, readHuman, splitPairs, makeFlow, text, rect, panel,
   drawChar, shadow, headTag, drawTimer, drawFlowOverlay, drawBackdrop, drawFloor, drawColumn,
-  tagColor, names,
+  names,
 } from './lib-b/common.mjs';
+
+// Seat identity (D2) and seat colours (D3): label and colour by the select-screen seat
+// (p.seat, falling back to p.index); P4 is pink, gold is kept for coins/stars/tokens only.
+const SEAT_COL = ['#8585F9', '#F26D6D', '#6DF2A4', '#F28DC8'];
+const seatOf = (p) => ((p && (p.seat ?? p.index)) || 0) % 4;
+const seatCol = (p) => SEAT_COL[seatOf(p)];
 
 const PLAY = 30;
 const DIRS = ['up', 'right', 'down', 'left'];
@@ -135,8 +141,8 @@ export default {
         rect(g, kx + 3, ky + 3 + (done ? 3 : 0), capW - 6, capW - 10, done ? '#3FC07E' : cur ? '#E8E8FF' : PAL.marbleD);
         drawArrow(g, kx + capW / 2, ky + capW / 2 - 2 + (done ? 3 : 0), seq[i], done ? PAL.deep : PAL.navy);
         // whose key
-        rect(g, kx + capW / 2 - 9, ky + capW + 7, 18, 9, tagColor(owner.p));
-        text(g, 'P' + (owner.p.index + 1), kx + capW / 2, ky + capW + 12, { size: 7, color: PAL.deep, shadow: false });
+        rect(g, kx + capW / 2 - 9, ky + capW + 7, 18, 9, seatCol(owner.p));
+        text(g, 'P' + (seatOf(owner.p) + 1), kx + capW / 2, ky + capW + 12, { size: 7, color: PAL.deep, shadow: false });
       }
       if (tm.lock > 0) text(g, 'SYNTAX ERROR', cx + sx, 104, { size: 10, color: PAL.red });
       // coders

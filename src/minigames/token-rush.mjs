@@ -1,9 +1,15 @@
 // Token Rush (4way): tokens fall into each player's lane; run left/right, jump with A.
 // Gold token +1, red "hallucination" token -2 and 0.5 s stun. Most tokens after 30 s wins.
 import {
-  PAL, PCOL, createFlow, rankBy, cpuDelay, text, rect, panel, drawPlayer, tag, shortName,
+  PAL, createFlow, rankBy, cpuDelay, text, rect, panel, drawPlayer, tag, shortName,
   drawOlympus, drawCoin, drawTimeHud, drawCountdown, drawFinish,
 } from './lib-a/common.mjs';
+
+// Seat identity (D2) and seat colours (D3): label and colour by the select-screen seat
+// (p.seat, falling back to p.index); P4 is pink, gold is kept for coins/stars/tokens only.
+const SEAT_COL = ['#8585F9', '#F26D6D', '#6DF2A4', '#F28DC8'];
+const seatOf = (p) => ((p && (p.seat ?? p.index)) || 0) % 4;
+const seatCol = (p) => SEAT_COL[seatOf(p)];
 
 const PLAY = 30;
 const FLOOR = 312;          // feet y
@@ -144,7 +150,7 @@ export default {
         rect(g, lx + 4, FLOOR, LANE_W - 8, 8, PAL.marbleMid);
         rect(g, lx + 4, FLOOR, LANE_W - 8, 2, PAL.marble);
         for (let k = 0; k < 5; k++) rect(g, lx + 6 + k * 30, FLOOR + 3, 2, 5, PAL.marbleDark);
-        rect(g, lx + 4, FLOOR + 8, LANE_W - 8, 2, PCOL[players[i].index % 4]);
+        rect(g, lx + 4, FLOOR + 8, LANE_W - 8, 2, seatCol(players[i]));
       });
       for (let i = 0; i <= n; i++) {
         const px = x0 + i * LANE_W - 4;
@@ -167,7 +173,7 @@ export default {
       // score strip
       S.forEach((s, i) => {
         const lx = x0 + i * LANE_W;
-        panel(g, lx + 8, 326, LANE_W - 16, 30, PAL.deep, PCOL[s.p.index % 4]);
+        panel(g, lx + 8, 326, LANE_W - 16, 30, PAL.deep, seatCol(s.p));
         text(g, shortName(s.p, 11), lx + 16, 345, { size: 10, color: PAL.text });
         drawCoin(g, lx + LANE_W - 54, 341, 0, 6);
         text(g, String(s.score), lx + LANE_W - 16, 347, { size: 15, mono: true, align: 'right', color: PAL.white });

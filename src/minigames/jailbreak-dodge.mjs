@@ -4,8 +4,14 @@
 import {
   PAL, clamp, rng as mkRng, makeSfx, readHuman, splitSolo, makeFlow, text, rect, panel,
   drawChar, shadow, headTag, drawTimer, drawFlowOverlay, drawBackdrop, drawFloor, drawColumn,
-  tagColor, names,
+  names,
 } from './lib-b/common.mjs';
+
+// Seat identity (D2) and seat colours (D3): label and colour by the select-screen seat
+// (p.seat, falling back to p.index); P4 is pink, gold is kept for coins/stars/tokens only.
+const SEAT_COL = ['#8585F9', '#F26D6D', '#6DF2A4', '#F28DC8'];
+const seatOf = (p) => ((p && (p.seat ?? p.index)) || 0) % 4;
+const seatCol = (p) => SEAT_COL[seatOf(p)];
 
 const PLAY = 30;
 const LEDGE_Y = 92;           // solo feet y
@@ -147,7 +153,7 @@ export default {
           if (Math.abs(s.x - cx) < HIT_R && Math.abs(s.y - cy) < HIT_R + 8) {
             d.out = true; d.outAt = clock; d.outRank = ++outOrder; hit = true;
             sfx('coin_lose');
-            pops.push({ x: cx, y: cy, t: 0, c: tagColor(d.p) });
+            pops.push({ x: cx, y: cy, t: 0, c: seatCol(d.p) });
             break;
           }
         }
@@ -244,7 +250,7 @@ export default {
         panel(g, 8, 4, 150, 22, PAL.deep, PAL.peri);
         text(g, 'SURVIVORS ' + alive().length + '/' + D.length, 83, 15, { size: 11, color: PAL.white });
         panel(g, W - 158, 4, 150, 22, PAL.deep, PAL.red);
-        text(g, 'INJECTOR P' + (solo.index + 1), W - 83, 15, { size: 11, color: PAL.white });
+        text(g, 'INJECTOR P' + (seatOf(solo) + 1), W - 83, 15, { size: 11, color: PAL.white });
         drawFlowOverlay(g, W, H, flow, 'JAILBREAK DODGE', 'Solo: move + A to fire  |  Team: dodge with 4 directions');
       },
       dispose() { shots.length = 0; pops.length = 0; },

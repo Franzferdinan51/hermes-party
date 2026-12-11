@@ -2,9 +2,15 @@
 // the first seat to press the matching key scores. Wrong key or pressing before the prompt = 1 s lockout.
 // First to 5 points, or most points at 30 s, wins.
 import {
-  PAL, PCOL, createFlow, rankBy, text, rect, panel, drawPlayer, tag, shortName,
+  PAL, createFlow, rankBy, text, rect, panel, drawPlayer, tag, shortName,
   drawOlympus, drawTimeHud, drawCountdown, drawFinish,
 } from './lib-a/common.mjs';
+
+// Seat identity (D2) and seat colours (D3): label and colour by the select-screen seat
+// (p.seat, falling back to p.index); P4 is pink, gold is kept for coins/stars/tokens only.
+const SEAT_COL = ['#8585F9', '#F26D6D', '#6DF2A4', '#F28DC8'];
+const seatOf = (p) => ((p && (p.seat ?? p.index)) || 0) % 4;
+const seatCol = (p) => SEAT_COL[seatOf(p)];
 
 const PLAY = 30;
 const TARGET = 5;
@@ -60,7 +66,7 @@ export default {
       }
       if (R.phase !== 'show') return;
       s.score++; s.hop = 0.001; s.last = time;
-      s.pops.push({ t: 0, txt: '+1', c: PCOL[s.p.index % 4] });
+      s.pops.push({ t: 0, txt: '+1', c: seatCol(s.p) });
       ctx.sfx && ctx.sfx('coin_gain');
       R.phase = 'won'; R.t = 0; R.winner = S.indexOf(s);
       if (s.score >= TARGET) flow.finish();
@@ -122,8 +128,8 @@ export default {
         text(g, `CONFLICT! press ${LABEL[R.key]}`, 320, 140, { size: 11, align: 'center', color: PAL.white });
       } else {
         const w = R.winner >= 0 ? S[R.winner] : null;
-        text(g, w ? 'MERGED' : 'NO MERGE', 320, 100, { size: 20, align: 'center', color: w ? PCOL[w.p.index % 4] : PAL.marbleMid });
-        if (w) text(g, `by P${w.p.index + 1}`, 320, 124, { size: 11, align: 'center', color: PAL.text });
+        text(g, w ? 'MERGED' : 'NO MERGE', 320, 100, { size: 20, align: 'center', color: w ? seatCol(w.p) : PAL.marbleMid });
+        if (w) text(g, `by P${seatOf(w.p) + 1}`, 320, 124, { size: 11, align: 'center', color: PAL.text });
       }
       // pillars flanking the board
       for (const px of [196, 430]) { rect(g, px, 40, 14, 204, PAL.marbleDark); rect(g, px + 2, 40, 3, 204, PAL.marbleMid); rect(g, px - 3, 36, 20, 6, PAL.marbleMid); }
@@ -133,7 +139,7 @@ export default {
         rect(g, s.x - 40, feet, 80, 14, PAL.marbleMid);
         rect(g, s.x - 40, feet, 80, 2, PAL.marble);
         rect(g, s.x - 36, feet + 14, 72, 30, PAL.marbleDark);
-        rect(g, s.x - 36, feet + 40, 72, 4, PCOL[s.p.index % 4]);
+        rect(g, s.x - 36, feet + 40, 72, 4, seatCol(s.p));
         const hy = s.hop > 0 ? Math.sin((s.hop / 0.4) * Math.PI) * 22 : 0;
         drawPlayer(g, s.p, s.x, feet - hy, s.anim, { air: hy > 0, stunned: s.lock > 0, groundY: feet, alpha: s.lock > 0 ? 0.7 : 1 });
         tag(g, s.p, s.x, feet - hy - 52);
@@ -143,12 +149,12 @@ export default {
         }
         s.pops.forEach((q) => text(g, q.txt, s.x, feet - 70 - q.t * 24, { size: q.txt.length > 3 ? 10 : 14, align: 'center', color: q.c }));
         // score: 5 pips
-        panel(g, s.x - slot / 2 + 6, 320, slot - 12, 34, PAL.deep, PCOL[s.p.index % 4]);
+        panel(g, s.x - slot / 2 + 6, 320, slot - 12, 34, PAL.deep, seatCol(s.p));
         text(g, shortName(s.p, 12), s.x - slot / 2 + 14, 334, { size: 10, color: PAL.text });
         for (let k = 0; k < TARGET; k++) {
           const px = s.x - slot / 2 + 14 + k * 12;
           rect(g, px, 340, 9, 9, PAL.deep);
-          rect(g, px + 1, 341, 7, 7, k < s.score ? PCOL[s.p.index % 4] : PAL.stoneHi);
+          rect(g, px + 1, 341, 7, 7, k < s.score ? seatCol(s.p) : PAL.stoneHi);
         }
       });
       drawTimeHud(g, 'Merge Conflict', flow);
