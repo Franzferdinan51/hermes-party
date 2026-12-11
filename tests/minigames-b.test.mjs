@@ -293,3 +293,49 @@ for (const id of IDS) {
     if (id === 'pair-programming') assert.ok(texts.includes('P4'), 'pair-programming: seat 3 key owner shown as P4');
   });
 }
+
+// ---- R2-3: benchmark-shootout per-shot error, running total and place never overlap ----
+test('benchmark-shootout: error, total and place columns stay apart (worst case MISS 99.9 / 999.9)', () => {
+  const mod = mods['benchmark-shootout'];
+  if (!mod) return;
+  const players = makePlayers(2, null).map((p, i) => ({ ...p, cpu: false, seat: i * 3 })); // humans who never stop: MISS
+  const ctx = { width: 640, height: 360, players, input: { down: () => false, pressed: () => false }, sfx() {}, rng: mulberry32(7), speed: 1 };
+  const game = mod.create(ctx);
+  const log = [];
+  const g = new Proxy({}, {
+    get(t, k) {
+      if (k in t) return t[k];
+      if (k === 'fillText') return (s, x, y) => log.push({ s: String(s), x, y, align: t.textAlign, font: t.font });
+      if (k === 'measureText') return (s) => ({ width: String(s).length * 6 });
+      if (k === 'createLinearGradient') return () => ({ addColorStop() {} });
+      return () => {};
+    },
+    set(t, k, v) { t[k] = v; return true; },
+  });
+  const size = (e) => +/(\d+)px/.exec(e.font)[1];
+  const mono = (s, e) => s.length * 0.62 * size(e); // monospace glyph ~0.6 em, rounded up
+  let res = null, sawReveal = false;
+  for (let k = 0; k < 60 * 40 && !res; k++) {
+    res = game.update(1 / 60);
+    log.length = 0; game.draw(g);
+    const errs = log.filter((e) => /^(MISS |±)\d/.test(e.s));
+    if (!errs.length) continue;
+    sawReveal = true;
+    for (const err of errs) {
+      assert.equal(err.align, 'left');
+      const row = log.filter((e) => Math.abs(e.y - err.y) < 0.5 && e !== err);
+      const total = row.find((e) => /^\d+\.\d$/.test(e.s));
+      const place = row.find((e) => /^(1st|2nd|3rd|4th)$/.test(e.s));
+      assert.ok(total && total.align === 'right', 'total drawn right-aligned on the same row');
+      const errRight = err.x + Math.max(mono('MISS 99.9', err), mono('±99.9', err));
+      const totalLeft = total.x - mono('999.9', total);
+      assert.ok(errRight + 4 <= totalLeft, `error ends ${errRight.toFixed(1)} >= total starts ${totalLeft.toFixed(1)}`);
+      assert.ok(err.x >= 120 + 360 + 4, 'error starts right of the bar track');
+      if (place) assert.ok(total.x + 4 <= place.x - 3 * 0.62 * size(place), 'place clear of the total');
+      assert.ok((place ?? total).x <= 640, 'inside the screen');
+    }
+  }
+  game.dispose();
+  assert.ok(res, 'finished');
+  assert.ok(sawReveal, 'reveal rows drawn');
+});

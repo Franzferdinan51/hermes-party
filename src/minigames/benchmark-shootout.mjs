@@ -16,7 +16,10 @@ const seatCol = (p) => SEAT_COL[seatOf(p)];
 const PLAY = 25.5;        // hard cap for the three rounds: 3 + 25.5 + 1.3 hold = 29.8 s <= durationSec (D5)
 const ROUNDS = 3;
 const INTRO = 1.0, REVEAL = 1.6, OVERRUN = 0.35;
-const BAR_X = 120, BAR_W = 400;
+const BAR_X = 120, BAR_W = 360;
+// Separate columns right of the bar (R2-3): per-shot error left-aligned at ERR_X (room for 'MISS 99.9'),
+// running total right-aligned at TOTAL_R (room for '999.9'), place right-aligned at PLACE_R.
+export const COLS = { ERR_X: BAR_X + BAR_W + 6, TOTAL_R: 600, PLACE_R: 630 };
 
 export default {
   id: 'benchmark-shootout',
@@ -148,12 +151,12 @@ export default {
           // per-round result
           if (rd.phase === 'reveal' || rd.phase === 'over') {
             const e = s.errs[s.errs.length - 1];
-            if (e != null) text(g, (s.stop == null ? 'MISS ' : '±') + e.toFixed(1), BAR_X + BAR_W + 8, by + 9, { size: 11, align: 'left', color: e < 3 ? PAL.green : e > 15 ? PAL.red : PAL.text, mono: true });
+            if (e != null) text(g, (s.stop == null ? 'MISS ' : '±') + e.toFixed(1), COLS.ERR_X, by + 9, { size: 11, align: 'left', color: e < 3 ? PAL.green : e > 15 ? PAL.red : PAL.text, mono: true });
           }
-          // total + place
+          // total + place (own columns, never under the error)
           const place = ranked.indexOf(s.p.id) + 1;
-          text(g, s.total.toFixed(1), W - 46, by + 9, { size: 12, align: 'right', color: PAL.white, mono: true });
-          if (s.errs.length) text(g, ['1st', '2nd', '3rd', '4th'][place - 1], W - 14, by + 9, { size: 10, align: 'right', color: place === 1 ? PAL.green : PAL.peri });
+          text(g, s.total.toFixed(1), COLS.TOTAL_R, by + 9, { size: 12, align: 'right', color: PAL.white, mono: true });
+          if (s.errs.length) text(g, ['1st', '2nd', '3rd', '4th'][place - 1], COLS.PLACE_R, by + 9, { size: 10, align: 'right', color: place === 1 ? PAL.green : PAL.peri });
         });
         // target mark across all lanes
         const yEnd = top + lanes * laneH;
