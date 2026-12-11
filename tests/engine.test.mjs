@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {BoardGame, ITEMS, STAR_PRICE, battlePayout, bonusStars, pickMinigame, rankStandings, spaceColor}
+import {BoardGame, ITEMS, STAR_PRICE, battlePayout, bonusStars, effectiveType, pickMinigame, rankStandings,
+  spaceColor}
   from '../src/engine/engine.mjs'
 import {OLYMPUS, BOARD_ART} from '../src/engine/boards/olympus.mjs'
 
@@ -66,8 +67,64 @@ test('friend space: the lander picks another player and both gain 5', () => {
   assert.equal(game.state.phase, 'end')
 })
 
-test('duel space: stake 5/10 on a rival, resolved by a later duel result', () => {
+/** Play whole rounds (friend picks take the first option, empty minigame results) until the Frenzy starts. */
+function playToFrenzy(game) {
+  for (let steps = 0; !game.state.frenzy; steps += 1) {
+    assert.ok(steps < 500, 'frenzy never started')
+    const {phase, options, order} = game.state
+    if (phase === 'roll') game.dispatch(ROLL)
+    else if (phase === 'friend') game.dispatch(choose(options[0].id))
+    else if (phase === 'end') game.dispatch(END)
+    else if (phase === 'minigame') game.dispatch({type: 'minigame-result', ranking: order, winners: []})
+    else assert.fail(`unexpected phase before frenzy: ${phase}`)
+  }
+}
+
+test('effectiveType: duel acts as friend before the Frenzy, friend acts as duel from the Frenzy', () => {
+  assert.equal(effectiveType('duel', false), 'friend')
+  assert.equal(effectiveType('friend', false), 'friend')
+  assert.equal(effectiveType('friend', true), 'duel')
+  assert.equal(effectiveType('duel', true), 'duel')
+  assert.equal(effectiveType({id: 'x', type: 'duel'}, false), 'friend')
+  for (const type of ['start', 'blue', 'red', 'star', 'item', 'event']) {
+    assert.equal(effectiveType(type, false), type)
+    assert.equal(effectiveType(type, true), type)
+  }
+})
+
+test('duel space before the Frenzy pays friend +5 to both and emits no duel', () => {
+  const game = new BoardGame(loop({fill: 'duel'}), {players: ['p1', 'p2', 'p3'], star: 'S'})
+  assert.equal(game.state.frenzy, false)
+  const landed = game.dispatch(ROLL)
+  assert.deepEqual(landed.find(e => e.type === 'land').kind, 'friend')
+  assert.deepEqual(landed.find(e => e.type === 'land').base, 'duel')
+  assert.ok(landed.some(e => e.type === 'friend-pick'))
+  assert.equal(game.state.phase, 'friend')
+  const events = game.dispatch(choose('p2'))
+  assert.deepEqual(events[0], {type: 'friend', player: 'p1', friend: 'p2', amount: 5})
+  assert.ok(![...landed, ...events].some(e => e.type.startsWith('duel')))
+  assert.equal(coinsOf(game, 'p1'), 15)
+  assert.equal(coinsOf(game, 'p2'), 15)
+  assert.equal(playerOf(game, 'p1').lastSpace, 'friend')
+})
+
+test('friend space from the Frenzy round becomes a duel', () => {
+  const game = new BoardGame(loop({fill: 'friend'}), {players: ['p1', 'p2'], star: 'S', rounds: 10})
+  playToFrenzy(game)
+  assert.equal(game.state.round, 6)
+  const events = game.dispatch(ROLL)
+  assert.deepEqual(events.find(e => e.type === 'land').kind, 'duel')
+  assert.deepEqual(events.find(e => e.type === 'land').base, 'friend')
+  assert.deepEqual(events.at(-1), {type: 'duel-pick', player: 'p1', stakes: [5, 10]})
+  assert.equal(game.state.phase, 'duel')
+  const [duel] = game.dispatch(choose('p2', {stake: 5}))
+  assert.deepEqual(duel, {type: 'duel', player: 'p1', rival: 'p2', stake: 5})
+})
+
+test('duel space (from the Frenzy): stake 5/10 on a rival, resolved by a later duel result', () => {
   const game = new BoardGame(loop({fill: 'duel'}), {players: ['p1', 'p2'], star: 'S', coins: {p2: 7}})
+  playToFrenzy(game)
+  for (const p of game.state.players) assert.ok(p.coins >= 7)
   game.dispatch(ROLL)
   assert.equal(game.state.phase, 'duel')
   assert.throws(() => game.dispatch(choose('p2', {stake: 7})), /stake/)
@@ -77,18 +134,35 @@ test('duel space: stake 5/10 on a rival, resolved by a later duel result', () =>
   assert.deepEqual(game.state.pending, {type: 'duel', player: 'p1', rival: 'p2', stake: 10})
   assert.throws(() => game.dispatch(END), /completed turn/)
   assert.throws(() => game.dispatch({type: 'duel-result', winner: 'p3'}), /duelist/)
+  const [c1, c2] = [coinsOf(game, 'p1'), coinsOf(game, 'p2')]
   const events = game.dispatch({type: 'duel-result', winner: 'p1'})
-  assert.deepEqual(events[0], {type: 'duel-result', winner: 'p1', loser: 'p2', amount: 7})
-  assert.equal(coinsOf(game, 'p1'), 17)
-  assert.equal(coinsOf(game, 'p2'), 0)
+  assert.deepEqual(events[0], {type: 'duel-result', winner: 'p1', loser: 'p2', amount: 10})
+  assert.equal(coinsOf(game, 'p1'), c1 + 10)
+  assert.equal(coinsOf(game, 'p2'), c2 - 10)
   assert.equal(game.state.phase, 'end')
 
+  // The stake is capped by the loser's coins (seed 6: p2 holds 7 when p1 lands on a duel in round 6).
+  const duelEvery2 = {0: 'duel', 2: 'duel', 4: 'duel', 6: 'duel', 8: 'duel', 10: 'duel'}
+  const poor = new BoardGame(loop({fill: 'red', types: duelEvery2}),
+    {seed: 6, players: ['p1', 'p2'], star: 'S', rounds: 6, coins: {p2: 0}})
+  playToFrenzy(poor)
+  assert.equal(coinsOf(poor, 'p2'), 7)
+  poor.dispatch(ROLL)
+  assert.equal(poor.state.phase, 'duel')
+  const p1 = coinsOf(poor, 'p1')
+  poor.dispatch(choose('p2', {stake: 10}))
+  const [capped] = poor.dispatch({type: 'duel-result', winner: 'p1'})
+  assert.deepEqual(capped, {type: 'duel-result', winner: 'p1', loser: 'p2', amount: 7})
+  assert.equal(coinsOf(poor, 'p1'), p1 + 7)
+  assert.equal(coinsOf(poor, 'p2'), 0)
+
   const draw = new BoardGame(loop({fill: 'duel'}), {players: ['p1', 'p2'], star: 'S'})
+  playToFrenzy(draw)
+  const before = draw.state.players.map(p => p.coins)
   draw.dispatch(ROLL)
   draw.dispatch(choose('p2', {stake: 5}))
   draw.dispatch({type: 'duel-result', winner: null})
-  assert.equal(coinsOf(draw, 'p1'), 10)
-  assert.equal(coinsOf(draw, 'p2'), 10)
+  assert.deepEqual(draw.state.players.map(p => p.coins), before)
 })
 
 test('event space draws a board encounter: coins, item, warp, swap coins; counts happenings', () => {

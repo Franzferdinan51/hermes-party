@@ -33,6 +33,18 @@ function effectList(effect) {
   return Array.isArray(effect) ? effect : [effect]
 }
 
+/**
+ * Effective type of a space at landing time (MPDS duel rule). Before the Final 5 Frenzy there are no
+ * duels: `duel` spaces act as `friend`. From the frenzy round on, `friend` spaces act as `duel`.
+ * Accepts a space object (`{type}`) or a type string; pass `state.frenzy` as `frenzy`.
+ */
+export function effectiveType(space, frenzy) {
+  const type = typeof space === 'string' ? space : space.type
+  if (type === 'duel' && !frenzy) return 'friend'
+  if (type === 'friend' && frenzy) return 'duel'
+  return type
+}
+
 /** Minigame colour of a landed space type: blue-ish, red, or green-ish resolved by a seeded coin flip. */
 export function spaceColor(type, randomInt) {
   if (type === 'red') return 'red'
@@ -526,11 +538,12 @@ export class BoardGame {
   #land(events) {
     const player = this.#player
     const space = this.#spaces.get(player.space)
-    player.lastSpace = space.type
+    const kind = effectiveType(space, this.#frenzy)
+    player.lastSpace = kind
     this.#phase = 'end'
-    events.push({type: 'land', player: player.id, space: space.id, kind: space.type})
+    events.push({type: 'land', player: player.id, space: space.id, kind, base: space.type})
     const multiplier = this.#frenzy ? 2 : 1
-    switch (space.type) {
+    switch (kind) {
       case 'blue':
         this.#changeCoins(player, 3 * multiplier, 'blue', events)
         break
