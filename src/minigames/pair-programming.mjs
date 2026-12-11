@@ -42,6 +42,8 @@ export default {
     const sfx = makeSfx(ctx);
     const flow = makeFlow(ctx, PLAY);
     const sides = splitPairs(ctx.players);
+    // Sequences are generated only from update() (create, a completed sequence), never from draw(),
+    // so rendering never consumes ctx.rng (D6).
     const seqs = [];
     const seqAt = (n) => { while (seqs.length <= n) { const s = []; for (let i = 0; i < SEQ_LEN; i++) s.push(R.pick(DIRS)); seqs.push(s); } return seqs[n]; };
     let result = null;
@@ -54,6 +56,7 @@ export default {
       })),
       score: 0, n: 0, prog: 0, lock: 0, flash: 0, shake: 0, mistakes: 0,
     }));
+    seqAt(0);
 
     const whoseTurn = (tm) => tm.members[tm.prog % tm.members.length];
 
@@ -62,7 +65,7 @@ export default {
       const seq = seqAt(tm.n);
       if (m === whoseTurn(tm) && key === seq[tm.prog]) {
         m.correct++; m.hop = 0.18; tm.prog++; sfx('step');
-        if (tm.prog >= SEQ_LEN) { tm.score++; tm.n++; tm.prog = 0; tm.flash = DONE_FLASH; sfx('coin_gain'); }
+        if (tm.prog >= SEQ_LEN) { tm.score++; tm.n++; tm.prog = 0; tm.flash = DONE_FLASH; seqAt(tm.n); sfx('coin_gain'); }
       } else {
         m.wrong++; tm.mistakes++; tm.prog = 0; tm.lock = LOCK; tm.shake = 0.3; sfx('coin_lose');
       }
@@ -120,7 +123,7 @@ export default {
       text(g, String(tm.score), cx + sx, 84, { size: 26, mono: true, color: PAL.white, shadowColor: PAL.blue });
       text(g, 'SEQUENCES', cx + sx, 104, { size: 8, color: PAL.peri });
       // key caps
-      const seq = seqAt(tm.n);
+      const seq = seqs[tm.n]; // read-only: never generate (and so never draw rng) while rendering
       const capW = 40, gap = 14, tot = SEQ_LEN * capW + (SEQ_LEN - 1) * gap;
       for (let i = 0; i < SEQ_LEN; i++) {
         const kx = cx - tot / 2 + i * (capW + gap) + sx, ky = 118;

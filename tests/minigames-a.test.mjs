@@ -118,3 +118,36 @@ for (const id of IDS) {
     assert.deepEqual(a, b);
   });
 }
+
+// ---- D6: draw(g) never consumes ctx.rng and never changes the outcome ----
+function runDraw(mod, seed, drawEvery, n = 4) {
+  const sfx = [];
+  const ctx = makeCtx(seed, n, sfx);
+  const base = ctx.rng;
+  let inDraw = false, drawRng = 0;
+  ctx.rng = () => { if (inDraw) drawRng++; return base(); };
+  const inst = mod.create(ctx);
+  const g = fakeG();
+  let res = null, ticks = 0;
+  while (!res && ticks < CAP / DT) {
+    res = inst.update(DT);
+    if (drawEvery && ticks % drawEvery === 0) { inDraw = true; inst.draw(g); inst.draw(g); inDraw = false; }
+    ticks++;
+  }
+  inst.dispose();
+  return { res, ticks, sfx, drawRng };
+}
+
+for (const id of IDS) {
+  const mod = (await import(`../src/minigames/${id}.mjs`)).default;
+  test(`${id}: D6 draw on vs off gives the same result over 20 seeds, draw uses no rng`, () => {
+    for (let s = 1; s <= 20; s++) {
+      const on = runDraw(mod, s, 1), off = runDraw(mod, s, 0), some = runDraw(mod, s, 7);
+      assert.equal(on.drawRng, 0, `${id}: seed ${s} draw() called ctx.rng ${on.drawRng} times`);
+      assert.deepEqual(off.res, on.res, `${id}: seed ${s} result depends on draw`);
+      assert.deepEqual(some.res, on.res, `${id}: seed ${s} result depends on draw cadence`);
+      assert.equal(off.ticks, on.ticks, `${id}: seed ${s} finish tick depends on draw`);
+      assert.deepEqual(off.sfx, on.sfx, `${id}: seed ${s} sfx depend on draw`);
+    }
+  });
+}

@@ -192,3 +192,41 @@ for (const id of IDS) {
     checkResult(mod, run(mod, 3, ps), ps);
   });
 }
+
+// ---- D6: draw(g) never consumes ctx.rng and never changes the outcome ----
+function runDraw(mod, seed, players, drawEvery) {
+  const sfxLog = [];
+  const base = mulberry32(seed);
+  let inDraw = false, drawRng = 0;
+  const ctx = {
+    width: 640, height: 360, players,
+    input: { down: () => false, pressed: () => false },
+    sfx: (n) => sfxLog.push(n), rng: () => { if (inDraw) drawRng++; return base(); }, speed: 1,
+  };
+  const game = mod.create(ctx);
+  const g = fakeG();
+  let res = null, ticks = 0;
+  while (!res && ticks < 3600) {
+    res = game.update(1 / 60);
+    if (drawEvery && ticks % drawEvery === 0) { inDraw = true; game.draw(g); game.draw(g); inDraw = false; }
+    ticks++;
+  }
+  game.dispose();
+  return { res, ticks, sfxLog, drawRng };
+}
+
+const TEAMS = { '1v3': ['A', 'B', 'B', 'B'], '2v2': ['A', 'A', 'B', 'B'], battle: null };
+for (const id of IDS) {
+  const mod = mods[id];
+  test(`${id}: D6 draw on vs off gives the same result over 20 seeds, draw uses no rng`, () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const mk = () => makePlayers(4, TEAMS[KIND[id]]);
+      const on = runDraw(mod, seed, mk(), 1), off = runDraw(mod, seed, mk(), 0), some = runDraw(mod, seed, mk(), 7);
+      assert.equal(on.drawRng, 0, `${id}: seed ${seed} draw() called ctx.rng ${on.drawRng} times`);
+      assert.deepEqual(off.res, on.res, `${id}: seed ${seed} result depends on draw`);
+      assert.deepEqual(some.res, on.res, `${id}: seed ${seed} result depends on draw cadence`);
+      assert.equal(off.ticks, on.ticks, `${id}: seed ${seed} finish tick depends on draw`);
+      assert.deepEqual(off.sfxLog, on.sfxLog, `${id}: seed ${seed} sfx depend on draw`);
+    }
+  });
+}
