@@ -168,7 +168,8 @@ export default {
       if (s.stun > 0 || s.dashT > 0 || s.knockT > 0) return { mx: 0, my: 0, dash: null };
       const mx = (hm.down.right ? 1 : 0) - (hm.down.left ? 1 : 0);
       const my = (hm.down.down ? 1 : 0) - (hm.down.up ? 1 : 0);
-      const dash = hm.pressed.a && s.dashCd <= 0 ? [mx || s.fdx, mx || my ? my : s.fdy] : null;
+      // dash follows the held input vector (pure up/down keeps x); only with nothing held does it use the last facing
+      const dash = hm.pressed.a && s.dashCd <= 0 ? (mx || my ? [mx, my] : [s.fdx, s.fdy]) : null;
       return { mx, my, dash };
     }
 
