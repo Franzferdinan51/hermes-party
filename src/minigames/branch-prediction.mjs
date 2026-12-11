@@ -12,7 +12,7 @@ import {
 
 const PLAY = 20, ROUNDS = 4, ROUND = 5;
 const PICK = 2.0, REVEAL = 0.6, TRAIN_SHOW = 0.36, ESC = 1.5, MASH = 8;
-const CPU = { soloMost: 0.5, avoidLast: 0.6, escape: 0.7, lockMin: 0.3, lockMax: 1.6 };
+const CPU = { soloMost: 0.5, avoidLast: 0.6, escape: 0.62, lockMin: 0.3, lockMax: 1.6 };
 const BR_Y = [126, 202, 278];
 const BR_NAME = ['feat/', 'main', 'hotfix/'];
 const COL_X = [380, 466, 552];
