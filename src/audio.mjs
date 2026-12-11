@@ -63,7 +63,15 @@ export class AudioDirector {
         this.ctx = new AC()
         this.master = this.ctx.createGain()
         this.master.gain.value = 0.9
-        this.master.connect(this.ctx.destination)
+        // brick-wall limiter on the master: fast menu mashing stacks sfx past 1.0 (QA measured 1.42)
+        if (this.ctx.createDynamicsCompressor) {
+          const lim = this.ctx.createDynamicsCompressor()
+          const set = (p, v) => { if (lim[p] && 'value' in lim[p]) lim[p].value = v }
+          set('threshold', -3); set('knee', 0); set('ratio', 20); set('attack', 0.002); set('release', 0.12)
+          this.master.connect(lim)
+          lim.connect(this.ctx.destination)
+          this.limiter = lim
+        } else this.master.connect(this.ctx.destination)
         this.duck = this.ctx.createGain()
         this.duck.connect(this.master)
         this.sfxBus = this.ctx.createGain()
