@@ -40,13 +40,14 @@ export class SelectScene {
   enter() { this.app.audio.bgm('select'); this.app.audio.prefetch('board') }
 
   get on() { return this.seats.filter(s => s.mode !== 'off') }
-  get canStart() { return this.on.length >= 2 && this.on.some(s => s.mode === 'human') }
-  get canWatch() { return this.on.length >= 2 }
+  // D1: 1-4 seats; a lone HUMAN (all others OFF) is a valid game.
+  get canStart() { return this.on.length >= 1 && this.on.some(s => s.mode === 'human') }
+  get canWatch() { return this.on.length >= 1 }
 
   cycle(i) {
     const s = this.seats[i]
     let next = MODES[(MODES.indexOf(s.mode) + 1) % 3]
-    if (next === 'off' && this.on.length <= 2) next = 'human'
+    if (next === 'off' && this.on.length <= 1) next = 'human'
     s.mode = next
     this.app.audio.sfx('menu_ok')
   }
@@ -200,7 +201,7 @@ export class SelectScene {
     }
     for (const s of this.seats) if (s.locked && s.mode === 'human') s.lockT += 0
     const on = this.on
-    if (on.length >= 2 && on.every(s => s.locked) && on.every(s => s.lockT > 0.5)) {
+    if (on.length >= 1 && on.every(s => s.locked) && on.every(s => s.lockT > 0.5)) {
       this.banner = new Banner('Ready!', {sub: 'To the Olympus Colosseum', hold: 0.9})
       this.app.audio.sfx('start')
     }
@@ -348,7 +349,7 @@ export class SelectScene {
         g.strokeRect(x + 0.5, y + 0.5, 119, 25)
         text(g, label, x + 60, y + 17, {size: 11, color: sel ? C.deep : ok ? C.white : C.dim, align: 'center', shadow: sel ? null : C.deep})
       })
-      text(g, 'Choose players: A toggles HUMAN / CPU / OFF  ·  2-4 seats  ·  START needs a human', 320, 306, {size: 9, weight: 'normal', color: C.text, align: 'center'})
+      text(g, 'Choose players: A toggles HUMAN / CPU / OFF  ·  1-4 seats  ·  START needs a human', 320, 306, {size: 9, weight: 'normal', color: C.text, align: 'center'})
       return
     }
     text(g, 'Your keys: move · A: pick · Back / hold Down: cancel · Click: move, click again: pick', 300, 316, {size: 9, weight: 'normal', color: C.text, align: 'center'})

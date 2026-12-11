@@ -7,12 +7,15 @@ export const PAL = {
   gold: '#F5C542', red: '#F26D6D', green: '#6DF2A4',
   marble: '#BFC0DA', marbleD: '#8E90B8', stone: '#2A2A4E', stone2: '#34345E',
 };
-export const TAG = ['#8585F9', '#F26D6D', '#6DF2A4', '#F5C542'];
+// Seat colours P1..P4 (P4 pink; gold is reserved for coins/stars). Look up by seatOf(p).
+export const TAG = ['#8585F9', '#F26D6D', '#6DF2A4', '#F28DC8'];
 export const FONT = '"Mona Sans","Helvetica Neue",Arial';
 export const MONO = 'ui-monospace,Menlo,Consolas,monospace';
 
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-export const tagColor = (p) => TAG[(p && p.index != null ? p.index : 0) % 4];
+/** Select-screen seat 0..3 of a player (labels/colours); falls back to the compact index. */
+export const seatOf = (p) => (p && p.seat != null ? p.seat : (p && p.index) || 0);
+export const tagColor = (p) => TAG[seatOf(p) % 4];
 
 export function makeSfx(ctx) {
   return (name) => { if (ctx && typeof ctx.sfx === 'function') ctx.sfx(name); };
@@ -163,7 +166,7 @@ export function shadow(g, x, y, w = 26) {
 // Small P# tag above head
 export function headTag(g, p, x, y, extra) {
   const c = tagColor(p);
-  const lbl = 'P' + ((p.index || 0) + 1) + (extra || '');
+  const lbl = 'P' + (seatOf(p) + 1) + (extra || '');
   const w = 8 + lbl.length * 6;
   rect(g, x - w / 2, y - 11, w, 10, c);
   rect(g, x - 2, y - 1, 4, 3, c);
@@ -228,4 +231,4 @@ export function rankBy(players, score, asc = false) {
   }).map((p) => p.id);
 }
 
-export function names(ps) { return ps.map((p) => p.name || ('P' + (p.index + 1))).join(' & '); }
+export function names(ps) { return ps.map((p) => p.name || ('P' + (seatOf(p) + 1))).join(' & '); }

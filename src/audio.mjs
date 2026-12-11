@@ -71,7 +71,9 @@ export class AudioDirector {
         this.log('unlock')
       }
       if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {})
-      if (this.pendingBgm) { const {slot, opts} = this.pendingBgm; this.pendingBgm = null; this.bgm(slot, opts) }
+      // A track requested before the context existed (title BGM) starts now. bgm() would return early on the
+      // unchanged `wanted` key, so start it directly.
+      if (this.pendingBgm) { const {slot, opts} = this.pendingBgm; this.pendingBgm = null; this.playSlot(slot, opts) }
       return true
     } catch (err) {
       this.ctx = null
@@ -141,6 +143,14 @@ export class AudioDirector {
     this.bgmLog.push(slot)
     if (this.muted) return
     if (!this.ctx) { this.pendingBgm = {slot, opts: {index, fade}}; return }
+    this.pendingBgm = null
+    this.playSlot(slot, {index, fade})
+  }
+
+  /** Load and crossfade to a slot (no `wanted` bookkeeping; callers own that). */
+  playSlot(slot, {index = 0, fade = XFADE} = {}) {
+    const entry = this.entryFor(slot, index)
+    const key = entry?.file ?? `${slot}:missing`
     const req = ++this.request
     if (!entry) { this.fadeOutCurrent(fade); return }
     this.loadBgm(slot, index).then(buffer => {

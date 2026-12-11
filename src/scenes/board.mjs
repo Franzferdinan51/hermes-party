@@ -1,17 +1,26 @@
 // Board play: order roll, turns (items, dice, walking, branches, star, spaces, duels), camera, HUD,
 // minigame roulette hand-off, frenzy. Everything is driven by engine events played back one by one.
-import {BoardGame} from '../engine/engine.mjs'
+import {BoardGame, effectiveType} from '../engine/engine.mjs'
 import {OLYMPUS, BOARD_ART} from '../engine/boards/olympus.mjs'
 import {chooseAction} from '../engine/cpu.mjs'
-import {pickMinigame, KIND_LABEL} from '../minigames/registry.mjs'
+import {pickMinigame, KIND_LABEL, BY_ID} from '../minigames/registry.mjs'
 import {C, SEAT, nine, text, measure, coinIcon, starIcon, diceFace, ordinal} from '../ui/draw.mjs'
 import {Speech, Menu, Banner, Float, Anim} from '../ui/widgets.mjs'
 import {Roulette} from '../ui/roulette.mjs'
+import {Camera} from '../ui/camera.mjs'
 import {Co, clamp, lerp, easeOut, easeInOut, shuffle} from '../ui/util.mjs'
 
 export const ITEM_NAME = {'double-dice': 'Double Dice', 'triple-dice': 'Triple Dice', 'golden-pipe': 'Golden Pipe'}
 const STEP_T = 0.18
-const SCALE = 0.42
+const SCALE = 0.62                 // ~60 px tall characters (sprites are ~96 px)
+const TILE = 48                    // space tiles, centred on the engine coordinate
+const FAN = 30                     // x spacing of players sharing a space
+export const DUEL_GAMES = ['benchmark-shootout', 'merge-conflict']
+export const REACT_ZOOM = 1.3      // ?/star/duel/friend reaction close-up
+export const PUNCH = 0.15          // turn-start zoom punch (1.0 -> 1.15 -> 1.0)
+const LEAD = 40                    // camera look-ahead while walking (world px)
+const FOCUS_DY = 26                // camera looks at the character's body, not its feet
+export const OVERVIEW = Math.min(640 / BOARD_ART.width, 360 / BOARD_ART.height)   // whole board in view
 const WORLD_W = BOARD_ART.width, WORLD_H = BOARD_ART.height
 export const REWARD_HOLD = 1.6
 export const SPEECH_HOLD = 0.8
@@ -35,8 +44,11 @@ export class BoardScene {
       walk: 0, flip: false, alpha: 1, hop: 0, jumpT: 0, dice: null, counter: null,
     }]))
     this.order = players.map(p => p.id)
-    this.cam = {x: clamp(start.x - 320, 0, WORLD_W - 640), y: clamp(start.y - 196, 0, WORLD_H - 360)}
-    this.follow = null            // player id or {x,y}
+    // B3: one camera owns x, y and zoom; every pan/zoom is an eased shot (>= 0.5 s).
+    this.cam = new Camera({worldW: WORLD_W, worldH: WORLD_H, x: start.x, y: start.y - FOCUS_DY})
+    this.follow = null            // current shot target: {x,y} or () => {x,y}
+    this.duelOutcome = null
+    this.duelCount = 0
     this.widgets = []
     this.floats = []
     this.flyers = []
@@ -50,7 +62,6 @@ export class BoardScene {
     this.frenzy = false
     this.active = null
     this.branch = null
-    this.duelView = null
     this.starSpace = null
     this.starShown = true
     this.recent = []
@@ -90,26 +101,28 @@ export class BoardScene {
   screenOf(id) {
     const v = this.v(id)
     if (!v) return {x: 320, y: 180}
-    return {x: clamp(v.x - Math.round(this.cam.x), 0, 640), y: clamp(v.y - 18 - Math.round(this.cam.y), 0, 360)}
+    const p = this.cam.toScreen(v.x, v.y - FOCUS_DY)
+    return {x: clamp(p.x, 0, 640), y: clamp(p.y, 0, 360)}
   }
 
-  camTarget() {
-    const f = this.follow
-    const p = typeof f === 'string' ? this.v(f) : f
-    if (!p) return this.cam
-    return {x: clamp(p.x - 320, 0, WORLD_W - 640), y: clamp(p.y - 196, 0, WORLD_H - 360)}
-  }
+  /** Live camera target for a player (tracks them while they walk). */
+  focusOf(id) { return () => { const v = this.v(id); return v ? {x: v.x, y: v.y - FOCUS_DY} : {x: this.cam.x, y: this.cam.y} } }
 
-  camNear(d = 4) { const t = this.camTarget(); return Math.hypot(t.x - this.cam.x, t.y - this.cam.y) < d }
+  /** Start an eased camera shot (pan and/or zoom, >= 0.5 s) without waiting. */
+  aim(target, opts = {}) { this.follow = target; this.cam.go(target, opts) }
+  /** Eased camera shot, then wait until it arrives. */
+  *shot(target, {zoom = 1, dur = 0.8, max = 3} = {}) { this.aim(target, {zoom, dur}); yield* this.waitCam(max) }
+  /** Ease back to the active player at normal zoom if a reaction close-up is still on. */
+  *unzoom() { if (this.active && Math.abs(this.cam.base - 1) > 0.01) yield* this.shot(this.focusOf(this.active), {zoom: 1, dur: 0.6}) }
 
-  *waitCam(max = 3) { const t0 = this.t; while (!this.camNear() && this.t - t0 < max) yield 0 }
+  *waitCam(max = 3) { const t0 = this.t; while (!this.cam.settled && this.t - t0 < max) yield 0 }
   /** Deltarune-party lesson: hold ≥1.6 s after a reward and ≥0.8 s after a speech line before panning on. */
   *waitHold() { while (this.t - this.lastReward < REWARD_HOLD || this.t - this.lastSpeech < SPEECH_HOLD) yield 0 }
   *ui(w) { this.widgets.push(w); while (!w.done) yield 0; return w.result }
 
   *say(body, {seats, speaker, login} = {}) {
-    const f = typeof this.follow === 'string' ? this.v(this.follow) : this.follow
-    const top = !!f && f.y - this.camTarget().y > 230
+    const f = typeof this.follow === 'function' ? this.follow() : this.follow
+    const top = !!f && this.cam.toScreen(f.x, f.y).y > 230
     yield* this.ui(new Speech(this.app, {text: body, seats: seats ?? [], speaker, login, top}))
     this.lastSpeech = this.t
   }
@@ -127,17 +140,15 @@ export class BoardScene {
   // ---------------- flow ----------------
   *main() {
     const start = this.spaces.get(OLYMPUS.start)
-    this.follow = {x: start.x, y: start.y}
+    this.aim({x: start.x, y: start.y - FOCUS_DY}, {zoom: 1})
     yield 0.5
     yield* this.say('Welcome to the Olympus Colosseum! I am Nous Girl, your host. Ten turns, a minigame after each, and the most Stars wins!', {seats: this.humanSeats()})
     yield* this.orderRoll()
     yield* this.say('Bring me 20 coins and I will trade you a Star. Here is where it waits right now!', {seats: this.humanSeats()})
     const star = this.spaces.get(this.starSpace)
-    this.follow = {x: star.x, y: star.y}
-    yield* this.waitCam(4)
+    yield* this.shot({x: star.x, y: star.y - FOCUS_DY}, {zoom: 1, dur: 1.0, max: 4})
     yield 1.0
-    this.follow = this.order[0]
-    yield* this.waitCam(4)
+    yield* this.shot(this.focusOf(this.order[0]), {zoom: 1, dur: 1.0, max: 4})
     yield* this.banner(`TURN 1/${this.rounds}`, {sub: 'Let the games begin!'})
     this.app.audio.jingle('turn_start')
     yield* this.loop()
@@ -196,10 +207,13 @@ export class BoardScene {
     const v = this.v(id)
     yield* this.waitHold()
     this.active = id
-    this.follow = id
-    yield* this.waitCam(3)
+    // B3: the camera belongs to the active player: ease from the previous player (0.8 s in-out),
+    // zoom punch 1.0 -> 1.15 -> 1.0, "<Name>'s Turn!" banner, jump frame.
+    yield* this.shot(this.focusOf(id), {zoom: 1, dur: 0.8})
+    this.cam.punchZoom(PUNCH, 0.9)
+    v.jumpT = 0.45
     this.app.audio.sfx('turn_banner')
-    yield* this.banner(`${v.name}'s turn`, {sub: v.cpu ? `CPU · P${v.seat + 1}` : `P${v.seat + 1} · ${KEYS_SHORT[v.seat]}`, color: SEAT[v.seat], hold: 0.7})
+    yield* this.banner(`${v.name}'s Turn!`, {sub: v.cpu ? `CPU · P${v.seat + 1}` : `P${v.seat + 1} · ${KEYS_SHORT[v.seat]}`, color: SEAT[v.seat], hold: 0.7})
     // Roll phase (items first).
     while (this.game.state.phase === 'roll') {
       const s = this.game.state
@@ -323,31 +337,32 @@ export class BoardScene {
     return {type: 'choose', option: opts[index].id}
   }
 
+  /**
+   * D4: a duel is settled by a real 2-player minigame (seeded pick of benchmark-shootout / merge-conflict),
+   * ctx.players = [challenger, rival] with seats preserved. Iris out to the minigame scene (teams card, rules,
+   * play, result card), iris back; the board then dispatches `duel-result` with the winner.
+   */
   *duel(s) {
     const {player, rival, stake} = s.pending
-    const a = this.v(player), b = this.v(rival)
-    const vals = [1 + Math.floor(this.app.rng() * 10), 1 + Math.floor(this.app.rng() * 10)]
-    this.duelView = {a, b, stake, dice: [{spin: true, v: vals[0]}, {spin: true, v: vals[1]}], anim: new Anim()}
-    const spin = this.app.audio.loop('dice_spin')
-    const t0 = this.t
-    const delays = [0.7 + this.app.rng() * 0.4, 1.0 + this.app.rng() * 0.5]
-    while (this.duelView.dice.some(d => d.spin)) {
-      ;[a, b].forEach((p, i) => {
-        const d = this.duelView.dice[i]
-        if (!d.spin) return
-        if (p.cpu ? this.t - t0 > delays[i] : this.app.input.take(p.seat, 'a')) { d.spin = false; this.app.audio.sfx('dice_hit') }
-      })
-      yield 0
-    }
-    spin.stop()
-    yield 0.7
-    const winner = vals[0] === vals[1] ? null : vals[0] > vals[1] ? player : rival
+    yield* this.waitHold()
+    const ids = DUEL_GAMES.filter(id => BY_ID[id])
+    const mg = BY_ID[ids[Math.min(ids.length - 1, Math.floor(this.app.rng() * ids.length))]]
+    this.duelOutcome = null
+    this.focus = player
+    this.duelCount += 1
+    this.app.hp.stage = 'duel'
+    this.app.toDuel({mg, duel: {player, rival, stake}, board: this})
+    while (!this.duelOutcome) yield 0          // board is paused while the minigame scene runs
+    const {winner} = this.duelOutcome
+    this.duelOutcome = null
+    this.app.hp.stage = null
+    yield 0.4
     yield* this.say(winner ? `${this.nameOf(winner)} wins the duel!` : 'A draw! Nobody pays.', {seats: this.turnSeats(player)})
-    this.duelView.anim.open = false
-    yield 0.25
-    this.duelView = null
     return {type: 'duel-result', winner}
   }
+
+  /** Called by the app while the screen is covered after a duel minigame. */
+  resumeDuel(outcome) { this.duelOutcome = outcome ?? {winner: null}; this.cam.go(this.focusOf(this.active ?? this.order[0]), {zoom: 1, dur: 0.6}) }
 
   *toMinigame(st) {
     yield* this.waitHold()
@@ -406,6 +421,11 @@ export class BoardScene {
         const from = this.spaces.get(e.from), to = this.spaces.get(e.to)
         if (to.x !== from.x) v.flip = to.x < from.x
         app.audio.sfx('step')
+        // B3: lead slightly ahead in the walk direction (smoothed by the camera).
+        if (e.player === this.active) {
+          const len = Math.hypot(to.x - from.x, to.y - from.y) || 1
+          this.cam.leadTarget = {x: (to.x - from.x) / len * LEAD, y: (to.y - from.y) / len * LEAD * 0.6}
+        }
         let k = 0
         while (k < 1) {
           k = Math.min(1, k + this.dt / STEP_T)
@@ -434,8 +454,14 @@ export class BoardScene {
         const v = this.v(e.player)
         v.counter = null
         v.jumpT = 0.45
-        this.flash = {space: e.space, t: 0}
-        yield 0.35
+        this.cam.leadTarget = {x: 0, y: 0}
+        const kind = e.kind ?? e.base
+        // B4: `?` landing = green flash ring + sfx before the event dialog (never an instant coin change).
+        this.flash = {space: e.space, t: 0, color: kind === 'event' ? C.green : C.white, dur: kind === 'event' ? 0.9 : 0.6}
+        if (kind === 'event') app.audio.sfx('roulette')
+        // B3: zoom in on the character for ?/star/duel/friend reactions (eased back on the next shot).
+        if (['event', 'star', 'duel', 'friend'].includes(kind)) yield* this.shot(this.focusOf(e.player), {zoom: REACT_ZOOM, dur: 0.6})
+        yield kind === 'event' ? 0.6 : 0.35
         return
       }
       case 'star': {
@@ -443,7 +469,8 @@ export class BoardScene {
         const fromSpace = e.space ? this.spaces.get(e.space) : {x: v.x, y: v.y - 60}
         const card = CARD_POS[this.order.indexOf(e.player)] ?? CARD_POS[0]
         if (e.space) this.starShown = false
-        this.flyers.push({x0: fromSpace.x - this.cam.x, y0: fromSpace.y - 30 - this.cam.y, x1: card[0] + 46, y1: card[1] + 28, t: 0, dur: 0.8})
+        const s0 = this.cam.toScreen(fromSpace.x, fromSpace.y - 30)
+        this.flyers.push({x0: s0.x, y0: s0.y, x1: card[0] + 46, y1: card[1] + 28, t: 0, dur: 0.8})
         app.audio.jingle('star_get')
         yield 0.8
         v.stars = e.stars
@@ -454,16 +481,18 @@ export class BoardScene {
         if (e.space && e.next && e.next !== e.space) {
           yield* this.say('The Star is moving to a new spot. Look!', {seats: this.turnSeats(e.player)})
           const nx = this.spaces.get(e.next)
-          this.follow = {x: nx.x, y: nx.y}
-          yield* this.waitCam(4)
+          // B3: zoom out to the whole board, pan/zoom to the new star, then back to the player.
+          yield* this.shot({x: WORLD_W / 2, y: WORLD_H / 2}, {zoom: OVERVIEW, dur: 1.0, max: 4})
           this.starSpace = e.next
           this.starShown = true
           this.starPop = 0
           app.audio.sfx('item')
-          yield 1.2
-          this.follow = this.active
-          yield* this.waitCam(4)
+          yield 0.9
+          yield* this.shot({x: nx.x, y: nx.y - FOCUS_DY}, {zoom: 1, dur: 1.0, max: 4})
+          yield 0.8
+          yield* this.shot(this.focusOf(this.active ?? e.player), {zoom: 1, dur: 0.9, max: 4})
         }
+        yield* this.unzoom()
         this.starShown = true
         return
       }
@@ -491,13 +520,18 @@ export class BoardScene {
         const to = this.spaces.get(e.to)
         v.x = to.x; v.y = to.y; v.space = e.to
         app.audio.sfx('whoosh')
-        yield* this.waitCam(4)
+        yield* this.shot(this.focusOf(e.player), {zoom: 1, dur: 0.8, max: 4})
         for (let k = 0; k < 1; k += this.dt / 0.3) { v.alpha = k; yield 0 }
         v.alpha = 1
         return
       }
       case 'encounter':
         for (const line of e.lines) yield* this.say(`${e.title}! ${line.text}`, {seats: this.turnSeats(e.player)})
+        return
+      case 'event-resolved':
+      case 'end':
+      case 'handoff':
+        yield* this.unzoom()
         return
       case 'swap-coins': {
         for (const v of [this.v(e.player), this.v(e.other)]) this.floats.push(new Float('Swap!', v.x, v.y - 60, {color: C.peri}))
@@ -512,7 +546,7 @@ export class BoardScene {
         yield* this.say(`${this.nameOf(e.player)} and ${this.nameOf(e.friend)} are friends! +5 coins each.`, {seats: this.turnSeats(e.player)})
         return
       case 'duel-pick':
-        yield* this.say('A Duel Space! Pick a rival and a stake. Dice decide the winner.', {seats: this.turnSeats(e.player)})
+        yield* this.say('A Duel Space! Pick a rival and a stake, then settle it in a duel minigame.', {seats: this.turnSeats(e.player)})
         return
       case 'duel':
         yield* this.say(`${this.nameOf(e.player)} challenges ${this.nameOf(e.rival)} for ${e.stake} coins!`, {seats: this.turnSeats(e.player)})
@@ -520,8 +554,7 @@ export class BoardScene {
       case 'round': {
         this.round = e.round
         this.app.hp.round = e.round
-        this.follow = e.active
-        yield* this.waitCam(3)
+        yield* this.shot(this.focusOf(e.active), {zoom: 1, dur: 0.8})
         yield* this.banner(`TURN ${e.round}/${this.rounds}`, {sub: e.round === this.rounds ? 'Final turn!' : ''})
         this.app.audio.jingle('turn_start')
         return
@@ -530,14 +563,17 @@ export class BoardScene {
         this.frenzy = true
         app.audio.sfx('turn_banner')
         app.audio.bgm('frenzy')
+        // B3: whole-board overview for the Frenzy (friend spaces turn into duel spaces), then back.
+        const back = this.follow
+        yield* this.shot({x: WORLD_W / 2, y: WORLD_H / 2}, {zoom: OVERVIEW, dur: 1.0, max: 4})
         yield* this.banner('LAST 5 TURNS!', {sub: 'Final 5 Frenzy', color: C.red, hold: 1.4})
-        yield* this.say('It is the Final 5 Frenzy! Blue and red spaces now give and take double coins!', {seats: this.humanSeats()})
+        yield* this.say('It is the Final 5 Frenzy! Blue and red spaces give and take double coins, and Friend Spaces are now Duel Spaces!', {seats: this.humanSeats()})
+        yield* this.shot(back ?? this.focusOf(this.order[0]), {zoom: 1, dur: 1.0, max: 4})
         return
       }
       case 'frenzy-roulette': {
         const v = this.v(e.player)
-        this.follow = e.player
-        yield* this.waitCam(4)
+        yield* this.shot(this.focusOf(e.player), {zoom: 1, dur: 0.8, max: 4})
         yield* this.say(`${v.name}, you are in last place. Let me spin the roulette for you!`, {seats: this.humanSeats()})
         yield* this.ui(new Roulette(app, {title: `Frenzy Roulette: ${v.name}`, items: PRIZES.map(p => PRIZE_LABEL[p]),
           target: PRIZES.indexOf(e.prize), start: Math.floor(app.rng() * 4), color: C.red}))
@@ -568,22 +604,18 @@ export class BoardScene {
       if (v.jumpT > 0) v.jumpT -= dt
       if (v.dice) v.dice.t += dt
     }
-    if (this.flash) { this.flash.t += dt; if (this.flash.t > 0.6) this.flash = null }
+    if (this.flash) { this.flash.t += dt; if (this.flash.t > (this.flash.dur ?? 0.6)) this.flash = null }
     if (this.starPop !== undefined) this.starPop += dt
     this.orderPanel?.anim.update(dt)
-    this.duelView?.anim.update(dt)
-    // Camera: exponential ease toward the target, never snaps.
-    const tgt = this.camTarget()
-    const k = 1 - Math.exp(-dt * 4.2)
-    this.cam.x += (tgt.x - this.cam.x) * k
-    this.cam.y += (tgt.y - this.cam.y) * k
+    // Camera: eased shots (pan + zoom), smoothed walk lead, zoom punch. Never snaps.
+    this.cam.update(dt)
   }
 
   draw(g) {
     const app = this.app
-    const cx = Math.round(this.cam.x), cy = Math.round(this.cam.y)
     g.save()
-    g.translate(-cx, -cy)
+    this.cam.apply(g)                 // world layers (board, tiles, sprites, floats) go through the camera
+    g.imageSmoothingEnabled = false
     const board = app.assets.img(BOARD_ART.image)
     if (board) g.drawImage(board, 0, 0)
     else { g.fillStyle = C.bg; g.fillRect(0, 0, WORLD_W, WORLD_H) }
@@ -594,7 +626,6 @@ export class BoardScene {
     g.restore()
     this.drawHUD(g)
     this.drawOrderPanel(g)
-    this.drawDuel(g)
     for (const f of this.flyers) {
       const k = easeInOut(f.t / f.dur)
       const s = 1.5 - k * 0.5
@@ -612,14 +643,25 @@ export class BoardScene {
 
   drawSpaces(g) {
     const app = this.app
+    // B1: 48x48 tiles centred on the engine coordinate, drawn by the effective type (duel acts as friend
+    // before the Frenzy, friend acts as duel from it). The star spot keeps its pedestal tile.
+    const h = TILE / 2
     for (const s of this.spaces.values()) {
-      const img = app.assets.img(`assets/ui/spaces/${s.type}.png`)
-      if (img) g.drawImage(img, s.x - 12, s.y - 12)
+      const type = effectiveType(s, this.frenzy)
+      const img = app.assets.img(`assets/ui/spaces/${type}.png`)
+      if (img) g.drawImage(img, s.x - h, s.y - h, TILE, TILE)
       if (this.flash?.space === s.id) {
+        const f = this.flash, dur = f.dur ?? 0.6
         g.save()
-        g.globalAlpha = 1 - this.flash.t / 0.6
-        g.strokeStyle = C.white; g.lineWidth = 2
-        g.beginPath(); g.arc(s.x, s.y, 12 + this.flash.t * 30, 0, Math.PI * 2); g.stroke()
+        if (f.color === C.green) {
+          // `?` landing: green glow on the tile plus an expanding ring
+          g.globalAlpha = 0.45 * (1 - f.t / dur)
+          g.fillStyle = C.green
+          g.beginPath(); g.arc(s.x, s.y, h + 2, 0, Math.PI * 2); g.fill()
+        }
+        g.globalAlpha = 1 - f.t / dur
+        g.strokeStyle = f.color ?? C.white; g.lineWidth = 3
+        g.beginPath(); g.arc(s.x, s.y, h + f.t * 40, 0, Math.PI * 2); g.stroke()
         g.restore()
       }
     }
@@ -627,15 +669,15 @@ export class BoardScene {
       const s = this.spaces.get(this.starSpace)
       const pop = this.starPop !== undefined ? easeOut(clamp(this.starPop / 0.4, 0, 1)) : 1
       const bob = Math.round(Math.sin(this.t * 3) * 2)
-      app.sprites.draw(g, 'nous-girl', 0, s.x + 24, s.y + 4, 0.36)
-      const sc = 1.5 * pop
-      starIcon(g, app.assets, s.x - 8 * sc, s.y - 30 + bob - 8 * sc, sc)
+      app.sprites.draw(g, 'nous-girl', 0, s.x + 34, s.y + 6, 0.5)
+      const sc = 2 * pop
+      starIcon(g, app.assets, s.x - 8 * sc, s.y - 34 + bob - 8 * sc, sc)
     }
   }
 
   drawPlayers(g) {
     const app = this.app
-    // Spread players resting on the same space.
+    // B2: players resting on the same space fan out (FAN px apart, alternating depth) so none hides another.
     const groups = new Map()
     for (const id of this.order) {
       const v = this.v(id)
@@ -645,7 +687,8 @@ export class BoardScene {
     }
     const offs = new Map()
     for (const ids of groups.values()) {
-      ids.forEach((id, i) => offs.set(id, ids.length === 1 ? {x: 0, y: 0} : {x: (i - (ids.length - 1) / 2) * 24, y: (i % 2) * 6 - 3}))
+      const seats = [...ids].sort((a, b) => this.v(a).seat - this.v(b).seat)
+      seats.forEach((id, i) => offs.set(id, seats.length === 1 ? {x: 0, y: 0} : {x: (i - (seats.length - 1) / 2) * FAN, y: (i % 2) * 8 - 4}))
     }
     const list = this.order.map(id => this.v(id)).sort((a, b) => (a.id === this.active) - (b.id === this.active) || a.y - b.y)
     for (const v of list) {
@@ -655,7 +698,7 @@ export class BoardScene {
       g.globalAlpha = 0.85 * v.alpha
       g.strokeStyle = SEAT[v.seat]
       g.lineWidth = v.id === this.active ? 2 : 1
-      g.beginPath(); g.ellipse(x, y + 1, 11, 4, 0, 0, Math.PI * 2); g.stroke()
+      g.beginPath(); g.ellipse(x, y + 1, 16, 6, 0, 0, Math.PI * 2); g.stroke()
       g.restore()
       let frame = 0
       if (v.jumpT > 0) frame = 3
@@ -790,24 +833,6 @@ export class BoardScene {
       text(g, v.name, x + 70, yy + 14, {size: 11, color: C.text})
       diceFace(g, this.app.assets, r.value, x + w - 32, yy, 18)
     })
-    g.restore()
-  }
-
-  drawDuel(g) {
-    const d = this.duelView
-    if (!d) return
-    g.save()
-    g.globalAlpha = d.anim.k
-    nine(g, this.app.assets.img('assets/ui/frame.png'), 170, 90, 300, 130)
-    text(g, `DUEL · ${d.stake} coins`, 320, 112, {size: 13, color: C.white, align: 'center'})
-    ;[d.a, d.b].forEach((p, i) => {
-      const x = i === 0 ? 240 : 400
-      this.app.sprites.draw(g, p.id, d.dice[i].spin ? 0 : 3, x, 200, 0.5)
-      text(g, p.name, x, 214, {size: 9, color: SEAT[p.seat], align: 'center'})
-      const face = d.dice[i].spin ? 1 + (Math.floor(this.t * 18 + i * 4) % 10) : d.dice[i].v
-      diceFace(g, this.app.assets, face, x - 14, 120, 28)
-    })
-    text(g, 'VS', 320, 170, {size: 16, color: C.peri, align: 'center'})
     g.restore()
   }
 }

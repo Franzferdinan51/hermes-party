@@ -32,7 +32,7 @@ class App {
     this.rng = rngFrom(this.params.seed)
     this.hp = {
       scene: 'loading', stage: null, round: 0, rounds: 10, standings: [], events: [], errors: [], minigamesPlayed: [],
-      seed: this.params.seed, transitions: [], maxCovered: 0, winners: [],
+      seed: this.params.seed, transitions: [], maxCovered: 0, winners: [], duelsPlayed: [],
     }
     window.__HP = this.hp
     this.assets = new Assets()
@@ -101,7 +101,11 @@ class App {
   /** Change scene under a wipe. */
   go(scene, kind = 'stripe', {focusIn, focusOutFn} = {}) {
     const first = !this.scene
-    const tr = this.wipe(kind, {focusIn, onCovered: () => { this.scene = scene; this.hp.scene = scene.name; scene.enter?.() }})
+    const tr = this.wipe(kind, {focusIn, onCovered: () => {
+      const prev = this.scene
+      this.scene = scene; this.hp.scene = scene.name; scene.enter?.()
+      if (prev && prev !== scene) prev.leave?.()
+    }})
     tr.focusOutFn = focusOutFn
     if (first) { tr.phase = 'hold'; tr.t = 0; tr.onCovered() }
   }
@@ -112,6 +116,7 @@ class App {
   startGame(players) {
     this.hp.players = players.map(p => ({id: p.id, seat: p.seat, cpu: p.cpu}))
     this.hp.minigamesPlayed = []
+    this.hp.duelsPlayed = []
     this.hp.round = 0
     this.board = new BoardScene(this, players)
     this.go(this.board, 'stripe')
@@ -122,10 +127,19 @@ class App {
     this.go(new MinigameScene(this, {mg, pending, board}), 'iris', {focusIn: focus, focusOutFn: () => ({x: 320, y: 180})})
   }
 
-  backToBoard(events) {
+  /** D4: a duel is a real 2-player minigame (iris in/out like the round minigame). */
+  toDuel({mg, duel, board}) {
+    const focus = board.screenOf(duel.player)
+    this.go(new MinigameScene(this, {mg, pending: {type: 'duel', kind: '4way', teams: null}, board, duel}), 'iris',
+      {focusIn: focus, focusOutFn: () => ({x: 320, y: 180})})
+  }
+
+  /** events = minigame-result events, or {winner, loser, amount} after a duel minigame. */
+  backToBoard(events, {duel = false} = {}) {
     const board = this.board
     this.go(board, 'iris', {focusIn: {x: 320, y: 180}, focusOutFn: () => {
-      board.resume(events)
+      if (duel) board.resumeDuel(events)
+      else board.resume(events)
       return board.screenOf(board.active ?? board.order[0])
     }})
   }

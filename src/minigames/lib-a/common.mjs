@@ -1,7 +1,10 @@
 // Shared helpers for the mini-a 4way minigames.
 // Pure: no timers, no globals, no Audio. All time comes from update(dt); all randomness from ctx.rng.
 
-export const PCOL = ['#8585F9', '#F26D6D', '#6DF2A4', '#F5C542'];
+// Seat colours P1..P4 (P4 pink; gold is reserved for coins/stars/tokens). Look up by seatOf(p).
+export const PCOL = ['#8585F9', '#F26D6D', '#6DF2A4', '#F28DC8'];
+/** Select-screen seat 0..3 of a player (labels/colours); falls back to the compact index. */
+export const seatOf = (p) => (p && p.seat != null ? p.seat : (p && p.index) || 0);
 export const PAL = {
   deep: '#0D0D24', bg: '#191930', navy: '#000091', blue: '#0000F2', peri: '#8585F9',
   text: '#E6E6EF', white: '#FAFAFF', gold: '#F5C542', red: '#F26D6D', green: '#6DF2A4',
@@ -155,7 +158,7 @@ export function drawPlayer(g, p, x, feetY, t, s = {}) {
       g.drawImage(img, X - SPRITE / 2, Y - SPRITE, SPRITE, SPRITE);
     }
   } else {
-    rect(g, X - 10, Y - 40, 20, 40, PCOL[p.index % 4]);
+    rect(g, X - 10, Y - 40, 20, 40, PCOL[seatOf(p) % 4]);
   }
   g.globalAlpha = prevA;
   if (s.stunned) drawStunStars(g, X, Y - SPRITE + 2, t);
@@ -170,10 +173,10 @@ export function drawStunStars(g, x, y, t) {
 
 // small "P1" tag in the seat colour
 export function tag(g, p, x, y) {
-  const c = PCOL[p.index % 4];
+  const c = PCOL[seatOf(p) % 4];
   rect(g, x - 11, y - 9, 22, 11, PAL.deep);
   rect(g, x - 10, y - 8, 20, 9, c);
-  text(g, `P${p.index + 1}`, x, y - 1, { size: 8, align: 'center', color: PAL.deep, shadow: 0 });
+  text(g, `P${seatOf(p) + 1}`, x, y - 1, { size: 8, align: 'center', color: PAL.deep, shadow: 0 });
 }
 
 export function shortName(p, n = 10) {
@@ -259,9 +262,9 @@ export function drawFinish(g, flow, players) {
   text(g, 'FINISH!', 320, 172, { size: 36, align: 'center', color: PAL.white, shadow: 3, shadowColor: PAL.blue });
   if (st.finT > 0.4 && st.result) {
     const ws = players.filter((p) => st.result.winners.includes(p.id));
-    const names = ws.map((p) => `P${p.index + 1} ${shortName(p, 12)}`).join(' & ');
+    const names = ws.map((p) => `P${seatOf(p) + 1} ${shortName(p, 12)}`).join(' & ');
     const verb = ws.length > 1 ? 'WIN!' : 'WINS!';
-    panel(g, 120, 206, 400, 30, PAL.deep, ws.length === 1 ? PCOL[ws[0].index % 4] : PAL.peri);
+    panel(g, 120, 206, 400, 30, PAL.deep, ws.length === 1 ? PCOL[seatOf(ws[0]) % 4] : PAL.peri);
     text(g, `${names} ${verb}`, 320, 227, { size: ws.length > 2 ? 11 : 14, align: 'center', color: PAL.white });
   }
 }

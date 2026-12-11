@@ -1,0 +1,145 @@
+// Seat map (repair D2): ctx.players in SEAT order with a `seat` field, ctx.input maps index -> seat keys.
+// For all 8 minigames, with seats [0,2,3] on (seat 1 OFF) and a turn order different from seat order,
+// pressing seat 2's keys moves only the player whose label is P3, and every sprite's nearest tag is its own seat.
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {MINIGAMES} from '../src/minigames/registry.mjs'
+import {Input} from '../src/ui/input.mjs'
+import {seatOrderedPlayers, minigameInput} from '../src/scenes/seats.mjs'
+
+const DT = 1 / 60
+const SECONDS = 14
+// Turn order (what the board passes) differs from seat order on purpose.
+const PEOPLE = [{id: 'dev-s3', name: 'Dev Three', cpu: false, seat: 3}, {id: 'dev-s0', name: 'Dev Zero', cpu: false, seat: 0},
+  {id: 'dev-s2', name: 'Dev Two', cpu: false, seat: 2}]
+const TEAMS = {
+  '1v3': {'dev-s0': 'A', 'dev-s2': 'B', 'dev-s3': 'B'},
+  // seat 2 types first for its team, so its own presses decide when it hops
+  '2v2': {'dev-s0': 'A', 'dev-s2': 'B', 'dev-s3': 'B'},
+}
+// rate-limit-dash's camera follows the race leader and spreads runners sharing a lane (draw-only), so other
+// runners' screen x legitimately shifts when P3 moves; there only their frame and height must stay the same.
+const SCROLLS_X = new Set(['rate-limit-dash'])
+const DIRS = ['left', 'right', 'up', 'down']
+
+function rngFrom(seed) {
+  let a = seed >>> 0
+  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+}
+
+function frameSet(id) {
+  return [0, 1, 2, 3].map(f => ({pid: id, f, complete: true, width: 100, height: 100, naturalWidth: 100, naturalHeight: 100}))
+}
+
+// Recording 2D context: tracks the transform; logs sprite draws (by player id) and P# labels in world coords.
+function recG() {
+  let m = [1, 0, 0, 1, 0, 0]
+  const stack = []
+  const log = {sprites: [], labels: []}
+  const pt = (x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]
+  const mul = (a, b, c, d, e, f) => { m = [m[0] * a + m[2] * b, m[1] * a + m[3] * b, m[0] * c + m[2] * d, m[1] * c + m[3] * d, m[0] * e + m[2] * f + m[4], m[1] * e + m[3] * f + m[5]] }
+  const api = {
+    save() { stack.push(m) }, restore() { m = stack.pop() ?? [1, 0, 0, 1, 0, 0] },
+    translate(x, y) { mul(1, 0, 0, 1, x, y) }, scale(x, y) { mul(x, 0, 0, y, 0, 0) },
+    rotate(r) { const c = Math.cos(r), s = Math.sin(r); mul(c, s, -s, c, 0, 0) },
+    setTransform(a, b, c, d, e, f) { m = typeof a === 'object' ? [1, 0, 0, 1, 0, 0] : [a, b, c, d, e, f] },
+    resetTransform() { m = [1, 0, 0, 1, 0, 0] }, transform(a, b, c, d, e, f) { mul(a, b, c, d, e, f) },
+    drawImage(img, ...a) {
+      if (!img || img.pid === undefined) return
+      const [dx, dy] = a.length >= 8 ? [a[4], a[5]] : [a[0], a[1]]
+      const [dw, dh] = a.length >= 8 ? [a[6], a[7]] : a.length >= 4 ? [a[2], a[3]] : [img.width, img.height]
+      const [x0, y0] = pt(dx, dy), [x1, y1] = pt(dx + dw, dy + dh)
+      log.sprites.push({pid: img.pid, f: img.f, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, x0, y0})
+    },
+    fillText(s, x, y) {
+      const hit = /^P([1-4])\b/.exec(String(s))
+      if (hit) { const [X, Y] = pt(x, y); log.labels.push({seat: Number(hit[1]) - 1, text: String(s), x: X, y: Y}) }
+    },
+    measureText: s => ({width: String(s).length * 6}),
+    createLinearGradient: () => ({addColorStop() {}}), createRadialGradient: () => ({addColorStop() {}}),
+    createPattern: () => null, getImageData: () => ({data: new Uint8ClampedArray(4)}),
+  }
+  const g = new Proxy(api, {get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => { t[k] = v; return true }})
+  return {g, log}
+}
+
+// Seat 2 presses: a different direction every 0.2 s (edge + hold) and A every 0.3 s.
+function press(input, frame) {
+  input.endStep()
+  for (const k of [...DIRS, 'a']) input.held.delete(`2:${k}`)
+  const dir = DIRS[Math.floor(frame / 12) % 4]
+  input.held.add(`2:${dir}`)
+  if (frame % 12 === 0) input.fresh.add(`2:${dir}`)
+  if (frame % 18 === 0) { input.fresh.add('2:a'); input.held.add('2:a') }
+}
+
+function run(mod, seed, pressing) {
+  const input = new Input()
+  const teams = TEAMS[mod.kind] ?? {}
+  const players = seatOrderedPlayers(PEOPLE, {team: id => teams[id] ?? null, frames: frameSet})
+  const ctx = {width: 640, height: 360, players, input: minigameInput(input, players), sfx() {}, rng: rngFrom(seed), speed: 1}
+  const inst = mod.create(ctx)
+  const frames = []
+  for (let i = 0; i < SECONDS * 60; i += 1) {
+    if (pressing) press(input, i); else input.endStep()
+    const r = inst.update(DT)
+    const {g, log} = recG()
+    inst.draw(g)
+    frames.push(log)
+    if (r) break
+  }
+  inst.dispose?.()
+  return {players, frames}
+}
+
+const pos = (log, pid) => log.sprites.filter(s => s.pid === pid)
+
+test('seat-ordered ctx.players: index = position, seat kept, input reads that seat', () => {
+  const players = seatOrderedPlayers(PEOPLE)
+  assert.deepEqual(players.map(p => [p.id, p.index, p.seat]), [['dev-s0', 0, 0], ['dev-s2', 1, 2], ['dev-s3', 2, 3]])
+  const input = new Input()
+  const view = minigameInput(input, players)
+  input.held.add('2:right'); input.fresh.add('2:a')
+  assert.equal(view.down(1, 'right'), true)
+  assert.equal(view.pressed(1, 'a'), true)
+  assert.equal(view.down(0, 'right') || view.down(2, 'right'), false)
+})
+
+for (const mod of MINIGAMES) {
+  test(`${mod.id}: seat 2 keys move only the P3 character; tags follow seats`, () => {
+    const seed = 3
+    const idle = run(mod, seed, false)
+    const busy = run(mod, seed, true)
+    // 1) Labels: no "P2" (seat 1 is OFF); each drawn sprite's nearest tag is its own seat.
+    let checked = 0
+    for (const {frames} of [idle, busy]) {
+      for (const log of frames) {
+        assert.ok(!log.labels.some(l => l.seat === 1), `${mod.id}: a P2 label is drawn although seat 1 is OFF`)
+        if (!log.labels.length) continue
+        for (const p of PEOPLE) {
+          for (const s of pos(log, p.id)) {
+            const near = log.labels.reduce((b, l) => { const d = Math.hypot(l.x - s.cx, l.y - s.y0); return d < b.d ? {d, l} : b }, {d: Infinity}).l
+            assert.equal(near.seat, p.seat, `${mod.id}: sprite of seat ${p.seat} is tagged ${near.text}`)
+            checked += 1
+          }
+        }
+      }
+    }
+    assert.ok(checked > 100, `${mod.id}: only ${checked} sprite/tag pairs checked`)
+    // 2) Movement: pressing seat 2 changes the seat-2 sprite and no other sprite.
+    const n = Math.min(idle.frames.length, busy.frames.length)
+    const moved = Object.fromEntries(PEOPLE.map(p => [p.id, 0]))
+    for (let i = 0; i < n; i += 1) {
+      for (const p of PEOPLE) {
+        const a = pos(idle.frames[i], p.id), b = pos(busy.frames[i], p.id)
+        const skipX = p.id !== 'dev-s2' && SCROLLS_X.has(mod.id)
+        const d = a.length !== b.length ? (skipX ? 0 : 1) : a.reduce((sum, s, k) =>
+          sum + (skipX ? 0 : Math.abs(s.cx - b[k].cx)) + Math.abs(s.y0 - b[k].y0) + (s.f !== b[k].f ? 1 : 0), 0)
+        moved[p.id] += d
+      }
+    }
+    assert.ok(moved['dev-s2'] > 0, `${mod.id}: seat 2 keys did not move the P3 character ${JSON.stringify(moved)}`)
+    assert.equal(moved['dev-s0'], 0, `${mod.id}: seat 2 keys moved P1 ${JSON.stringify(moved)}`)
+    assert.equal(moved['dev-s3'], 0, `${mod.id}: seat 2 keys moved P4 ${JSON.stringify(moved)}`)
+  })
+}

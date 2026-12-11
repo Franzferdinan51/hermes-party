@@ -6,7 +6,7 @@ export const C = {
   marble: '#C9C9DE', ink: '#1C1C44',
 }
 // Seat colours (gold is reserved for coins and stars).
-export const SEAT = ['#8585F9', '#F26D6D', '#6DF2A4', '#5CC8F2']
+export const SEAT = ['#8585F9', '#F26D6D', '#6DF2A4', '#F28DC8']
 export const FONT = '"Mona Sans","Helvetica Neue",Arial,sans-serif'
 export const MONO = 'ui-monospace,Menlo,Consolas,monospace'
 

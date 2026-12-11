@@ -6,6 +6,7 @@ import {KIND_LABEL} from '../minigames/registry.mjs'
 import {C, SEAT, nine, text, coinIcon, ordinal} from '../ui/draw.mjs'
 import {Anim, pop} from '../ui/widgets.mjs'
 import {Co, wrap, easeOut, clamp, rngFrom} from '../ui/util.mjs'
+import {seatOrderedPlayers, minigameInput} from './seats.mjs'
 
 const TEAM_COL = {A: '#3D5CF2', B: '#F26D6D'}
 export const RULES_AUTO = 4
@@ -14,12 +15,14 @@ export const RESULT_HOLD = 1.6
 export class MinigameScene {
   name = 'minigame'
 
-  constructor(app, {mg, pending, board}) {
+  /** duel = {player, rival, stake}: a 2-player duel minigame; the board dispatches `duel-result` itself. */
+  constructor(app, {mg, pending, board, duel = null}) {
     this.app = app
     this.mg = mg
     this.pending = pending
     this.board = board
-    this.order = board.order
+    this.duel = duel
+    this.order = duel ? [duel.player, duel.rival] : board.order
     this.stage = 'teams'
     this.t = 0
     this.stageT = 0
@@ -29,12 +32,11 @@ export class MinigameScene {
     this.failed = false
     this.anim = new Anim(0.25)
     const team = id => pending.teams ? (pending.teams.A.includes(id) ? 'A' : 'B') : null
-    // Compact indices 0..n-1 in turn order; each maps to the player's real input seat.
-    this.players = this.order.map((id, index) => {
-      const v = board.v(id)
-      return {id, name: v.name, cpu: v.cpu, team: team(id), index, seat: v.seat, frames: app.sprites.frames(id)}
-    })
-    this.rng = rngFrom((app.params.seed * 977 + board.round * 7919 + 13) >>> 0)
+    // D2: ctx.players in SEAT order (P1..P4), index = position, seat = select-screen seat; input index -> seat keys.
+    this.players = seatOrderedPlayers(this.order.map(id => board.v(id)), {team, frames: id => app.sprites.frames(id)})
+    // Teams card layout: real teams, or challenger vs rival for a duel.
+    this.cardTeams = duel ? {A: [duel.player], B: [duel.rival]} : pending.teams
+    this.rng = rngFrom((app.params.seed * 977 + board.round * 7919 + (duel ? 104729 * (1 + (board.duelCount ?? 0)) : 13)) >>> 0)
     this.co = new Co(this.flow())
   }
 
@@ -80,23 +82,38 @@ export class MinigameScene {
     const humans = this.players.filter(p => !p.cpu).map(p => p.id)
     const won = humans.length === 0 || humans.some(id => this.result.winners.includes(id))
     this.app.audio.jingle(won ? 'minigame_win' : 'minigame_lose', {duck: false})
-    this.events = this.board.dispatch({type: 'minigame-result', ranking: this.result.ranking, winners: this.result.winners})
-    this.app.hp.minigamesPlayed.push(this.mg.id)
+    if (this.duel) {
+      // One winner takes the stake (capped by the loser's coins); a shared win is a draw.
+      const winner = this.result.winners.length === 1 ? this.result.winners[0] : null
+      const loser = winner && this.order.find(id => id !== winner)
+      const amount = winner ? Math.min(this.duel.stake, this.board.v(loser).coins) : 0
+      this.events = {winner, loser, amount}
+      this.app.hp.duelsPlayed.push({game: this.mg.id, round: this.board.round, ...this.events})
+    } else {
+      this.events = this.board.dispatch({type: 'minigame-result', ranking: this.result.ranking, winners: this.result.winners})
+      this.app.hp.minigamesPlayed.push(this.mg.id)
+    }
     this.stage = 'results'
     this.app.hp.stage = 'results-card'
     this.stageT = 0
     this.anim = new Anim(0.25)
     while (this.stageT < RESULT_HOLD + 0.6 || !(this.pressedA() || this.stageT >= 5.5)) yield 0
     this.app.audio.sfx('menu_ok')
-    this.app.backToBoard(this.events)
+    this.app.backToBoard(this.events, {duel: !!this.duel})
+  }
+
+  /** Called by the app once the next scene is in place (screen covered): free the minigame instance now. */
+  leave() {
+    try { this.inst?.dispose?.() } catch {}
+    this.inst = null
   }
 
   start() {
     const app = this.app
     const ctx = {
       width: 640, height: 360,
-      players: this.players.map(({id, name, cpu, team, index, frames}) => ({id, name, cpu, team, index, frames})),
-      input: app.input.view(this.players.map(p => p.seat)),
+      players: this.players.map(p => ({...p})),
+      input: minigameInput(app.input, this.players),
       sfx: name => app.audio.sfx(name),
       rng: this.rng,
       speed: app.params.speed,
@@ -112,7 +129,7 @@ export class MinigameScene {
     if (this.failed) return
     this.failed = true
     this.app.logError(`minigame ${this.mg.id} ${where}: ${err?.stack ?? err}`)
-    const r = randomMinigameResult(this.pending, this.order, this.rng)
+    const r = randomMinigameResult(this.duel ? {kind: '4way', teams: null} : this.pending, this.order, this.rng)
     this.result = {ranking: r.ranking, winners: r.winners}
     try { this.inst?.dispose?.() } catch {}
     this.inst = null
@@ -137,7 +154,8 @@ export class MinigameScene {
         if (r) {
           const good = this.validate(r)
           if (!good) this.fail('result', new Error(`invalid result ${JSON.stringify(r)}`))
-          else { this.result = good; try { this.inst.dispose?.() } catch {} }
+          // Keep the instance alive: its final frame is drawn under the results card; dispose on leaving.
+          else this.result = good
         } else if (this.stageT > this.mg.durationSec + 3) {
           this.fail('timeout', new Error(`no result after ${this.stageT.toFixed(1)} s (durationSec ${this.mg.durationSec})`))
         }
@@ -163,7 +181,7 @@ export class MinigameScene {
   drawTeams(g) {
     const app = this.app
     const k = this.anim.k
-    const p = this.pending
+    const p = this.duel ? {...this.pending, kind: 'duel', teams: this.cardTeams} : this.pending
     g.fillStyle = C.deep
     g.fillRect(0, 0, 640, 360)
     if (p.teams) {
@@ -180,7 +198,7 @@ export class MinigameScene {
       ;['A', 'B'].forEach((side, si) => {
         const ids = p.teams[side]
         const cx = si === 0 ? 160 : 480
-        text(g, p.kind === '1v3' ? (si === 0 ? 'SOLO' : 'TEAM') : `TEAM ${si === 0 ? 'BLUE' : 'RED'}`, cx, 70, {size: 18, color: C.white, align: 'center', alpha: k})
+        text(g, p.kind === 'duel' ? (si === 0 ? 'CHALLENGER' : 'RIVAL') : p.kind === '1v3' ? (si === 0 ? 'SOLO' : 'TEAM') : `TEAM ${si === 0 ? 'BLUE' : 'RED'}`, cx, 70, {size: 18, color: C.white, align: 'center', alpha: k})
         ids.forEach((id, i) => {
           const x = cx + (i - (ids.length - 1) / 2) * 76
           const pl = this.players.find(q => q.id === id)
@@ -205,7 +223,8 @@ export class MinigameScene {
         text(g, pl.cpu ? 'CPU' : `P${pl.seat + 1}`, x, 276, {size: 9, color: SEAT[pl.seat], align: 'center', alpha: k})
       })
     }
-    text(g, `${KIND_LABEL[p.kind] ?? p.kind} · ${this.mg.title}`, 320, 320, {size: 13, color: C.peri, align: 'center', alpha: k})
+    const head = this.duel ? `DUEL · ${this.duel.stake} coins` : KIND_LABEL[p.kind] ?? p.kind
+    text(g, `${head} · ${this.mg.title}`, 320, 320, {size: 13, color: C.peri, align: 'center', alpha: k})
   }
 
   drawRules(g, plain = false) {
@@ -236,6 +255,7 @@ export class MinigameScene {
   }
 
   drawResults(g) {
+    if (this.duel) return this.drawDuelResult(g)
     const app = this.app
     const k = this.anim.k
     const mgr = this.events?.find(e => e.type === 'minigame-result')
@@ -272,6 +292,42 @@ export class MinigameScene {
       if (this.stageT > RESULT_HOLD) {
         const label = this.humanSeats().length ? 'Press A to continue' : 'Back to the board…'
         text(g, label, 320, 292, {size: 9, color: C.text, align: 'center', alpha: 0.6 + 0.4 * Math.sin(this.t * 5)})
+      }
+    })
+  }
+
+  /** Duel result card: winner takes the stake from the loser (coins move on the board afterwards). */
+  drawDuelResult(g) {
+    const app = this.app
+    const k = this.anim.k
+    const r = this.events
+    if (!r) return
+    g.fillStyle = `rgba(13,13,36,${0.55 * k})`
+    g.fillRect(0, 0, 640, 360)
+    pop(g, k, 320, 180, () => {
+      nine(g, app.assets.img('assets/ui/frame.png'), 170, 80, 300, 200)
+      text(g, r.winner ? 'Duel won!' : 'Duel drawn!', 320, 106, {size: 16, color: C.white, align: 'center'})
+      this.order.forEach((id, i) => {
+        const pl = this.players.find(p => p.id === id)
+        const x = i === 0 ? 250 : 390
+        const win = r.winner === id
+        const bounce = win ? Math.abs(Math.sin(this.t * 5)) * 5 : 0
+        app.sprites.draw(g, id, win ? 3 : 0, x, 210 - bounce, 0.6)
+        text(g, pl.name, x, 228, {size: 10, color: C.white, align: 'center'})
+        text(g, pl.cpu ? 'CPU' : `P${pl.seat + 1}`, x, 241, {size: 9, color: SEAT[pl.seat], align: 'center'})
+        const net = !r.winner ? 0 : win ? r.amount : -r.amount
+        const show = clamp((this.stageT - 0.4) / 0.25, 0, 1)
+        if (r.winner) {
+          g.save(); g.globalAlpha *= show
+          coinIcon(g, app.assets, x - 18, 248)
+          text(g, `${net > 0 ? '+' : ''}${net}`, x - 2, 259, {size: 13, color: net > 0 ? C.gold : C.red, mono: true})
+          g.restore()
+        }
+      })
+      text(g, 'VS', 320, 180, {size: 16, color: C.peri, align: 'center'})
+      if (this.stageT > RESULT_HOLD) {
+        const label = this.humanSeats().length ? 'Press A to continue' : 'Back to the board…'
+        text(g, label, 320, 272, {size: 9, color: C.text, align: 'center', alpha: 0.6 + 0.4 * Math.sin(this.t * 5)})
       }
     })
   }
