@@ -44,3 +44,9 @@ Model `google/gemini-nano-banana-3` via Nous Portal (`tools/art/gen_art.py`, `im
 | intro_a | bg/minigame-intro | 0.0377 |
 | results_a | bg/results | 0.0383 |
 | **Total** | 6 images | **0.2330** |
+
+## HD-2D backgrounds (2026-12-11, khope: pixel characters, Dragon Quest III HD-2D quality backgrounds)
+- Model `google/gemini-3-pro-image` via Nous Portal, 16:9, centre-cropped and LANCZOS-resized to 640x360 (no pixel quantise: backgrounds stay high detail, sprites stay chunky).
+- `assets/bg/{title,select,minigame-intro,results}.png` replaced; `assets/bg/mg/<minigame-id>.png` one per minigame (14), each a different Hermes myth place and palette (Agora sunset, Hermetic library emerald, Olympia noon, Hephaestus forge, Tartarus violet, Delphi treasury moonlit, Dioscuri starry, Artemis forest, Delphi oracle twilight, Olympus sky dawn, Knossos crossroads jade, Rhodes harbour turquoise, Olympus winter slope, trireme storm).
+- Title: Nous Girl sprite `assets/sprites/nous-girl/frame_003.png` composited lower-left at 96 px (nearest).
+- Rebuild: `tools/art/hd2d/gen_bg.py tools/art/hd2d/jobs-all.json 6` (+ `jobs-intro.json` for the centred tablet). Cost: 23 images incl. 4 samples, about $2.9.
