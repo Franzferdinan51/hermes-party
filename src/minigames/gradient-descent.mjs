@@ -244,8 +244,11 @@ export default {
         fx.beginWorld(g);
         for (const s of S) drawLane(g, s);
         fx.endWorld(g);
-        panel(g, W / 2 - 64, 6, 128, 26, PAL.deep, fogged() && phase !== 'count' ? PAL.fog : PAL.peri);
-        text(g, phase === 'count' ? 'BEST OF 3' : `RUN ${run + 1}/${GD.runs}`, W / 2, 19, { size: 13, color: PAL.white });
+        const carded = phase === 'card' || phase === 'done';
+        if (!carded) { // on the finish card the FINISH! banner owns the top; the run count moves under the score
+          panel(g, W / 2 - 64, 6, 128, 26, PAL.deep, fogged() && phase !== 'count' ? PAL.fog : PAL.peri);
+          text(g, phase === 'count' ? 'BEST OF 3' : `RUN ${run + 1}/${GD.runs}`, W / 2, 19, { size: 13, color: PAL.white });
+        }
         if (phase === 'intro') {
           text(g, `RUN ${run + 1}`, W / 2, H / 2 - 10, { size: 34, color: PAL.white, shadowColor: PAL.blue });
           text(g, fogged() ? 'FOG! Remember where the MIN line is' : 'HOLD A to brake — stop at MIN', W / 2, H / 2 + 22, { size: 12, color: fogged() ? PAL.fog : PAL.text });
@@ -254,9 +257,11 @@ export default {
         drawCountdown(g, W, H, t, 'GRADIENT DESCENT', 'HOLD A to brake. Stop at MIN — past it you OVERFIT.');
         if (phase === 'card' || phase === 'done') {
           fx.drawFinishCard(g, result, ctx.players);
-          text(g, how, W / 2, 64, { size: 14, color: PAL.peri });
-          text(g, score, W / 2, 98, { size: 28, color: PAL.white, shadowColor: PAL.blue });
-          text(g, 'RUNS', W / 2, 120, { size: 10, color: PAL.text });
+          // below the FINISH! banner's whole path (y 150 -> 30) and above WINS!/sprites (y 272+)
+          text(g, how, W / 2, 170, { size: 14, color: PAL.peri });
+          text(g, score, W / 2, 202, { size: 28, color: PAL.white, shadowColor: PAL.blue });
+          text(g, 'RUNS', W / 2, 222, { size: 10, color: PAL.text });
+          text(g, `RUN ${run + 1}/${GD.runs}`, W / 2, 238, { size: 10, color: PAL.peri });
         }
       },
 
