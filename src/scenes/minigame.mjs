@@ -82,7 +82,7 @@ export class MinigameScene {
     yield 0.5
     const humans = this.players.filter(p => !p.cpu).map(p => p.id)
     const won = humans.length === 0 || humans.some(id => this.result.winners.includes(id))
-    this.app.audio.jingle(won ? 'minigame_win' : 'minigame_lose')
+    this.app.audio.jingle(won ? 'minigame_win' : 'minigame_lose', {duck: true})
     if (this.duel) {
       // One winner takes the stake (capped by the loser's coins); a shared win is a draw.
       const winner = this.result.winners.length === 1 ? this.result.winners[0] : null
