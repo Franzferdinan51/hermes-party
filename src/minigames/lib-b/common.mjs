@@ -1,0 +1,231 @@
+// Shared helpers for mini-b minigames (jailbreak-dodge, gpu-heist, pair-programming,
+// benchmark-shootout). Pure: no globals, no timers; all time comes from update(dt).
+
+export const PAL = {
+  bg: '#191930', deep: '#0D0D24', text: '#E6E6EF', white: '#FAFAFF',
+  peri: '#8585F9', peri2: '#5C5CC8', blue: '#0000F2', navy: '#000091',
+  gold: '#F5C542', red: '#F26D6D', green: '#6DF2A4',
+  marble: '#BFC0DA', marbleD: '#8E90B8', stone: '#2A2A4E', stone2: '#34345E',
+};
+export const TAG = ['#8585F9', '#F26D6D', '#6DF2A4', '#F5C542'];
+export const FONT = '"Mona Sans","Helvetica Neue",Arial';
+export const MONO = 'ui-monospace,Menlo,Consolas,monospace';
+
+export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+export const tagColor = (p) => TAG[(p && p.index != null ? p.index : 0) % 4];
+
+export function makeSfx(ctx) {
+  return (name) => { if (ctx && typeof ctx.sfx === 'function') ctx.sfx(name); };
+}
+
+// Seeded helpers over ctx.rng
+export function rng(ctx) {
+  const r = typeof ctx.rng === 'function' ? ctx.rng : Math.random;
+  const f = () => r();
+  f.range = (a, b) => a + (b - a) * r();
+  f.int = (a, b) => a + Math.floor((b - a + 1) * r());
+  f.chance = (p) => r() < p;
+  f.pick = (arr) => arr[Math.floor(r() * arr.length) % arr.length];
+  f.react = () => 0.15 + 0.2 * r(); // CPU reaction delay 150-350 ms
+  return f;
+}
+
+// Read a human seat's controls for this update.
+export function readHuman(ctx, p) {
+  const inp = ctx.input || {};
+  const d = (k) => !!(inp.down && inp.down(p.index, k));
+  const pr = (k) => !!(inp.pressed && inp.pressed(p.index, k));
+  return {
+    left: d('left'), right: d('right'), up: d('up'), down: d('down'), a: d('a'),
+    pLeft: pr('left'), pRight: pr('right'), pUp: pr('up'), pDown: pr('down'), pA: pr('a'),
+  };
+}
+
+// 1v3: the solo is the only member of a size-1 team when every player has a team;
+// otherwise the seat with the lowest index.
+export function splitSolo(players) {
+  const groups = {};
+  for (const p of players) if (p.team) (groups[p.team] = groups[p.team] || []).push(p);
+  const keys = Object.keys(groups);
+  if (players.every((p) => p.team) && keys.length === 2) {
+    const [k1, k2] = keys;
+    if (groups[k1].length === 1) return { solo: groups[k1][0], team: groups[k2] };
+    if (groups[k2].length === 1) return { solo: groups[k2][0], team: groups[k1] };
+  }
+  const sorted = players.slice().sort((a, b) => a.index - b.index);
+  return { solo: sorted[0], team: sorted.slice(1) };
+}
+
+// 2v2: group by team 'A'/'B' when both present; else first half vs second half by index.
+export function splitPairs(players) {
+  const A = players.filter((p) => p.team === 'A');
+  const B = players.filter((p) => p.team === 'B');
+  if (A.length && B.length && A.length + B.length === players.length) return [A, B];
+  const s = players.slice().sort((a, b) => a.index - b.index);
+  const h = Math.ceil(s.length / 2);
+  return [s.slice(0, h), s.slice(h)];
+}
+
+// Countdown 3-2-1-GO -> play (playSec) -> FINISH! hold -> done.
+export function makeFlow(ctx, playSec, opts = {}) {
+  const countSec = opts.countSec != null ? opts.countSec : 3;
+  const holdSec = opts.holdSec != null ? opts.holdSec : 1.3;
+  const sfx = makeSfx(ctx);
+  let lastBeep = 4;
+  const f = {
+    phase: 'count', t: 0, left: playSec, playSec, sinceGo: -1, hold: 0, banner: '',
+    get playing() { return f.phase === 'play'; },
+    get done() { return f.phase === 'done'; },
+    step(dt) {
+      if (f.phase === 'count') {
+        f.t += dt;
+        const n = Math.ceil(countSec - f.t);
+        if (n < lastBeep && n > 0) { lastBeep = n; sfx('menu_move'); }
+        if (f.t >= countSec) { f.phase = 'play'; f.sinceGo = 0; sfx('start'); }
+        return 0;
+      }
+      if (f.phase === 'play') {
+        const use = Math.min(dt, f.left);
+        f.sinceGo += dt; f.left -= use;
+        return use;
+      }
+      if (f.phase === 'finish') { f.hold += dt; if (f.hold >= holdSec) f.phase = 'done'; }
+      return 0;
+    },
+    timeUp() { return f.phase === 'play' && f.left <= 0; },
+    finish(banner) {
+      if (f.phase !== 'play' && f.phase !== 'count') return;
+      f.phase = 'finish'; f.hold = 0; f.banner = banner || ''; sfx('finish');
+    },
+  };
+  return f;
+}
+
+// ---------- drawing ----------
+export function text(g, s, x, y, o = {}) {
+  const size = o.size || 12;
+  g.font = `${o.bold === false ? '' : 'bold '}${size}px ${o.mono ? MONO : FONT}`;
+  g.textAlign = o.align || 'center';
+  g.textBaseline = o.base || 'middle';
+  if (o.shadow !== false) {
+    g.fillStyle = o.shadowColor || PAL.deep;
+    const d = Math.max(1, Math.round(size / 10));
+    g.fillText(s, x + d, y + d);
+  }
+  g.fillStyle = o.color || PAL.text;
+  g.fillText(s, x, y);
+}
+
+export function rect(g, x, y, w, h, c) { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); }
+
+export function panel(g, x, y, w, h, fill = PAL.deep, edge = PAL.peri) {
+  rect(g, x, y, w, h, edge);
+  rect(g, x + 2, y + 2, w - 4, h - 4, fill);
+}
+
+function usable(img) {
+  if (!img || typeof img !== 'object') return false;
+  if (img.complete === false) return false;
+  if (img.complete === true && img.naturalWidth === 0) return false;
+  return true;
+}
+
+// Draw a character with feet at (x, y). st: {moving, air, t, flip, alpha, h}
+export function drawChar(g, p, x, y, st = {}) {
+  const h = st.h || 48;
+  const frames = (p && p.frames) || [];
+  const fi = st.air ? 3 : st.moving ? 1 + (Math.floor((st.t || 0) * 8) % 2) : 0;
+  const img = frames[fi] || frames[0];
+  g.save();
+  if (st.alpha != null) g.globalAlpha = st.alpha;
+  if (usable(img)) {
+    const nw = img.naturalWidth || img.width || 100;
+    const nh = img.naturalHeight || img.height || 100;
+    const w = Math.round((h * nw) / nh);
+    g.imageSmoothingEnabled = false;
+    g.translate(Math.round(x), Math.round(y));
+    if (st.flip) g.scale(-1, 1);
+    g.drawImage(img, -Math.round(w / 2), -h, w, h);
+  } else {
+    rect(g, x - 12, y - h + 8, 24, h - 8, tagColor(p));
+    rect(g, x - 8, y - h + 14, 16, 8, PAL.deep);
+  }
+  g.restore();
+}
+
+export function shadow(g, x, y, w = 26) {
+  g.save(); g.globalAlpha = 0.35;
+  rect(g, x - w / 2, y - 2, w, 4, '#000');
+  rect(g, x - w / 2 + 3, y - 3, w - 6, 6, '#000');
+  g.restore();
+}
+
+// Small P# tag above head
+export function headTag(g, p, x, y, extra) {
+  const c = tagColor(p);
+  const lbl = 'P' + ((p.index || 0) + 1) + (extra || '');
+  const w = 8 + lbl.length * 6;
+  rect(g, x - w / 2, y - 11, w, 10, c);
+  rect(g, x - 2, y - 1, 4, 3, c);
+  text(g, lbl, x, y - 6, { size: 8, color: PAL.deep, shadow: false });
+}
+
+export function drawTimer(g, W, flow) {
+  const secs = Math.max(0, Math.ceil(flow.phase === 'count' ? flow.playSec : flow.left));
+  panel(g, W / 2 - 30, 4, 60, 22, PAL.deep, flow.left <= 5 && flow.playing ? PAL.red : PAL.peri);
+  text(g, String(secs), W / 2, 15, { size: 14, mono: true, color: PAL.white });
+}
+
+export function drawFlowOverlay(g, W, H, flow, title, hint) {
+  if (flow.phase === 'count') {
+    g.save(); g.globalAlpha = 0.4; rect(g, 0, 0, W, H, PAL.deep); g.restore();
+    const n = Math.max(1, Math.ceil(3 - flow.t));
+    if (title) text(g, title, W / 2, H / 2 - 56, { size: 20, color: PAL.peri });
+    if (hint) text(g, hint, W / 2, H / 2 + 46, { size: 11, color: PAL.text });
+    text(g, String(n), W / 2, H / 2, { size: 48, mono: true, color: PAL.white, shadowColor: PAL.blue });
+  } else if (flow.playing && flow.sinceGo < 0.7) {
+    text(g, 'GO!', W / 2, H / 2, { size: 52, color: PAL.white, shadowColor: PAL.blue });
+  } else if (flow.phase === 'finish' || flow.phase === 'done') {
+    g.save(); g.globalAlpha = 0.45; rect(g, 0, 0, W, H, PAL.deep); g.restore();
+    text(g, 'FINISH!', W / 2, H / 2 - 18, { size: 44, color: PAL.white, shadowColor: PAL.blue });
+    if (flow.banner) {
+      panel(g, W / 2 - 160, H / 2 + 14, 320, 26, PAL.navy, PAL.peri);
+      text(g, flow.banner, W / 2, H / 2 + 27, { size: 12, color: PAL.white });
+    }
+  }
+}
+
+// Night sky with stars
+export function drawBackdrop(g, W, H) {
+  rect(g, 0, 0, W, H, PAL.bg);
+  for (let i = 0; i < 40; i++) {
+    const x = (i * 97) % W, y = (i * 53) % 60;
+    rect(g, x, y, 2, 2, i % 3 ? '#3A3A6E' : PAL.peri);
+  }
+}
+
+// Marble checker floor
+export function drawFloor(g, x, y, w, h, tile = 32) {
+  rect(g, x, y, w, h, PAL.stone);
+  for (let ty = 0; ty < h; ty += tile) for (let tx = 0; tx < w; tx += tile) {
+    if (((tx / tile) + (ty / tile)) % 2 === 0) rect(g, x + tx, y + ty, Math.min(tile, w - tx), Math.min(tile, h - ty), PAL.stone2);
+  }
+  rect(g, x, y, w, 2, PAL.peri2);
+}
+
+export function drawColumn(g, x, y, h) {
+  rect(g, x - 10, y, 20, 6, PAL.marble);
+  rect(g, x - 7, y + 6, 14, h - 12, PAL.marbleD);
+  for (let i = -4; i <= 4; i += 4) rect(g, x + i, y + 6, 1, h - 12, PAL.marble);
+  rect(g, x - 10, y + h - 6, 20, 6, PAL.marble);
+}
+
+// Stable sort of ids by score (desc unless asc), ties by seat index
+export function rankBy(players, score, asc = false) {
+  return players.slice().sort((a, b) => {
+    const d = asc ? score(a) - score(b) : score(b) - score(a);
+    return d !== 0 ? d : a.index - b.index;
+  }).map((p) => p.id);
+}
+
+export function names(ps) { return ps.map((p) => p.name || ('P' + (p.index + 1))).join(' & '); }

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Preview: jailbreak-dodge</title>
+<style>
+  html, body { margin: 0; background: #0D0D24; color: #E6E6EF; font: 12px "Mona Sans","Helvetica Neue",Arial; }
+  #wrap { display: flex; flex-direction: column; align-items: center; }
+  canvas { image-rendering: pixelated; display: block; }
+  #status { padding: 6px; font-family: ui-monospace, Menlo, monospace; }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="c" width="640" height="360"></canvas><div id="status">loading…</div></div>
+<script type="module">
+  import mod from '../../src/minigames/jailbreak-dodge.mjs';
+  import { runPreview } from '../../src/minigames/lib-b/preview.mjs';
+  runPreview(mod, { teams: 'ABBB' });
+</script>
+</body>
+</html>
