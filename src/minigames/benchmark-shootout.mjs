@@ -6,7 +6,7 @@
 // from worst to best, 0.35 s apart with a tick and a final dice_hit; round 3 counts x2, 3) no memorising: the bar
 // speed curve changes per round (linear first, then ease-in and accelerating-with-a-0.2 s-stutter in seeded order),
 // other players' stops appear as ghost ticks after the reveal, an error <= 0.5 pops a gold BENCHMAXXED.
-// Juice kit: shake, flash, pops, particles, leader crown, slow-mo, finish card.
+// Juice kit: shake, pops, particles, leader crown, slow-mo, finish card.
 import {
   PAL, clamp, rng as mkRng, readHuman, text, rect, panel, shadow, headTag, drawBackdrop, drawFloor, rankBy,
   makeJuice, makeJuiceFlow, drawJuiceFlow, drawBg, hasBg, veil, drawActor, JUICE,
@@ -100,7 +100,7 @@ export default {
       const i = S.indexOf(s), by = laneBy(i);
       const x = s.stop == null ? BAR_X + BAR_W - 30 : BAR_X + s.stop * BAR_W;
       if (s.last.over) {
-        fx.shake(JUICE.SHAKE.bust); fx.flash(s.id); fx.sfx('coin_lose', s.id);
+        fx.shake(JUICE.SHAKE.bust); fx.sfx('coin_lose', s.id); // no sprite flash: reveal order depends on everyone's stops (seat-map)
         fx.pop(s.id, s.last.miss ? 'MISS!' : 'OVERFIT!', clamp(x, BAR_X + 30, BAR_X + BAR_W - 30), by - 8, PAL.red, 14);
         fx.burst(x, by + 9, JUICE.PART.koColor, 12);
       } else if (s.last.maxxed) {
