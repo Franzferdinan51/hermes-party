@@ -3,7 +3,7 @@
 import {BoardGame, effectiveType} from '../engine/engine.mjs'
 import {OLYMPUS, BOARD_ART} from '../engine/boards/olympus.mjs'
 import {chooseAction} from '../engine/cpu.mjs'
-import {pickMinigame, KIND_LABEL, BY_ID} from '../minigames/registry.mjs'
+import {pickMinigame, KIND_LABEL, MinigameBag} from '../minigames/registry.mjs'
 import {C, SEAT, nine, text, measure, coinIcon, starIcon, diceFace, ordinal} from '../ui/draw.mjs'
 import {Speech, Menu, Banner, Float, Anim} from '../ui/widgets.mjs'
 import {Roulette} from '../ui/roulette.mjs'
@@ -15,7 +15,6 @@ const STEP_T = 0.18
 const SCALE = 0.76                 // ~73 px tall characters (sprites are ~96 px); khope: bigger
 const TILE = 48                    // space tiles, centred on the engine coordinate
 const FAN = 52                     // x spacing of players sharing a space (73 px chars; 44 still overlapped 4-up)
-export const DUEL_GAMES = ['benchmark-shootout', 'merge-conflict']
 export const REACT_ZOOM = 1.3      // ?/star/duel/friend reaction close-up
 export const PUNCH = 0.15          // turn-start zoom punch (1.0 -> 1.15 -> 1.0)
 const LEAD = 40                    // camera look-ahead while walking (world px)
@@ -64,7 +63,7 @@ export class BoardScene {
     this.branch = null
     this.starSpace = null
     this.starShown = true
-    this.recent = []
+    this.bag = new MinigameBag()      // MPDS shuffled bag per kind: no back-to-back repeats
     this.flash = null
     this.prompt = null
     this.co = new Co(this.main())
@@ -338,15 +337,14 @@ export class BoardScene {
   }
 
   /**
-   * D4: a duel is settled by a real 2-player minigame (seeded pick of benchmark-shootout / merge-conflict),
+   * D4: a duel is settled by a real 2-player `duel` minigame (gradient-descent / tug-of-weights, shuffled bag),
    * ctx.players = [challenger, rival] with seats preserved. Iris out to the minigame scene (teams card, rules,
    * play, result card), iris back; the board then dispatches `duel-result` with the winner.
    */
   *duel(s) {
     const {player, rival, stake} = s.pending
     yield* this.waitHold()
-    const ids = DUEL_GAMES.filter(id => BY_ID[id])
-    const mg = BY_ID[ids[Math.min(ids.length - 1, Math.floor(this.app.rng() * ids.length))]]
+    const mg = this.bag.next('duel', this.app.rng)
     this.duelOutcome = null
     this.focus = player
     this.duelCount += 1
@@ -369,8 +367,7 @@ export class BoardScene {
     const pending = st.pending
     this.active = null
     yield* this.say('Everyone has moved! Minigame time!')
-    const {game, slots, target} = pickMinigame(pending.kind, this.app.rng, this.recent)
-    this.recent.push(game.id)
+    const {game, slots, target} = pickMinigame(pending.kind, this.app.rng, this.bag)
     this.app.audio.prefetch('minigame_intro')
     this.app.hp.roulette = {kind: pending.kind, game: game.id}
     this.app.hp.stage = 'roulette'

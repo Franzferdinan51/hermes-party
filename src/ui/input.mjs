@@ -9,6 +9,13 @@ export const KEYMAP = [
   {Numpad8: 'up', Numpad4: 'left', Numpad5: 'down', Numpad6: 'right', Numpad0: 'a', NumpadDecimal: 'back'},
 ]
 export const KEY_HELP = ['WASD + F', 'Arrows + Enter', 'IJKL + H', 'Num 8456 + 0']
+/** Key-cap glyphs per seat for the How-to-Play card: move (up, left, down, right), A, B (= the seat's back key). */
+export const KEYCAPS = [
+  {move: ['W', 'A', 'S', 'D'], a: 'F', b: 'Q'},
+  {move: ['↑', '←', '↓', '→'], a: '↵', b: '⌫'},
+  {move: ['I', 'J', 'K', 'L'], a: 'H', b: 'U'},
+  {move: ['8', '4', '5', '6'], a: '0', b: '.'},
+]
 
 export class Input {
   constructor() {

@@ -2,21 +2,22 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {MINIGAMES, BY_KIND, BY_ID, pickMinigame} from '../src/minigames/registry.mjs'
+import {MINIGAMES, BY_KIND, BY_ID, pickMinigame, MinigameBag} from '../src/minigames/registry.mjs'
 import {buildRoster} from '../src/ui/roster.mjs'
 import {equalPowerCurve, DUCK_DB, DUCK_GAIN, DUCK_RAMP, XFADE, AudioDirector} from '../src/audio.mjs'
 import {Co, rngFrom} from '../src/ui/util.mjs'
 import {Transition} from '../src/ui/transition.mjs'
 
 const IDS = {
-  '4way': ['token-rush', 'context-overflow', 'rate-limit-dash', 'merge-conflict'],
-  '1v3': ['jailbreak-dodge', 'gpu-heist'],
-  '2v2': ['pair-programming'],
+  '4way': ['token-rush', 'context-overflow', 'rate-limit-dash', 'merge-conflict', 'grounding-check', 'cache-eviction'],
+  '1v3': ['jailbreak-dodge', 'gpu-heist', 'branch-prediction'],
+  '2v2': ['pair-programming', 'all-reduce'],
   battle: ['benchmark-shootout'],
+  duel: ['gradient-descent', 'tug-of-weights'],
 }
 
-test('registry imports exactly the 8 spec minigames grouped by kind', () => {
-  assert.equal(MINIGAMES.length, 8)
+test('registry imports the 14 minigames grouped by kind (C4)', () => {
+  assert.equal(MINIGAMES.length, 14)
   for (const [kind, ids] of Object.entries(IDS)) {
     assert.deepEqual(BY_KIND[kind].map(m => m.id).sort(), [...ids].sort())
     for (const id of ids) {
@@ -28,14 +29,15 @@ test('registry imports exactly the 8 spec minigames grouped by kind', () => {
   }
 })
 
-test('roulette pick: 3-4 slots of the right kind, target slot is the game', () => {
+test('roulette pick: rows are the kind\'s whole pool (min 3 rows), target row is the game', () => {
   const rng = rngFrom(5)
+  const bag = new MinigameBag()
   for (const kind of Object.keys(IDS)) {
     for (let i = 0; i < 50; i += 1) {
-      const {game, slots, target} = pickMinigame(kind, rng, ['token-rush'])
+      const {game, slots, target} = pickMinigame(kind, rng, bag)
       assert.equal(game.kind, kind)
-      assert.ok(slots.length >= 3 && slots.length <= 4)
-      assert.ok(slots.every(s => s.kind === kind))
+      assert.equal(slots.length, Math.max(3, IDS[kind].length))
+      assert.deepEqual([...new Set(slots.map(s => s.id))].sort(), [...IDS[kind]].sort())
       assert.equal(slots[target], game)
     }
   }

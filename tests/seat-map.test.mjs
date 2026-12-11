@@ -1,6 +1,7 @@
 // Seat map (repair D2): ctx.players in SEAT order with a `seat` field, ctx.input maps index -> seat keys.
-// For all 8 minigames, with seats [0,2,3] on (seat 1 OFF) and a turn order different from seat order,
-// pressing seat 2's keys moves only the player whose label is P3, and every sprite's nearest tag is its own seat.
+// For all 14 minigames, with seats [0,2,3] on (seat 1 OFF) and a turn order different from seat order,
+// pressing seat 2's keys moves only the player whose label is P3 (except games where seat 2 physically pushes others),
+// and every tag drawn right above a sprite (within TAG_R px) is that sprite's own seat.
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {MINIGAMES} from '../src/minigames/registry.mjs'
@@ -21,6 +22,19 @@ const TEAMS = {
 // rate-limit-dash's camera follows the race leader and spreads runners sharing a lane (draw-only), so other
 // runners' screen x legitimately shifts when P3 moves; there only their frame and height must stay the same.
 const SCROLLS_X = new Set(['rate-limit-dash'])
+// Games whose rules couple the players, so seat 2's play legitimately moves others later: grounding-check (shared
+// wells, steals), cache-eviction (shove dash), branch-prediction (the solo chases the runners), all-reduce (one shared
+// team tower), gradient-descent (a finished run restarts every lane), tug-of-weights (one shared crate and rope).
+// There the first frame where idle and pressed runs differ must show the P3 character moving (cause before effect);
+// a seat mix-up (seat 2 keys driving P1/P4) fails that check.
+const COUPLED = new Set(['grounding-check', 'cache-eviction', 'branch-prediction', 'all-reduce', 'gradient-descent', 'tug-of-weights'])
+// Tag check: a sprite counts when some tag is drawn within TAG_R px of its head; it passes when one of its own tags
+// is within STACK px of the nearest tag (players stacked on one spot draw tags a few px apart). Mid-move frames of
+// the new games (a tumble down a lane, a runner passing under the solo's tag) can put a foreign tag nearer for a few
+// frames, so each seat must pass in >= TAG_OK of its checked frames; a seat swap scores ~0.
+const TAG_R = 40
+const STACK = 4
+const TAG_OK = 0.9
 const DIRS = ['left', 'right', 'up', 'down']
 
 function rngFrom(seed) {
@@ -113,23 +127,35 @@ for (const mod of MINIGAMES) {
     const busy = run(mod, seed, true)
     // 1) Labels: no "P2" (seat 1 is OFF); each drawn sprite's nearest tag is its own seat.
     let checked = 0
+    const ok = Object.fromEntries(PEOPLE.map(p => [p.id, [0, 0]]))
     for (const {frames} of [idle, busy]) {
       for (const log of frames) {
         assert.ok(!log.labels.some(l => l.seat === 1), `${mod.id}: a P2 label is drawn although seat 1 is OFF`)
         if (!log.labels.length) continue
         for (const p of PEOPLE) {
           for (const s of pos(log, p.id)) {
-            const near = log.labels.reduce((b, l) => { const d = Math.hypot(l.x - s.cx, l.y - s.y0); return d < b.d ? {d, l} : b }, {d: Infinity}).l
-            assert.equal(near.seat, p.seat, `${mod.id}: sprite of seat ${p.seat} is tagged ${near.text}`)
+            const dist = l => Math.hypot(l.x - s.cx, l.y - s.y0)
+            const near = log.labels.reduce((b, l) => { const d = dist(l); return d < b.d ? {d, l} : b }, {d: Infinity})
+            if (near.d > TAG_R) continue
+            // Two players stacked on one spot draw their tags at the same point: either tag at that distance is fine.
+            const own = log.labels.some(l => l.seat === p.seat && dist(l) <= near.d + STACK)
+            if (!COUPLED.has(mod.id)) assert.ok(own, `${mod.id}: sprite of seat ${p.seat} is tagged ${near.l.text}`)
+            ok[p.id][0] += own ? 1 : 0
+            ok[p.id][1] += 1
             checked += 1
           }
         }
       }
     }
     assert.ok(checked > 100, `${mod.id}: only ${checked} sprite/tag pairs checked`)
+    for (const p of PEOPLE) {
+      const [good, all] = ok[p.id]
+      assert.ok(all > 30 && good / all >= TAG_OK, `${mod.id}: seat ${p.seat} carries its own tag in ${good}/${all} frames`)
+    }
     // 2) Movement: pressing seat 2 changes the seat-2 sprite and no other sprite.
     const n = Math.min(idle.frames.length, busy.frames.length)
     const moved = Object.fromEntries(PEOPLE.map(p => [p.id, 0]))
+    let first = null
     for (let i = 0; i < n; i += 1) {
       for (const p of PEOPLE) {
         const a = pos(idle.frames[i], p.id), b = pos(busy.frames[i], p.id)
@@ -137,9 +163,13 @@ for (const mod of MINIGAMES) {
         const d = a.length !== b.length ? (skipX ? 0 : 1) : a.reduce((sum, s, k) =>
           sum + (skipX ? 0 : Math.abs(s.cx - b[k].cx)) + Math.abs(s.y0 - b[k].y0) + (s.f !== b[k].f ? 1 : 0), 0)
         moved[p.id] += d
+        if (d > 0 && first === null) first = {i, ids: new Set()}
+        if (d > 0 && first?.i === i) first.ids.add(p.id)
       }
     }
     assert.ok(moved['dev-s2'] > 0, `${mod.id}: seat 2 keys did not move the P3 character ${JSON.stringify(moved)}`)
+    assert.ok(first.ids.has('dev-s2'), `${mod.id}: frame ${first.i} first differs for ${[...first.ids]}, not P3`)
+    if (COUPLED.has(mod.id)) return
     assert.equal(moved['dev-s0'], 0, `${mod.id}: seat 2 keys moved P1 ${JSON.stringify(moved)}`)
     assert.equal(moved['dev-s3'], 0, `${mod.id}: seat 2 keys moved P4 ${JSON.stringify(moved)}`)
   })

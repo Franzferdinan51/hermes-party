@@ -10,6 +10,7 @@ import {TitleScene} from './scenes/title.mjs'
 import {SelectScene} from './scenes/select.mjs'
 import {BoardScene} from './scenes/board.mjs'
 import {MinigameScene} from './scenes/minigame.mjs'
+import {MINIGAMES, bgPath} from './minigames/registry.mjs'
 import {ResultsScene} from './scenes/results.mjs'
 
 const W = 640, H = 360
@@ -74,6 +75,8 @@ class App {
       'assets/bg/title.png', 'assets/bg/select.png', 'assets/bg/minigame-intro.png', 'assets/bg/results.png',
       BOARD_ART.image, 'assets/ui/frame.png', 'assets/ui/dice.png', 'assets/ui/coin.png', 'assets/ui/star.png', 'assets/ui/logo.png',
       ...spaces, ...spritePaths(HOST), ...this.roster.flatMap(r => spritePaths(r.login)),
+      // C1: the 14 HD-2D minigame backgrounds (a missing file resolves to null, never throws).
+      ...MINIGAMES.map(m => bgPath(m.id)),
     ]
     await this.assets.loadAll(paths, p => { this.progress = p })
     if (this.params.auto) this.go(new SelectScene(this, {auto: true}), 'stripe')
@@ -130,7 +133,7 @@ class App {
   /** D4: a duel is a real 2-player minigame (iris in/out like the round minigame). */
   toDuel({mg, duel, board}) {
     const focus = board.screenOf(duel.player)
-    this.go(new MinigameScene(this, {mg, pending: {type: 'duel', kind: '4way', teams: null}, board, duel}), 'iris',
+    this.go(new MinigameScene(this, {mg, pending: {type: 'duel', kind: 'duel', teams: null}, board, duel}), 'iris',
       {focusIn: focus, focusOutFn: () => ({x: 320, y: 180})})
   }
 
