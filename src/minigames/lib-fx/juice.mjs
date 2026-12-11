@@ -185,9 +185,11 @@ export function createJuice(ctx, opts = {}) {
       let sim = dt;
       if (stopLeft > 0) { const used = Math.min(stopLeft, sim); stopLeft -= used; sim -= used; }
       if (slowLeft > 0) {
-        const inSlow = Math.min(slowLeft, dt);
+        // the slow-mo window only advances on time that is not frozen by hit-stop, so how dt is split into
+        // frames never changes the total sim time (hitStop(90)+slowmo(): update(1) == update(.09)+update(.51)+update(.4))
+        const inSlow = Math.min(slowLeft, sim);
         slowLeft -= inSlow;
-        sim -= Math.min(sim, inSlow) * (1 - JUICE.SLOWMO.scale);
+        sim -= inSlow * (1 - JUICE.SLOWMO.scale);
       }
       // cosmetic motion follows sim time (freezes in hit-stop, slows in slow-mo)
       const g = JUICE.PART.gravity;

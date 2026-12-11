@@ -200,6 +200,20 @@ test('rng: one ctx.rng() call at create; draw makes zero rng calls and never cha
   assert.deepEqual(on.trace, off.trace, 'drawing changes kit state');
 });
 
+test('hit-stop + slow-mo overlap: total sim time does not depend on how dt is split into frames', () => {
+  const run = (chunks) => {
+    const fx = createJuice(makeCtx());
+    fx.hitStop(90); fx.slowmo();
+    return Number(chunks.reduce((v, dt) => v + fx.update(dt), 0).toFixed(6));
+  };
+  // 0.09 frozen, then 0.6 s at x0.3, then 0.31 s normal = 0.18 + 0.31 = 0.49
+  const want = 0.49;
+  assert.equal(run([1]), want);
+  assert.equal(run([0.09, 0.51, 0.4]), want);
+  assert.equal(run(Array(60).fill(1 / 60)), want);
+  assert.equal(run([0.03, 0.2, 0.17, 0.6]), want);
+});
+
 test('numbers match plan section 4', () => {
   assert.equal(JUICE.SHAKE.decay, 1.6); assert.equal(JUICE.SHAKE.maxPx, 6);
   assert.deepEqual([JUICE.SHAKE.hit, JUICE.SHAKE.ko, JUICE.SHAKE.finish, JUICE.SHAKE.big], [0.25, 0.45, 0.3, 0.15]);
