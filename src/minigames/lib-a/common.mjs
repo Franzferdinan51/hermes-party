@@ -1,6 +1,15 @@
-// Shared helpers for the mini-a 4way minigames.
-import { outlineSprite } from '../lib-fx/juice.mjs';
+// Shared helpers for the mini-a 4way minigames (token-rush, context-overflow, rate-limit-dash, merge-conflict).
+import { createJuice, JUICE, outlineSprite } from '../lib-fx/juice.mjs';
 // Pure: no timers, no globals, no Audio. All time comes from update(dt); all randomness from ctx.rng.
+//
+// Clocks (juice kit, qa/fun/plan.md section 4):
+//   flow clock = RAW dt: countdown, the play time limit, winner slow-mo and the finish card, so durationSec (D5)
+//     holds: max total = COUNTDOWN_SEC + playSec + SLOW_SEC + CARD_SEC + STEP (= flowSec(playSec)).
+//   sim clock = simDt = fx.update(raw): game.step(STEP) runs in fixed STEP ticks paid from simDt. A hit-stop freezes
+//     the play field; the frozen time is owed and paid back at x1.5 afterwards, and whatever is still owed when the
+//     raw time limit hits is run at once. So the game always gets exactly ceil(playSec / STEP) steps in the same
+//     order: results are identical with juice on or off (CPU-only), and the time limit stays on the raw clock.
+export { JUICE };
 
 // Seat colours P1..P4 (P4 pink; gold is reserved for coins/stars/tokens). Look up by seatOf(p).
 export const PCOL = ['#8585F9', '#F26D6D', '#6DF2A4', '#F28DC8'];
@@ -15,15 +24,21 @@ export const FONT_UI = '"Mona Sans","Helvetica Neue",Arial,sans-serif';
 export const FONT_NUM = 'ui-monospace,Menlo,Consolas,monospace';
 export const KEYS = ['left', 'right', 'up', 'down', 'a'];
 export const COUNTDOWN_SEC = 1.8;
-export const FINISH_SEC = 1.2;
+export const SLOW_SEC = JUICE.SLOWMO.sec;   // winner slow-mo before the card (raw seconds)
+export const CARD_SEC = JUICE.CARD.hold;    // finish card hold (raw seconds)
 export const STEP = 1 / 60;
 export const SPRITE = 50; // 100px frames drawn at exactly 1/2 -> ~48px tall figures
+
+/** Worst-case seconds from create to result for a play phase of playSec (D5). */
+export const flowSec = (playSec) => COUNTDOWN_SEC + playSec + SLOW_SEC + CARD_SEC + STEP;
+/** The juice kit; ctx.juice === false builds a disabled kit (tests). Call it first in create (its one ctx.rng()). */
+export function makeJuice(ctx) { return createJuice(ctx, { enabled: ctx.juice !== false }); }
 
 const NO_KEYS = Object.freeze({ left: false, right: false, up: false, down: false, a: false });
 
 export function emptyKeys() { return { left: false, right: false, up: false, down: false, a: false }; }
 
-// Snapshot human input once per update(dt); `pressed` is edge-triggered so it only feeds the first sub-step.
+// Snapshot human input once per update(dt).
 function readHumans(ctx) {
   return ctx.players.map((p) => {
     if (p.cpu) return null;
@@ -37,58 +52,88 @@ function readHumans(ctx) {
 }
 
 /**
- * Countdown (3-2-1-GO, sfx 'start' at GO) -> play (playSec) -> FINISH! freeze (sfx 'finish', FINISH_SEC) -> result.
- * game = { step(h, humans, flow), idle?(h), result() -> {ranking, winners} }
- * humans[i] = null for CPU seats, else {down, pressed} for that seat this sub-step.
+ * Countdown (3-2-1-GO, sfx 'start' at GO) -> play (playSec raw; flow.finish() ends it early) -> winner
+ * slow-mo (SLOW_SEC) -> finish card (CARD_SEC, sfx 'finish' when it starts) -> result.
+ * game = { step(h, humans, flow), idle?(simDt), result() -> {ranking, winners} }
+ * humans[i] = null for CPU seats, else {down, pressed}; a press made during a hit-stop is kept for the next tick.
+ * flow.tempo = fx.last5(timeLeft) for the current tick (1, or 1.25 in the last 5 s: a rule, also with juice off).
  */
-export function createFlow(ctx, playSec, game) {
-  const st = { phase: 'count', t: 0, countT: 0, playT: 0, finT: 0, beat: -1, result: null };
+export function createFlow(ctx, fx, playSec, game) {
+  const st = { phase: 'count', t: 0, countT: 0, playT: 0, rawPlayT: 0, acc: 0, debt: 0, slowT: 0, cardT: 0, beat: -1, result: null };
   const sfx = (name) => { if (ctx.sfx) ctx.sfx(name); };
+  let pend = null;
+  const take = () => {
+    const out = pend;
+    pend = pend.map((x) => (x ? { down: x.down, pressed: NO_KEYS } : null));
+    return out;
+  };
   const flow = {
-    st, playSec,
-    get timeLeft() { return Math.max(0, playSec - st.playT); },
+    st, playSec, tempo: 1,
+    get timeLeft() { return Math.max(0, playSec - st.playT); },     // game time (step-counted): rules use this
+    get clockLeft() { return Math.max(0, playSec - st.rawPlayT); }, // raw time limit: the HUD timer shows this
     get playing() { return st.phase === 'play'; },
+    get carding() { return st.phase === 'card' || st.phase === 'done'; },
     finish() {
       if (st.phase !== 'play') return;
-      st.phase = 'finish';
+      st.phase = 'slow';
       st.result = game.result();
-      sfx('finish');
+      fx.slowmo();
     },
     update(dt) {
       if (st.phase === 'done') return st.result;
-      const humans = readHumans(ctx);
+      const now = readHumans(ctx);
+      pend = now.map((x, i) => {
+        if (!x) return null;
+        const old = pend && pend[i] ? pend[i].pressed : NO_KEYS;
+        const pressed = emptyKeys();
+        for (const k of KEYS) pressed[k] = x.pressed[k] || old[k];
+        return { down: x.down, pressed };
+      });
       let rem = Math.max(0, Number(dt) || 0);
-      let first = true;
       while (rem > 1e-9 && st.phase !== 'done') {
         const h = Math.min(STEP, rem);
         rem -= h;
-        tick(h, first ? humans : humans.map((x) => (x ? { down: x.down, pressed: NO_KEYS } : null)));
-        first = false;
+        tick(h, fx.update(h));
       }
       return st.phase === 'done' ? st.result : null;
     },
   };
-  function tick(h, humans) {
+  function tick(h, sim) {
     st.t += h;
     if (st.phase === 'count') {
+      take();
       st.countT += h;
       const beat = Math.floor(st.countT / (COUNTDOWN_SEC / 3));
       if (beat !== st.beat && beat < 3) { st.beat = beat; sfx('menu_move'); }
-      if (game.idle) game.idle(h);
-      if (st.countT >= COUNTDOWN_SEC) { st.phase = 'play'; sfx('start'); }
+      if (game.idle) game.idle(sim);
+      if (st.countT >= COUNTDOWN_SEC - 1e-9) { st.phase = 'play'; sfx('start'); }
       return;
     }
     if (st.phase === 'play') {
-      st.playT += h;
-      game.step(h, humans, flow);
-      if (st.phase === 'play' && st.playT >= playSec - 1e-9) flow.finish();
+      st.rawPlayT += h;
+      st.debt += h - sim;                                   // time frozen by hit-stop is owed to the sim
+      const pay = sim > 0 ? Math.min(st.debt, sim * 0.5) : 0;
+      st.debt -= pay;
+      st.acc += sim + pay;
+      const over = st.rawPlayT >= playSec - 1e-9;           // raw time limit: run every owed step now
+      while ((over || st.acc >= STEP - 1e-9) && st.phase === 'play' && st.playT < playSec - 1e-9) {
+        st.acc -= STEP;
+        st.playT += STEP;
+        flow.tempo = fx.last5(flow.timeLeft);
+        game.step(STEP, take(), flow);
+      }
+      if (st.phase === 'play' && (over || st.playT >= playSec - 1e-9)) flow.finish();
       return;
     }
-    if (st.phase === 'finish') {
-      st.finT += h;
-      if (game.idle) game.idle(h);
-      if (st.finT >= FINISH_SEC) st.phase = 'done';
+    take();
+    if (game.idle) game.idle(sim);
+    if (st.phase === 'slow') {
+      st.slowT += h;
+      if (st.slowT >= SLOW_SEC - 1e-9) { st.phase = 'card'; fx.finish(st.result); sfx('finish'); }
+      return;
     }
+    st.cardT += h;
+    if (st.cardT >= CARD_SEC - 1e-9) st.phase = 'done';
   }
   return flow;
 }
@@ -107,6 +152,12 @@ export function rankBy(players, score, secondary) {
 }
 
 export function cpuDelay(rng) { return 0.15 + rng() * 0.2; } // 150-350 ms reaction
+
+/** Private seeded stream for rule events (ties, spill bounces) so they never shift the spawn/CPU stream. */
+export function subRng(rng) {
+  let a = Math.floor(rng() * 4294967296) >>> 0;
+  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
 
 // ---------- drawing ----------
 export function text(g, str, x, y, o = {}) {
@@ -146,6 +197,15 @@ export function drawPlayer(g, p, x, feetY, t, s = {}) {
   const X = Math.round(x), Y = Math.round(feetY);
   // shadow
   if (!s.noShadow) rect(g, X - 12, (s.groundY !== undefined ? Math.round(s.groundY) : Y) - 2, 24, 3, 'rgba(13,13,36,0.55)');
+  if (s.fx) {
+    // juice sprite: seat outline, squash, hit flash, finish reactions; stunned = flip every 0.12 s + stars
+    const flip = s.stunned ? !!s.flip !== (Math.floor(t / JUICE.REACT.stunFlip) % 2 === 1) : !!s.flip;
+    const prevA = g.globalAlpha;
+    if (s.alpha !== undefined) g.globalAlpha = s.alpha;
+    s.fx.drawSprite(g, p, X, Y, { frame: fi, flip, stars: !!s.stunned, size: SPRITE });
+    g.globalAlpha = prevA;
+    return;
+  }
   if (s.stunned && Math.floor(t * 12) % 2 === 0) { drawStunStars(g, X, Y - SPRITE + 2, t); return; }
   const prevA = g.globalAlpha;
   if (s.alpha !== undefined) g.globalAlpha = s.alpha;
@@ -227,18 +287,26 @@ export function drawCoin(g, x, y, t, r = 7) {
   if (w > 5) rect(g, X - w / 2 + 2, Y - r + 2, 2, 2 * r - 6, '#FFF1B8');
 }
 
-export function drawTimeHud(g, title, flow) {
+// C1: the HD-2D backdrop (ctx.bg, 640x360) at (0,0), with an optional navy scrim (alpha `dim`). Returns false
+// without a bg (headless tests, load failure): the caller draws its procedural backdrop. Draw-only.
+export function drawBg(g, bg, dim = 0) {
+  if (!bg) return false;
+  g.drawImage(bg, 0, 0, 640, 360);
+  if (dim > 0) { const a = g.globalAlpha; g.globalAlpha = a * dim; rect(g, 0, 0, 640, 360, PAL.deep); g.globalAlpha = a; }
+  return true;
+}
+
+// Top HUD bar (navy) with the juice timer (pulses and turns red in the last 5 s). Hidden while the finish card is up.
+export function drawHud(g, title, fx, flow) {
+  if (flow.carding) return;
   rect(g, 0, 0, 640, 26, PAL.deep);
   rect(g, 0, 26, 640, 2, PAL.peri);
   text(g, title.toUpperCase(), 10, 18, { size: 12, color: PAL.peri });
-  const left = flow.timeLeft;
-  const secs = Math.ceil(left - 1e-6);
-  const warn = flow.playing && left <= 5;
-  panel(g, 296, 2, 48, 22, PAL.navy, warn ? PAL.red : PAL.peri);
-  text(g, String(secs).padStart(2, '0'), 320, 19, { size: 15, mono: true, align: 'center', color: warn ? PAL.red : PAL.white });
+  fx.drawTimer(g, 320, 14, flow.st.phase === 'count' ? flow.playSec : flow.clockLeft);
 }
 
-export function drawCountdown(g, flow) {
+// 3-2-1-GO plus a one-line goal hint during the countdown (goal readable in 1 s).
+export function drawCountdown(g, flow, hint, hintY = 236) {
   const st = flow.st;
   let label = null, k = 0;
   if (st.phase === 'count') {
@@ -247,27 +315,18 @@ export function drawCountdown(g, flow) {
     label = String(3 - beat); k = (st.countT - beat * per) / per;
   } else if (st.phase === 'play' && st.playT < 0.7) { label = 'GO!'; k = st.playT / 0.7; }
   if (!label) return;
+  if (st.phase === 'count') {
+    g.globalAlpha = 0.35; rect(g, 0, 28, 640, 332, PAL.deep); g.globalAlpha = 1;
+    if (hint) { panel(g, 90, hintY, 460, 30, PAL.navy, PAL.peri); text(g, hint, 320, hintY + 21, { size: 13, align: 'center' }); }
+  }
   const size = Math.round(64 - Math.min(1, k * 3) * 16);
-  if (st.phase === 'count') { g.globalAlpha = 0.35; rect(g, 0, 28, 640, 332, PAL.deep); g.globalAlpha = 1; }
   text(g, label, 320, 200, { size, align: 'center', color: label === 'GO!' ? PAL.white : PAL.peri, shadow: 4, shadowColor: PAL.navy });
 }
 
-export function drawFinish(g, flow, players) {
-  const st = flow.st;
-  if (st.phase !== 'finish' && st.phase !== 'done') return;
-  const k = Math.min(1, st.finT / 0.25);
-  g.globalAlpha = 0.5; rect(g, 0, 28, 640, 332, PAL.deep); g.globalAlpha = 1;
-  const bw = Math.round(640 * k);
-  rect(g, 320 - bw / 2, 130, bw, 64, PAL.navy);
-  rect(g, 320 - bw / 2, 130, bw, 3, PAL.peri);
-  rect(g, 320 - bw / 2, 191, bw, 3, PAL.peri);
-  if (k < 1) return;
-  text(g, 'FINISH!', 320, 172, { size: 36, align: 'center', color: PAL.white, shadow: 3, shadowColor: PAL.blue });
-  if (st.finT > 0.4 && st.result) {
-    const ws = players.filter((p) => st.result.winners.includes(p.id));
-    const names = ws.map((p) => `P${seatOf(p) + 1} ${shortName(p, 12)}`).join(' & ');
-    const verb = ws.length > 1 ? 'WIN!' : 'WINS!';
-    panel(g, 120, 206, 400, 30, PAL.deep, ws.length === 1 ? PCOL[seatOf(ws[0]) % 4] : PAL.peri);
-    text(g, `${names} ${verb}`, 320, 227, { size: ws.length > 2 ? 11 : 14, align: 'center', color: PAL.white });
-  }
+// Juice finish card (winner 2x jumping, losers slumped, confetti, FINISH! banner sweeping to the top) plus the game's
+// one result line under the banner once it has settled (clear of the winner sprites).
+export function drawFinish(g, fx, flow, players, line) {
+  if (!flow.carding) return;
+  fx.drawFinishCard(g, flow.st.result, players);
+  if (line && flow.st.cardT >= JUICE.CARD.bannerSec) text(g, line, 320, 62, { size: 13, align: 'center', color: PAL.text });
 }

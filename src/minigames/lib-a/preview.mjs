@@ -1,5 +1,6 @@
 // Preview harness for mini-a minigames (tools/preview/<id>.html). Browser only; not used by the game.
-// URL: ?seed=7&speed=1&human=1 (P1 human: WASD + F) &skip=8 (fast-forward N seconds) &n=4
+// URL: ?seed=7&speed=1&human=1 (P1 human: WASD + F) &skip=8 (fast-forward N seconds) &n=4 &bg=0 (no HD-2D bg) &juice=0
+// C3: loads assets/bg/mg/<mod.id>.png into ctx.bg for whatever module it runs (also the new 4way previews).
 const LOGINS = ['teknium1', 'jquesnelle', 'kshitijk4poor', 'notwitcheer', 'OutThisLife', 'alt-glitch', 'dskwe', 'helix4u'];
 const NAMES = { teknium1: 'Teknium', jquesnelle: 'emozilla', notwitcheer: 'witcheer', kshitijk4poor: 'kshitij' };
 const KEYMAP = [
@@ -38,9 +39,12 @@ export async function runPreview(id) {
     down: (i, key) => codes(i, key).some((c) => down.has(c)),
     pressed: (i, key) => codes(i, key).some((c) => hit.has(c)),
   };
+  const bgImg = q.get('bg') === '0' ? null : await loadImg(`../../assets/bg/mg/${mod.id}.png`);
+  const bg = bgImg && bgImg.naturalWidth > 0 ? bgImg : null; // a missing file falls back to the procedural backdrop
   const sfxLog = [];
-  window.__mini = { id, result: null, sfx: sfxLog, players: players.map((p) => p.id) };
-  const ctx = { width: 640, height: 360, players, input, sfx: (name) => sfxLog.push(name), rng, speed };
+  window.__mini = { id, result: null, sfx: sfxLog, players: players.map((p) => p.id), bg: !!bg };
+  const ctx = { width: 640, height: 360, players, input, sfx: (name) => sfxLog.push(name), rng, speed, bg };
+  if (q.get('juice') === '0') ctx.juice = false;
   const inst = mod.create(ctx);
 
   const cv = document.getElementById('c');

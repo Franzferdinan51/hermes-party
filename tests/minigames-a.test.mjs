@@ -160,16 +160,53 @@ for (const id of IDS) {
   });
 }
 
-// Recording 2D context: logs fillRect colours, fillText strings and drawImage x positions in order.
+// ---- juice kit: cosmetic for CPU-only games (on vs off same result, both clocks), ctx.bg draw-only (C1) ----
+function runOpts(mod, seed, { juice = true, bg = null, dt = DT } = {}) {
+  const sfx = [];
+  const ctx = makeCtx(seed, 4, sfx);
+  if (!juice) ctx.juice = false;
+  if (bg) ctx.bg = bg;
+  const inst = mod.create(ctx);
+  const g = fakeG();
+  let res = null, t = 0;
+  while (!res && t < CAP) { res = inst.update(dt); t += dt; inst.draw(g); }
+  inst.dispose();
+  return { res, t, g };
+}
+for (const id of IDS) {
+  const mod = (await import(`../src/minigames/${id}.mjs`)).default;
+  test(`${id}: juice on vs off -> same result over 20 seeds (speed 1 and 8), ctx.bg never changes it`, () => {
+    for (let s = 1; s <= 20; s++) for (const dt of [DT, 8 / 60]) {
+      const on = runOpts(mod, s, { dt }), off = runOpts(mod, s, { juice: false, dt });
+      assert.deepEqual(off.res, on.res, `${id}: seed ${s} dt ${dt} result depends on juice`);
+      assert.ok(on.t <= mod.durationSec + 1e-6 && off.t <= mod.durationSec + 1e-6, `${id}: seed ${s} over durationSec`);
+    }
+    const bg = { complete: true, naturalWidth: 640, width: 640, height: 360 };
+    const a = runOpts(mod, 4), b = runOpts(mod, 4, { bg });
+    assert.deepEqual(b.res, a.res, `${id}: ctx.bg changed the result`);
+    assert.ok(b.g.calls.drawImage > a.g.calls.drawImage, `${id}: ctx.bg never drawn`);
+  });
+}
+
+// Recording 2D context: logs fillRect colours, fillText strings and drawImage centres (world coords) in order.
+// It tracks translate/scale/save/restore because the juice kit draws sprites around their own origin.
 function recG() {
   const log = [];
+  let m = [1, 0, 0, 1, 0, 0];
+  const stack = [];
+  const pt = (x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
   const g = { log, fillStyle: '', strokeStyle: '', font: '', textAlign: '', textBaseline: '', globalAlpha: 1, lineWidth: 1,
     imageSmoothingEnabled: true, measureText: (s) => ({ width: String(s).length * 6 }), createLinearGradient: () => ({ addColorStop() {} }) };
-  for (const m of ['strokeRect', 'clearRect', 'strokeText', 'beginPath', 'closePath', 'moveTo', 'lineTo', 'arc', 'rect', 'fill', 'stroke',
-    'save', 'restore', 'translate', 'scale', 'rotate', 'setTransform', 'clip']) g[m] = () => {};
+  for (const k of ['strokeRect', 'clearRect', 'strokeText', 'beginPath', 'closePath', 'moveTo', 'lineTo', 'arc', 'rect', 'fill', 'stroke',
+    'rotate', 'clip']) g[k] = () => {};
+  g.save = () => stack.push(m);
+  g.restore = () => { m = stack.pop() || [1, 0, 0, 1, 0, 0]; };
+  g.translate = (x, y) => { m = [m[0], m[1], m[2], m[3], m[4] + m[0] * x + m[2] * y, m[5] + m[1] * x + m[3] * y]; };
+  g.scale = (x, y) => { m = [m[0] * x, m[1] * x, m[2] * y, m[3] * y, m[4], m[5]]; };
+  g.setTransform = (a, b, c, d, e, f) => { m = typeof a === 'number' ? [a, b, c, d, e, f] : [1, 0, 0, 1, 0, 0]; };
   g.fillRect = (x, y, w, h) => log.push({ op: 'rect', c: String(g.fillStyle).toUpperCase(), x, y, w, h });
   g.fillText = (s, x, y) => log.push({ op: 'text', s: String(s), c: String(g.fillStyle).toUpperCase(), x, y });
-  g.drawImage = (img, x, y) => log.push({ op: 'img', x, y });
+  g.drawImage = (img, x, y, w = 0, h = 0) => { const [x0, y0] = pt(x, y), [x1, y1] = pt(x + w, y + h); log.push({ op: 'img', x: (x0 + x1) / 2, y: Math.max(y0, y1) }); };
   return g;
 }
 const GOLD = '#F5C542', PINK = '#F28DC8';
@@ -188,7 +225,10 @@ for (const id of IDS) {
     inst.dispose();
     const cols = new Set(g.log.map((e) => e.c));
     assert.ok(cols.has(PINK), `${id}: seat 3 (P4) colour ${PINK} never drawn`);
-    if (id !== 'token-rush') assert.ok(!cols.has(GOLD), `${id}: gold drawn outside rewards`);
+    // The juice kit's leader crown (plan section 4: a 7x5 gold crown, drawn as 1x1 px cells) is the one allowed
+    // non-coin gold; any other gold fill outside token-rush's tokens fails.
+    const gold = g.log.filter((e) => e.c === GOLD && !(e.op === 'rect' && e.w === 1 && e.h === 1));
+    if (id !== 'token-rush') assert.equal(gold.length, 0, `${id}: gold drawn outside rewards`);
   });
 }
 
