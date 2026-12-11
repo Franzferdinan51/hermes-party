@@ -1,9 +1,20 @@
-/** Deterministic hot-seat rules for a data-driven Deltarune Party board. */
+/** Deterministic Mario Party DS rules for a data-driven Hermes Party board. */
 
-const DEFAULT_PLAYERS = ['kris', 'susie', 'ralsei', 'gerson']
-const STARTING_COINS = 10
-const STAR_PRICE = 20
-const DOUBLE_DICE = 'double-dice'
+export const STARTING_COINS = 10
+export const STAR_PRICE = 20
+export const COIN_CAP = 999
+export const ITEM_CAP = 3
+export const ITEMS = ['double-dice', 'triple-dice', 'golden-pipe']
+export const SPACE_TYPES = ['start', 'blue', 'red', 'star', 'item', 'friend', 'duel', 'event']
+export const DUEL_STAKES = [5, 10]
+export const FRIEND_BONUS = 5
+export const MINIGAME_REWARD = 10
+
+const DEFAULT_PLAYERS = ['p1', 'p2', 'p3', 'p4']
+const DICE_COUNT = {'double-dice': 2, 'triple-dice': 3}
+const ITEM_WEIGHTS = [['double-dice', 5], ['triple-dice', 3], ['golden-pipe', 2]]
+const BLUE_ISH = new Set(['blue', 'star', 'item', 'start'])
+const GREEN_ISH = new Set(['friend', 'duel', 'event'])
 
 function requireRule(condition, message) {
   if (!condition) throw new Error(message)
@@ -22,6 +33,64 @@ function effectList(effect) {
   return Array.isArray(effect) ? effect : [effect]
 }
 
+/** Minigame colour of a landed space type: blue-ish, red, or green-ish resolved by a seeded coin flip. */
+export function spaceColor(type, randomInt) {
+  if (type === 'red') return 'red'
+  if (GREEN_ISH.has(type)) return randomInt(2) === 0 ? 'blue' : 'red'
+  requireRule(BLUE_ISH.has(type), `Unknown space type: ${type}`)
+  return 'blue'
+}
+
+/**
+ * MPDS minigame pick from each player's last landed space type (turn order).
+ * Returns {kind, teams, colors}; teams is {A, B} for 1v3 (A = the solo side) and 2v2, else null.
+ */
+export function pickMinigame(players, randomInt) {
+  const colors = {}
+  for (const player of players) colors[player.id] = spaceColor(player.lastSpace ?? 'start', randomInt)
+  const ids = players.map(player => player.id)
+  if (ids.length < 4) return {kind: '4way', teams: null, colors}
+  if (randomInt(8) === 0) return {kind: 'battle', teams: null, colors}
+  const blue = ids.filter(id => colors[id] === 'blue')
+  const red = ids.filter(id => colors[id] === 'red')
+  if (blue.length === 0 || red.length === 0) return {kind: '4way', teams: null, colors}
+  if (blue.length === 2) return {kind: '2v2', teams: {A: blue, B: red}, colors}
+  const [solo, three] = blue.length === 1 ? [blue, red] : [red, blue]
+  return {kind: '1v3', teams: {A: solo, B: three}, colors}
+}
+
+/** Battle pot split: 70% to 1st, 30% (rounded down) to 2nd, remainder to 1st. */
+export function battlePayout(pot, ranking) {
+  if (ranking.length < 2) return {[ranking[0]]: pot}
+  const second = Math.floor((pot * 3) / 10)
+  return {[ranking[0]]: pot - second, [ranking[1]]: second}
+}
+
+/** Standings by stars then coins; tied players share a rank; ties keep input (turn) order. */
+export function rankStandings(players) {
+  const rows = players.map(({id, stars, coins}) => ({id, stars, coins}))
+  const sorted = [...rows].sort((a, b) => b.stars - a.stars || b.coins - a.coins)
+  return sorted.map(row => ({
+    ...row,
+    rank: 1 + rows.filter(other => other.stars > row.stars ||
+      (other.stars === row.stars && other.coins > row.coins)).length,
+  }))
+}
+
+const BONUS_STARS = [
+  {kind: 'minigame', title: 'Minigame Star', stat: 'minigameCoins'},
+  {kind: 'coin', title: 'Coin Star', stat: 'maxCoins'},
+  {kind: 'happening', title: 'Happening Star', stat: 'happenings'},
+]
+
+/** MPDS bonus stars from player stats; every tied leader receives the star. */
+export function bonusStars(players) {
+  return BONUS_STARS.map(({kind, title, stat}) => {
+    const value = Math.max(...players.map(player => player.stats[stat]))
+    return {kind, title, value, players: players.filter(p => p.stats[stat] === value).map(p => p.id)}
+  })
+}
+
 function validateEffects(effect, spaces) {
   for (const entry of effectList(effect)) {
     requireRule(entry && typeof entry === 'object', 'Board effects must be objects')
@@ -33,10 +102,12 @@ function validateEffects(effect, spaces) {
         requireRule(nonnegativeInteger(entry.amount), 'A toll needs a nonnegative integer amount')
         break
       case 'item':
-        requireRule((entry.item ?? DOUBLE_DICE) === DOUBLE_DICE, 'Unknown board item')
+        requireRule(ITEMS.includes(entry.item), `Unknown board item: ${entry.item}`)
         break
       case 'warp':
         requireRule(spaces.has(entry.to), `Unknown warp destination: ${entry.to}`)
+        break
+      case 'swap-coins':
         break
       default:
         throw new Error(`Unknown board effect: ${entry.type}`)
@@ -69,14 +140,17 @@ function readBoard(board) {
   for (const space of board.spaces) {
     requireRule(space && isId(space.id), 'Each space needs an ID')
     requireRule(!spaces.has(space.id), `Duplicate space: ${space.id}`)
-    requireRule(isId(space.type) && Number.isFinite(space.x) && Number.isFinite(space.y),
+    requireRule(SPACE_TYPES.includes(space.type) && Number.isFinite(space.x) && Number.isFinite(space.y),
       `Invalid coordinates or type for space ${space.id}`)
     spaces.set(space.id, space)
   }
   requireRule(spaces.has(board.start), 'The board needs a valid start space')
-  requireRule(Array.isArray(board.starSpots) && board.starSpots.every(id => spaces.has(id)),
-    'The board has an invalid star spot')
+  requireRule(Array.isArray(board.starSpots) && board.starSpots.length > 0 &&
+    board.starSpots.every(id => spaces.has(id)), 'The board has an invalid star spot')
   requireRule(new Set(board.starSpots).size === board.starSpots.length, 'Duplicate star spot')
+  const events = board.events ?? []
+  requireRule(Array.isArray(events), 'Board events must be a list')
+  for (const event of events) validateEncounter(event, spaces)
   for (const space of spaces.values()) {
     requireRule(Array.isArray(space.next) && space.next.length > 0, `No exit from space ${space.id}`)
     const exits = new Set()
@@ -92,51 +166,91 @@ function readBoard(board) {
     })
     requireRule(space.next.some(edge => edge.cost === 0), `Space ${space.id} needs a free exit`)
     if (space.event !== undefined) validateEncounter(space.event, spaces)
+    if (space.type === 'event') {
+      requireRule(space.event !== undefined || events.length > 0, `Event space ${space.id} has no encounter`)
+    }
   }
-  return spaces
+  const predecessors = new Map([...spaces.keys()].map(id => [id, []]))
+  for (const space of spaces.values()) {
+    for (const edge of space.next) predecessors.get(edge.to).push({from: space.id, cost: edge.cost})
+  }
+  for (const id of board.starSpots) {
+    requireRule(predecessors.get(id).some(edge => edge.cost === 0), `Star spot ${id} needs a free entry`)
+  }
+  return {spaces, predecessors, events}
 }
 
 export class BoardGame {
   #spaces
+  #predecessors
+  #events
   #starSpots
   #players
   #rounds
+  #frenzyRound
+  #frenzy = false
   #seed
   #round = 1
   #activeIndex = 0
   #phase = 'roll'
   #remaining = 0
   #star
+  #starDistance = new Map()
   #encounter = null
   #armedItem = null
+  #usedItem = false
+  #pending = null
   #dice = []
   #standings = []
+  #bonusStars = []
   #trace = []
 
-  constructor(board, {seed = 1, rounds = 10, players = DEFAULT_PLAYERS, start, starts = {}} = {}) {
+  constructor(board, {seed = 1, rounds = 10, players = DEFAULT_PLAYERS, start, starts = {}, star, coins = {},
+    items = {}} = {}) {
     requireRule(Number.isSafeInteger(seed), 'The seed must be an integer')
     requireRule(Number.isSafeInteger(rounds) && rounds > 0, 'Round count must be a positive integer')
-    requireRule(Array.isArray(players) && players.length > 0 && players.every(isId) &&
-      new Set(players).size === players.length, 'Players need distinct IDs')
+    requireRule(Array.isArray(players) && players.length > 0 && players.length <= 4 && players.every(isId) &&
+      new Set(players).size === players.length, 'Players need 1-4 distinct IDs')
     const source = structuredClone(board)
-    this.#spaces = readBoard(source)
+    const {spaces, predecessors, events} = readBoard(source)
+    this.#spaces = spaces
+    this.#predecessors = predecessors
+    this.#events = events
     this.#starSpots = source.starSpots
-    this.#star = this.#starSpots[0] ?? null
+    this.#seed = seed >>> 0
     const startingSpace = start === undefined ? source.start : start
     requireRule(this.#spaces.has(startingSpace), `Unknown starting space: ${startingSpace}`)
-    requireRule(starts && typeof starts === 'object' &&
-      [Object.prototype, null].includes(Object.getPrototypeOf(starts)), 'Starts must map player IDs to spaces')
-    const startingSpaces = new Map()
-    for (const id of Reflect.ownKeys(starts)) {
-      requireRule(players.includes(id), `Unknown starting player: ${String(id)}`)
-      const space = starts[id]
-      requireRule(this.#spaces.has(space), `Unknown starting space for ${id}: ${String(space)}`)
-      startingSpaces.set(id, space)
-    }
-    this.#players = players.map(id => ({id, space: startingSpaces.get(id) ?? startingSpace,
-      coins: STARTING_COINS, stars: 0, items: []}))
+    const startingSpaces = this.#perPlayer(starts, players, 'Starts', value => this.#spaces.has(value))
+    const startingCoins = this.#perPlayer(coins, players, 'Coins', nonnegativeInteger)
+    const startingItems = this.#perPlayer(items, players, 'Items', list => Array.isArray(list) &&
+      list.length <= ITEM_CAP && list.every(item => ITEMS.includes(item)))
+    this.#players = players.map(id => {
+      const balance = Math.min(COIN_CAP, startingCoins.get(id) ?? STARTING_COINS)
+      return {id, space: startingSpaces.get(id) ?? startingSpace, coins: balance, stars: 0,
+        items: [...(startingItems.get(id) ?? [])],
+        lastSpace: null, stats: {minigameCoins: 0, maxCoins: balance, happenings: 0}}
+    })
     this.#rounds = rounds
-    this.#seed = seed >>> 0
+    // Final 5 Frenzy starts with the 5th-to-last round; games shorter than 6 rounds have none.
+    this.#frenzyRound = rounds - 4 >= 2 ? rounds - 4 : null
+    if (star === undefined) {
+      this.#setStar(this.#starSpots[this.#randomInt(this.#starSpots.length)])
+    } else {
+      requireRule(this.#starSpots.includes(star), `Unknown star spot: ${star}`)
+      this.#setStar(star)
+    }
+  }
+
+  #perPlayer(map, players, name, valid) {
+    requireRule(map && typeof map === 'object' &&
+      [Object.prototype, null].includes(Object.getPrototypeOf(map)), `${name} must map player IDs to values`)
+    const result = new Map()
+    for (const id of Reflect.ownKeys(map)) {
+      requireRule(players.includes(id), `Unknown player in ${name}: ${String(id)}`)
+      requireRule(valid(map[id]), `Invalid ${name} value for ${String(id)}`)
+      result.set(id, map[id])
+    }
+    return result
   }
 
   get #player() {
@@ -145,22 +259,29 @@ export class BoardGame {
 
   get state() {
     const encounter = this.#encounter
+    const player = this.#player
     return structuredClone({
       phase: this.#phase,
       round: this.#round,
       rounds: this.#rounds,
-      active: this.#player.id,
+      frenzy: this.#frenzy,
+      frenzyRound: this.#frenzyRound,
+      active: player.id,
+      order: this.#players.map(p => p.id),
       players: this.#players,
       remaining: this.#remaining,
       star: this.#star,
-      options: this.#options().map(({id, label, enabled, cost}) =>
-        cost ? {id, label, enabled, cost} : {id, label, enabled}),
+      starDistance: this.#starDistance.get(player.space) ?? null,
+      options: this.#options().map(({edge, effect, ...option}) => option),
+      usableItems: this.#phase === 'roll' && !this.#usedItem ? [...new Set(player.items)] : [],
       encounter: encounter ? {id: encounter.id, title: encounter.title, lines: encounter.lines,
-        space: this.#player.space} : null,
+        space: player.space} : null,
       dice: this.#dice,
       armedItem: this.#armedItem,
-      winner: this.#standings[0] ?? null,
+      pending: this.#pending,
+      winners: this.#standings.filter(row => row.rank === 1).map(row => row.id),
       standings: this.#standings,
+      bonusStars: this.#bonusStars,
     })
   }
 
@@ -180,20 +301,44 @@ export class BoardGame {
         this.#roll(events)
         break
       case 'use-item': {
-        const item = action.item ?? action.option ?? DOUBLE_DICE
-        requireRule(this.#phase === 'roll' && this.#armedItem === null, 'You cannot use an item now')
-        requireRule(item === DOUBLE_DICE && this.#player.items.includes(item), 'Item is not available')
+        const item = action.item
+        requireRule(this.#phase === 'roll' && !this.#usedItem, 'You cannot use an item now')
+        requireRule(ITEMS.includes(item) && this.#player.items.includes(item), 'Item is not available')
         accepted = {type: 'use-item', item}
-        this.#player.items.splice(this.#player.items.indexOf(item), 1)
-        this.#armedItem = item
-        events.push({type: 'item', player: this.#player.id, item, action: 'use'})
+        this.#useItem(item, events)
         break
       }
       case 'choose': {
         const option = this.#options().find(candidate => candidate.id === action.option)
         requireRule(option && option.enabled, 'Choice is unavailable')
         accepted = {type: 'choose', option: option.id}
-        this.#choose(option, events)
+        if (this.#phase === 'duel') {
+          requireRule(DUEL_STAKES.includes(action.stake), `A duel stake must be one of ${DUEL_STAKES}`)
+          accepted.stake = action.stake
+        }
+        this.#choose(option, accepted, events)
+        break
+      }
+      case 'duel-result': {
+        requireRule(this.#phase === 'duel-result', 'No duel is waiting for a result')
+        const {player, rival} = this.#pending
+        requireRule(action.winner === null || [player, rival].includes(action.winner),
+          'The duel winner must be a duelist or null')
+        accepted = {type: 'duel-result', winner: action.winner}
+        this.#duelResult(action.winner, events)
+        break
+      }
+      case 'minigame-result': {
+        requireRule(this.#phase === 'minigame', 'No minigame is waiting for a result')
+        const ids = this.#players.map(p => p.id)
+        const {ranking, winners} = action
+        requireRule(Array.isArray(ranking) && ranking.length === ids.length &&
+          new Set(ranking).size === ids.length && ranking.every(id => ids.includes(id)),
+        'The ranking must list every player once')
+        requireRule(Array.isArray(winners) && new Set(winners).size === winners.length &&
+          winners.every(id => ids.includes(id)), 'Winners must be distinct players')
+        accepted = {type: 'minigame-result', ranking: [...ranking], winners: [...winners]}
+        this.#minigameResult(accepted, events)
         break
       }
       case 'end':
@@ -213,54 +358,129 @@ export class BoardGame {
     return Math.floor((this.#seed / 2 ** 32) * limit)
   }
 
+  #setStar(id) {
+    this.#star = id
+    this.#starDistance = new Map([[id, 0]])
+    const queue = [id]
+    while (queue.length) {
+      const at = queue.shift()
+      for (const {from} of this.#predecessors.get(at)) {
+        if (this.#starDistance.has(from)) continue
+        this.#starDistance.set(from, this.#starDistance.get(at) + 1)
+        queue.push(from)
+      }
+    }
+  }
+
+  #useItem(item, events) {
+    const player = this.#player
+    player.items.splice(player.items.indexOf(item), 1)
+    this.#usedItem = true
+    events.push({type: 'item', player: player.id, item, action: 'use'})
+    if (item === 'golden-pipe') {
+      const to = this.#predecessors.get(this.#star).find(edge => edge.cost === 0).from
+      events.push({type: 'warp', player: player.id, from: player.space, to, reason: 'golden-pipe'})
+      player.space = to
+    } else {
+      this.#armedItem = item
+    }
+  }
+
   #roll(events) {
-    const count = this.#armedItem === DOUBLE_DICE ? 2 : 1
+    const count = DICE_COUNT[this.#armedItem] ?? 1
     this.#armedItem = null
+    this.#usedItem = true
     this.#dice = Array.from({length: count}, () => 1 + this.#randomInt(10))
     this.#remaining = this.#dice.reduce((sum, value) => sum + value, 0)
-    events.push({type: 'roll', player: this.#player.id, values: [...this.#dice]})
+    events.push({type: 'roll', player: this.#player.id, values: [...this.#dice], total: this.#remaining})
     this.#advance(events)
+  }
+
+  #others() {
+    return this.#players.filter(player => player !== this.#player)
   }
 
   #options() {
     const coins = this.#player.coins
-    if (this.#phase === 'branch') {
-      return this.#spaces.get(this.#player.space).next.map(edge => ({
-        id: edge.to, label: edge.label, cost: edge.cost, enabled: edge.cost <= coins, edge,
-      }))
+    switch (this.#phase) {
+      case 'branch':
+        return this.#spaces.get(this.#player.space).next.map(edge => ({
+          id: edge.to, label: edge.label, cost: edge.cost, enabled: edge.cost <= coins,
+          starDistance: this.#starDistance.get(edge.to) ?? null, edge,
+        }))
+      case 'star':
+        return [
+          {id: 'buy', label: 'Buy star', cost: STAR_PRICE, enabled: coins >= STAR_PRICE},
+          {id: 'skip', label: 'Skip star', cost: 0, enabled: true},
+        ]
+      case 'event': {
+        const choices = this.#encounter.choices ?? [
+          {id: 'continue', label: 'Continue', effect: this.#encounter.effect},
+        ]
+        return choices.map(choice => ({id: choice.id, label: choice.label, cost: choice.cost ?? 0,
+          enabled: (choice.cost ?? 0) <= coins, effect: choice.effect}))
+      }
+      case 'friend':
+        return this.#others().map(p => ({id: p.id, label: p.id, cost: 0, enabled: true}))
+      case 'duel':
+        return this.#others().map(p => ({id: p.id, label: p.id, cost: 0, enabled: true,
+          stakes: [...DUEL_STAKES]}))
+      default:
+        return []
     }
-    if (this.#phase === 'star') {
-      return [
-        {id: 'buy', label: 'Buy star', cost: STAR_PRICE, enabled: coins >= STAR_PRICE},
-        {id: 'skip', label: 'Skip star', enabled: true},
-      ]
-    }
-    if (this.#phase === 'event') {
-      const choices = this.#encounter.choices ?? [
-        {id: 'continue', label: 'Continue', effect: this.#encounter.effect},
-      ]
-      return choices.map(choice => ({...choice, enabled: (choice.cost ?? 0) <= coins}))
-    }
-    return []
   }
 
-  #choose(option, events) {
-    if (this.#phase === 'branch') {
-      this.#takeEdge(option.edge, events)
-      if (!this.#offerStar(events)) this.#advance(events)
-      return
+  #choose(option, accepted, events) {
+    const player = this.#player
+    switch (this.#phase) {
+      case 'branch':
+        this.#takeEdge(option.edge, events)
+        if (!this.#offerStar(events)) this.#advance(events)
+        return
+      case 'star':
+        if (option.id === 'buy') this.#buyStar(events)
+        else events.push({type: 'star-skip', player: player.id, space: this.#star})
+        this.#advance(events)
+        return
+      case 'event': {
+        const encounter = this.#encounter
+        this.#encounter = null
+        this.#phase = 'end'
+        if (option.cost) this.#changeCoins(player, -option.cost, 'event', events)
+        this.#applyEffects(option.effect, events)
+        events.push({type: 'event-resolved', player: player.id, id: encounter.id, option: option.id})
+        return
+      }
+      case 'friend': {
+        const friend = this.#players.find(p => p.id === option.id)
+        this.#phase = 'end'
+        events.push({type: 'friend', player: player.id, friend: friend.id, amount: FRIEND_BONUS})
+        this.#changeCoins(player, FRIEND_BONUS, 'friend', events)
+        this.#changeCoins(friend, FRIEND_BONUS, 'friend', events)
+        return
+      }
+      case 'duel':
+        this.#pending = {type: 'duel', player: player.id, rival: option.id, stake: accepted.stake}
+        this.#phase = 'duel-result'
+        events.push({type: 'duel', player: player.id, rival: option.id, stake: accepted.stake})
+        return
     }
-    if (this.#phase === 'star') {
-      if (option.id === 'buy') this.#buyStar(events)
-      this.#advance(events)
-      return
-    }
-    const encounter = this.#encounter
-    this.#encounter = null
+  }
+
+  #duelResult(winnerId, events) {
+    const {player, rival, stake} = this.#pending
+    this.#pending = null
     this.#phase = 'end'
-    if (option.cost) this.#changeCoins(-option.cost, 'choice', events)
-    this.#applyEffects(option.effect, events)
-    events.push({type: 'event-resolved', player: this.#player.id, id: encounter.id, option: option.id})
+    if (winnerId === null) {
+      events.push({type: 'duel-result', winner: null, loser: null, amount: 0})
+      return
+    }
+    const winner = this.#players.find(p => p.id === winnerId)
+    const loser = this.#players.find(p => p.id === (winnerId === player ? rival : player))
+    const amount = Math.min(stake, loser.coins)
+    events.push({type: 'duel-result', winner: winner.id, loser: loser.id, amount})
+    this.#changeCoins(loser, -amount, 'duel', events)
+    this.#changeCoins(winner, amount, 'duel', events)
   }
 
   #advance(events) {
@@ -268,7 +488,8 @@ export class BoardGame {
       const space = this.#spaces.get(this.#player.space)
       if (space.next.length > 1) {
         this.#phase = 'branch'
-        events.push({type: 'branch', player: this.#player.id, space: space.id})
+        events.push({type: 'branch', player: this.#player.id, space: space.id,
+          options: this.#options().map(({edge, ...option}) => option)})
         return
       }
       this.#takeEdge(space.next[0], events)
@@ -279,7 +500,7 @@ export class BoardGame {
 
   #takeEdge(edge, events) {
     const from = this.#player.space
-    if (edge.cost) this.#changeCoins(-edge.cost, 'branch', events)
+    if (edge.cost) this.#changeCoins(this.#player, -edge.cost, 'branch', events)
     this.#player.space = edge.to
     this.#remaining -= 1
     events.push({type: 'move', player: this.#player.id, from, to: edge.to, remaining: this.#remaining})
@@ -288,62 +509,121 @@ export class BoardGame {
   #offerStar(events) {
     if (this.#player.space !== this.#star) return false
     this.#phase = 'star'
-    events.push({type: 'star-offer', player: this.#player.id, space: this.#star, cost: STAR_PRICE})
+    events.push({type: 'star-offer', player: this.#player.id, space: this.#star, cost: STAR_PRICE,
+      affordable: this.#player.coins >= STAR_PRICE})
     return true
   }
 
   #buyStar(events) {
     const space = this.#star
-    this.#changeCoins(-STAR_PRICE, 'star', events)
+    this.#changeCoins(this.#player, -STAR_PRICE, 'star', events)
     this.#player.stars += 1
     const candidates = this.#starSpots.filter(spot => spot !== space)
-    if (candidates.length) this.#star = candidates[this.#randomInt(candidates.length)]
+    if (candidates.length) this.#setStar(candidates[this.#randomInt(candidates.length)])
     events.push({type: 'star', player: this.#player.id, space, stars: this.#player.stars, next: this.#star})
   }
 
   #land(events) {
-    const space = this.#spaces.get(this.#player.space)
+    const player = this.#player
+    const space = this.#spaces.get(player.space)
+    player.lastSpace = space.type
     this.#phase = 'end'
-    events.push({type: 'land', player: this.#player.id, space: space.id, kind: space.type})
-    if (space.type === 'blue') this.#changeCoins(3, 'blue', events)
-    if (space.type === 'red') this.#changeCoins(-3, 'red', events)
-    if (space.type === 'item') this.#giveItem(DOUBLE_DICE, events)
-    if (space.event) {
-      this.#phase = 'event'
-      this.#encounter = space.event
-      events.push({type: 'encounter', player: this.#player.id, id: space.event.id,
-        title: space.event.title, lines: structuredClone(space.event.lines), space: space.id})
+    events.push({type: 'land', player: player.id, space: space.id, kind: space.type})
+    const multiplier = this.#frenzy ? 2 : 1
+    switch (space.type) {
+      case 'blue':
+        this.#changeCoins(player, 3 * multiplier, 'blue', events)
+        break
+      case 'red':
+        this.#changeCoins(player, -3 * multiplier, 'red', events)
+        break
+      case 'item':
+        this.#giveItem(player, this.#drawItem(), events)
+        break
+      case 'friend':
+        if (this.#others().length) {
+          this.#phase = 'friend'
+          events.push({type: 'friend-pick', player: player.id})
+        }
+        break
+      case 'duel':
+        if (this.#others().length) {
+          this.#phase = 'duel'
+          events.push({type: 'duel-pick', player: player.id, stakes: [...DUEL_STAKES]})
+        }
+        break
+      case 'event': {
+        player.stats.happenings += 1
+        const encounter = space.event ?? this.#events[this.#randomInt(this.#events.length)]
+        this.#phase = 'event'
+        this.#encounter = encounter
+        events.push({type: 'encounter', player: player.id, id: encounter.id, title: encounter.title,
+          lines: structuredClone(encounter.lines), space: space.id,
+          options: this.#options().map(({effect, ...option}) => option)})
+        break
+      }
     }
   }
 
-  #changeCoins(amount, reason, events) {
-    const balance = Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, this.#player.coins + amount))
-    const change = balance - this.#player.coins
-    this.#player.coins = balance
-    if (change) events.push({type: 'coins', player: this.#player.id, amount: change, balance, reason})
+  #drawItem() {
+    const total = ITEM_WEIGHTS.reduce((sum, [, weight]) => sum + weight, 0)
+    let pick = this.#randomInt(total)
+    for (const [item, weight] of ITEM_WEIGHTS) {
+      if (pick < weight) return item
+      pick -= weight
+    }
   }
 
-  #giveItem(item, events) {
-    this.#player.items.push(item)
-    events.push({type: 'item', player: this.#player.id, item, action: 'get'})
+  #setCoins(player, balance, reason, events) {
+    const next = Math.min(COIN_CAP, Math.max(0, balance))
+    const change = next - player.coins
+    player.coins = next
+    player.stats.maxCoins = Math.max(player.stats.maxCoins, next)
+    if (reason === 'minigame' && change > 0) player.stats.minigameCoins += change
+    if (change) events.push({type: 'coins', player: player.id, amount: change, balance: next, reason})
+    return change
+  }
+
+  #changeCoins(player, amount, reason, events) {
+    return this.#setCoins(player, player.coins + amount, reason, events)
+  }
+
+  #swapCoins(player, other, reason, events) {
+    const [a, b] = [player.coins, other.coins]
+    events.push({type: 'swap-coins', player: player.id, other: other.id, reason})
+    this.#setCoins(player, b, reason, events)
+    this.#setCoins(other, a, reason, events)
+  }
+
+  #giveItem(player, item, events) {
+    if (player.items.length >= ITEM_CAP) {
+      events.push({type: 'item', player: player.id, item, action: 'full'})
+      return
+    }
+    player.items.push(item)
+    events.push({type: 'item', player: player.id, item, action: 'get'})
   }
 
   #applyEffects(effect, events) {
+    const player = this.#player
     for (const entry of effectList(effect)) {
       switch (entry.type) {
         case 'coins':
-          this.#changeCoins(entry.amount, 'event', events)
+          this.#changeCoins(player, entry.amount, 'event', events)
           break
         case 'toll':
-          this.#changeCoins(-entry.amount, 'toll', events)
+          this.#changeCoins(player, -entry.amount, 'toll', events)
           break
         case 'item':
-          this.#giveItem(entry.item ?? DOUBLE_DICE, events)
+          this.#giveItem(player, entry.item, events)
           break
-        case 'warp': {
-          const from = this.#player.space
-          this.#player.space = entry.to
-          events.push({type: 'warp', player: this.#player.id, from, to: entry.to})
+        case 'warp':
+          events.push({type: 'warp', player: player.id, from: player.space, to: entry.to, reason: 'event'})
+          player.space = entry.to
+          break
+        case 'swap-coins': {
+          const others = this.#others()
+          if (others.length) this.#swapCoins(player, others[this.#randomInt(others.length)], 'event', events)
           break
         }
       }
@@ -351,18 +631,95 @@ export class BoardGame {
   }
 
   #end(events) {
-    if (this.#activeIndex === this.#players.length - 1 && this.#round === this.#rounds) {
-      const ranking = [...this.#players].sort((a, b) => b.stars - a.stars || b.coins - a.coins)
-      this.#standings = ranking.map(player => player.id)
-      this.#phase = 'results'
-      events.push({type: 'results', winner: this.#standings[0], standings: [...this.#standings]})
+    if (this.#activeIndex < this.#players.length - 1) {
+      const from = this.#player.id
+      this.#activeIndex += 1
+      this.#startTurn()
+      events.push({type: 'handoff', from, to: this.#player.id, round: this.#round})
       return
     }
-    const from = this.#player.id
-    this.#activeIndex = (this.#activeIndex + 1) % this.#players.length
-    if (this.#activeIndex === 0) this.#round += 1
+    const pick = pickMinigame(this.#players, limit => this.#randomInt(limit))
+    this.#pending = {type: 'minigame', ...pick}
+    this.#phase = 'minigame'
+    events.push({type: 'minigame', round: this.#round, ...structuredClone(pick)})
+  }
+
+  #startTurn() {
     this.#phase = 'roll'
     this.#dice = []
-    events.push({type: 'handoff', from, to: this.#player.id, round: this.#round})
+    this.#remaining = 0
+    this.#armedItem = null
+    this.#usedItem = false
+  }
+
+  #minigameResult({ranking, winners}, events) {
+    const {kind} = this.#pending
+    this.#pending = null
+    const rewards = {}
+    if (kind === 'battle') {
+      const contributions = {}
+      let pot = 0
+      for (const player of this.#players) {
+        const paid = -this.#changeCoins(player, -Math.min(player.coins, this.#round * 2), 'battle', events)
+        contributions[player.id] = paid
+        pot += paid
+      }
+      const payout = battlePayout(pot, ranking)
+      events.push({type: 'battle-pot', pot, contributions, payout})
+      for (const [id, amount] of Object.entries(payout)) {
+        rewards[id] = this.#changeCoins(this.#players.find(p => p.id === id), amount, 'minigame', events)
+      }
+    } else {
+      for (const id of winners) {
+        rewards[id] = this.#changeCoins(this.#players.find(p => p.id === id), MINIGAME_REWARD, 'minigame', events)
+      }
+    }
+    events.push({type: 'minigame-result', round: this.#round, kind, ranking: [...ranking],
+      winners: [...winners], rewards})
+    if (this.#round === this.#rounds) {
+      this.#finish(events)
+      return
+    }
+    this.#round += 1
+    this.#activeIndex = 0
+    this.#startTurn()
+    events.push({type: 'round', round: this.#round, active: this.#player.id})
+    if (this.#round === this.#frenzyRound && !this.#frenzy) this.#startFrenzy(events)
+  }
+
+  #startFrenzy(events) {
+    this.#frenzy = true
+    events.push({type: 'frenzy', round: this.#round, roundsLeft: this.#rounds - this.#round + 1})
+    const standings = rankStandings(this.#players)
+    const last = this.#players.find(p => p.id === standings.at(-1).id)
+    const first = this.#players.find(p => p.id === standings[0].id)
+    const draw = this.#randomInt(18)
+    const prize = draw < 3 ? 'star' : draw < 8 ? 'coins-10' : draw < 13 ? 'coins-20' : 'swap-first'
+    const result = {type: 'frenzy-roulette', player: last.id, prize}
+    if (prize === 'swap-first') result.with = first.id
+    events.push(result)
+    if (prize === 'star') {
+      last.stars += 1
+      events.push({type: 'star', player: last.id, space: null, stars: last.stars, next: this.#star,
+        reason: 'frenzy'})
+    } else if (prize === 'coins-10') {
+      this.#changeCoins(last, 10, 'frenzy', events)
+    } else if (prize === 'coins-20') {
+      this.#changeCoins(last, 20, 'frenzy', events)
+    } else if (first !== last) {
+      this.#swapCoins(last, first, 'frenzy', events)
+    }
+  }
+
+  #finish(events) {
+    this.#bonusStars = bonusStars(this.#players)
+    for (const award of this.#bonusStars) {
+      for (const id of award.players) this.#players.find(p => p.id === id).stars += 1
+      events.push({type: 'bonus-star', ...structuredClone(award)})
+    }
+    this.#standings = rankStandings(this.#players)
+    this.#phase = 'results'
+    events.push({type: 'results', standings: structuredClone(this.#standings),
+      winners: this.#standings.filter(row => row.rank === 1).map(row => row.id)})
   }
 }
