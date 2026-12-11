@@ -62,10 +62,10 @@ function ringPoints() {
 
 // Ring space types, L0..L35. S = star spot (empty star pedestal unless the star is there).
 const RING_TYPES = [
-  'start', 'blue', 'blue', 'item', 'blue', 'red', 'star', 'blue', 'event', 'blue',
-  'friend', 'red', 'star', 'blue', 'duel', 'blue', 'blue', 'event', 'star', 'blue',
-  'blue', 'red', 'item', 'blue', 'friend', 'star', 'blue', 'event', 'red', 'blue',
-  'blue', 'star', 'duel', 'blue', 'red', 'item',
+  'start', 'blue', 'blue', 'item', 'event', 'red', 'star', 'blue', 'event', 'blue',
+  'friend', 'red', 'star', 'event', 'duel', 'blue', 'blue', 'event', 'star', 'blue',
+  'blue', 'red', 'item', 'event', 'friend', 'star', 'blue', 'event', 'red', 'blue',
+  'blue', 'star', 'duel', 'event', 'red', 'item',
 ]
 const NORTH_TYPES = ['blue', 'red', 'blue', 'event', 'duel', 'item', 'blue']
 const SOUTH_TYPES = ['blue', 'friend', 'blue', 'event', 'blue', 'red', 'blue']

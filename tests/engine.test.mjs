@@ -494,8 +494,10 @@ test('Olympus board: geometry, mix, Temple Paths, art contract', () => {
     assert.ok(space.x >= 0 && space.x <= 1280 && space.y >= 0 && space.y <= 720, space.id)
   }
   const count = type => spaces.filter(s => s.type === type).length / spaces.length
-  assert.ok(count('blue') >= 0.4 && count('blue') <= 0.6)
-  for (const type of ['red', 'event', 'item', 'friend', 'duel']) assert.ok(count(type) > 0.03, type)
+  assert.ok(count('blue') >= 0.35 && count('blue') <= 0.6, `blue ${count('blue')}`)
+  // Green "?" event spaces appear regularly along the walk (Mario Party DS style), about 1 in 5-6.
+  assert.ok(count('event') >= 0.15 && count('event') <= 0.25, `event ${count('event')}`)
+  for (const type of ['red', 'item', 'friend', 'duel']) assert.ok(count(type) > 0.03, type)
   const temple = spaces.flatMap(s => s.next.filter(e => typeof e === 'object' && e.cost > 0))
   assert.equal(temple.length, 2)
   for (const edge of temple) assert.deepEqual([edge.label, edge.cost], ['Temple Path', 5])
