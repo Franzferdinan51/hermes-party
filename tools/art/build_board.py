@@ -23,7 +23,7 @@ STONE = (92, 92, 150)
 STONE_HI = (112, 112, 172)
 JOINT = (66, 66, 116)
 WALK_COLORS = [EDGE, STONE, STONE_HI, JOINT]
-HALF = 4      # stone half-width in low-res px (9 px wide = 36 world px)
+HALF = 7      # stone half-width in low-res px (15 px wide = 60 world px, fits 48 px tiles)
 RIM = 1       # periwinkle rim
 LINE = 1      # dark outline
 
