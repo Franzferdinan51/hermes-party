@@ -36,36 +36,57 @@ export const bgPath = id => `assets/bg/mg/${id}.png`
 /**
  * MPDS-style picker: one seeded shuffled bag per kind. A game comes back only after the kind's whole pool was
  * played, and never twice in a row when the pool has 2 or more games (also across a bag refill).
+ * The same minigame never plays twice in a row across kinds either: `prev` is the last round minigame, and a
+ * kind that cannot avoid it (pool of 1, e.g. battle) plays a 4way game instead, chosen at random apart from `prev`
+ * and the 4way bag's next game (the 4way bag itself is not drawn from, so its order stays intact). The caller keeps
+ * the round's kind (a battle stays a battle: pot + ranking payout; every 4way game returns a full ranking).
+ * Duels use their own pool and do not count as the last round minigame.
  */
 export class MinigameBag {
-  constructor() { this.bags = {}; this.last = {} }
+  constructor() { this.bags = {}; this.last = {}; this.prev = null }
 
   next(kind, rng) {
     const k = BY_KIND[kind]?.length ? kind : '4way'
-    const pool = BY_KIND[k]
-    if (!this.bags[k]?.length) {
-      const bag = [...pool]
-      for (let i = bag.length - 1; i > 0; i -= 1) {
-        const j = Math.floor(rng() * (i + 1));
-        [bag[i], bag[j]] = [bag[j], bag[i]]
-      }
-      // Refill: the last game of the previous bag must not open the new one.
-      if (bag.length >= 2 && bag[0].id === this.last[k]) {
-        const j = 1 + Math.floor(rng() * (bag.length - 1));
-        [bag[0], bag[j]] = [bag[j], bag[0]]
-      }
-      this.bags[k] = bag
-    }
+    const game = k !== 'duel' && BY_KIND[k].length === 1 && BY_KIND[k][0].id === this.prev
+      ? this.fallback(rng) : this.draw(k, rng)
+    if (k !== 'duel') this.prev = game.id
+    return game
+  }
+
+  /** A 4way game that is neither the last round minigame nor the next one the 4way bag will hand out. */
+  fallback(rng) {
+    if (!this.bags['4way']?.length) this.refill('4way', rng)
+    const upcoming = this.bags['4way'][0].id
+    const pool = BY_KIND['4way'].filter(m => m.id !== this.prev && m.id !== upcoming)
+    return pool[Math.floor(rng() * pool.length)]
+  }
+
+  draw(k, rng) {
+    if (!this.bags[k]?.length) this.refill(k, rng)
     const game = this.bags[k].shift()
     this.last[k] = game.id
     return game
+  }
+
+  refill(k, rng) {
+    const bag = [...BY_KIND[k]]
+    for (let i = bag.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(rng() * (i + 1));
+      [bag[i], bag[j]] = [bag[j], bag[i]]
+    }
+    // Refill: the last game of the previous bag must not open the new one.
+    if (bag.length >= 2 && bag[0].id === this.last[k]) {
+      const j = 1 + Math.floor(rng() * (bag.length - 1));
+      [bag[0], bag[j]] = [bag[j], bag[0]]
+    }
+    this.bags[k] = bag
   }
 }
 
 /**
  * Seeded pick of a minigame of `kind` from `bag` (a MinigameBag).
- * Returns {game, slots, target}: `slots` are the roulette rows (the kind's whole pool, repeated up to 3 rows when
- * the pool is smaller), `target` the row index of the game won.
+ * Returns {game, slots, target}: `slots` are the roulette rows (the pool the game came from, repeated up to 3 rows
+ * when it is smaller; a battle fallback spins the 4way pool), `target` the row index of the game won.
  */
 export function pickMinigame(kind, rng, bag) {
   const game = bag.next(kind, rng)

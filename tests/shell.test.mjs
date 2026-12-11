@@ -35,9 +35,11 @@ test('roulette pick: rows are the kind\'s whole pool (min 3 rows), target row is
   for (const kind of Object.keys(IDS)) {
     for (let i = 0; i < 50; i += 1) {
       const {game, slots, target} = pickMinigame(kind, rng, bag)
-      assert.equal(game.kind, kind)
-      assert.equal(slots.length, Math.max(3, IDS[kind].length))
-      assert.deepEqual([...new Set(slots.map(s => s.id))].sort(), [...IDS[kind]].sort())
+      // Battle (pool of 1) right after its own game falls back to a 4way game and spins the 4way pool.
+      const from = kind === 'battle' && game.kind === '4way' ? '4way' : kind
+      assert.equal(game.kind, from)
+      assert.equal(slots.length, Math.max(3, IDS[from].length))
+      assert.deepEqual([...new Set(slots.map(s => s.id))].sort(), [...IDS[from]].sort())
       assert.equal(slots[target], game)
     }
   }

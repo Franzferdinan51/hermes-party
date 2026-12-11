@@ -25,6 +25,12 @@ export function duelOutcome(winners, order, stake, coinsOf) {
   return {winner, loser, amount}
 }
 
+/** How-to-Play bottom bar (140,318 360x22) as two tap areas with a little slack: 'start' | 'practice' | null. */
+export function howtoTap({x, y}) {
+  if (y < 310 || y > 348 || x < 132 || x > 508) return null
+  return x < 320 ? 'start' : 'practice'
+}
+
 export class MinigameScene {
   name = 'minigame'
 
@@ -65,10 +71,18 @@ export class MinigameScene {
   humanSeats() { return this.players.filter(p => !p.cpu).map(p => p.seat) }
   pressedA() { return this.app.input.anyTake('a', this.humanSeats()) }
 
-  /** How-to-Play choice: a human's A starts, a human's B (back key) practises; CPU-only starts after 4 s. */
+  /**
+   * How-to-Play choice: a human's A starts, a human's B (back key) practises; CPU-only starts after 4 s.
+   * Mouse/touch: the bottom bar is two hit areas, "A: Start" (left half) and "B: Practice" (right half); taps are
+   * taken by position so a tap on Practice does not also start through the P1 `a` it synthesises.
+   */
   howtoChoice() {
     const seats = this.humanSeats()
     if (!seats.length) return this.stageT >= RULES_AUTO ? 'start' : null
+    for (const tap of this.app.input.takeTaps()) {
+      const hit = howtoTap(tap)
+      if (hit) return hit
+    }
     if (this.app.input.anyTake('a', seats)) return 'start'
     if (this.app.input.anyTake('back', seats)) return 'practice'
     return null
@@ -323,7 +337,8 @@ export class MinigameScene {
     rect(g, 0, 0, 640, 360, 'rgba(13,13,36,0.55)')
     if (plain) return
     const k = this.anim.k
-    const kind = this.duel ? 'duel' : this.mg.kind
+    // The round's kind, not the game's own: a battle that fell back to a 4way game still reads Battle.
+    const kind = this.duel ? 'duel' : this.pending.kind ?? this.mg.kind
     pop(g, k, 320, 180, () => {
       nine(g, app.assets.img('assets/ui/frame.png'), 12, 10, 616, 340)
       // Title + kind badge.
