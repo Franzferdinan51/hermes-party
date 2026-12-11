@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const IDS = ['grounding-check'];
+const IDS = ['grounding-check', 'cache-eviction'];
 const SEEDS = 50;
 const CAP = 60;
 const DT = 1 / 60;
@@ -138,18 +138,25 @@ for (const id of IDS) {
   });
 
   test(`${id}: seat colours by p.seat (P4 pink), juice kit visibly used`, () => {
-    const { ctx } = makeCtx(5, 3);
-    ctx.players.forEach((p, i) => { p.seat = i + 1; });
-    const inst = mod.create(ctx);
-    const g = fakeG();
-    for (let k = 0; k < 60 * 30 && !inst.update(DT); k++) if (k % 20 === 0) inst.draw(g);
-    inst.draw(g);
-    const cols = new Set(g.log.map((e) => e.c));
-    const texts = new Set(g.log.filter((e) => e.op === 'text').map((e) => e.s));
-    assert.ok(cols.has('#F28DC8'), `${id}: seat 3 (P4) pink never drawn`);
-    assert.ok(texts.has('P4') && !texts.has('P1'), `${id}: tags follow p.seat`);
-    assert.ok(texts.has('FINISH!'), `${id}: juice finish card not drawn`);
-    assert.ok(texts.has('LAST 5!'), `${id}: juice LAST 5! banner not drawn`);
-    assert.ok([...texts].some((s) => /^[+-]\d+$/.test(s)), `${id}: no score pops drawn`);
+    // Seats 1..3 on compact indices 0..2. A survival game may end before the last 5 s, so look over seeds 5..14.
+    const POPS = id === 'cache-eviction' ? /^(EVICTED!|SHOVED!|KO!)$/ : /^[+-]\d+$/;
+    const seen = { last5: false, pops: false };
+    for (let s = 5; s < 15; s++) {
+      const { ctx } = makeCtx(s, 3);
+      ctx.players.forEach((p, i) => { p.seat = i + 1; });
+      const inst = mod.create(ctx);
+      const g = fakeG();
+      for (let k = 0; k < 60 * 30 && !inst.update(DT); k++) if (k % 5 === 0) inst.draw(g);
+      inst.draw(g);
+      const cols = new Set(g.log.map((e) => e.c));
+      const texts = new Set(g.log.filter((e) => e.op === 'text').map((e) => e.s));
+      assert.ok(cols.has('#F28DC8'), `${id}: seed ${s} seat 3 (P4) pink never drawn`);
+      assert.ok(texts.has('P4') && !texts.has('P1'), `${id}: seed ${s} tags do not follow p.seat`);
+      assert.ok(texts.has('FINISH!'), `${id}: seed ${s} juice finish card not drawn`);
+      seen.last5 ||= texts.has('LAST 5!');
+      seen.pops ||= [...texts].some((x) => POPS.test(x));
+    }
+    assert.ok(seen.last5, `${id}: juice LAST 5! banner never drawn over 10 seeds`);
+    assert.ok(seen.pops, `${id}: no juice pops drawn over 10 seeds`);
   });
 }
