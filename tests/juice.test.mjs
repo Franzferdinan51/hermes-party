@@ -1,0 +1,197 @@
+// Juice kit tests (qa/fun/plan.md section 4): hit-stop budget, slow-mo duration, sfx throttle, particle cap,
+// draw() never touches rng and never changes state.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createJuice, JUICE } from '../src/minigames/lib-fx/juice.mjs';
+
+function mulberry32(a) {
+  return () => {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const IMG = { width: 100, height: 100 }; // no `complete` -> treated as a ready frame
+function makeCtx(seed = 7) {
+  const base = mulberry32(seed);
+  const c = {
+    width: 640, height: 360, speed: 1, sfxLog: [], rngCalls: 0,
+    players: [0, 1, 2, 3].map((i) => ({ id: 'p' + i, name: 'P' + i, cpu: true, team: null, index: i, frames: [IMG, IMG, IMG, IMG] })),
+    sfx(name, o) { c.sfxLog.push(o ? [name, o.rate] : [name]); },
+    rng() { c.rngCalls++; return base(); },
+  };
+  return c;
+}
+function makeG() {
+  const g = { calls: 0, globalAlpha: 1 };
+  for (const m of ['save', 'restore', 'translate', 'scale', 'rotate', 'fillRect', 'fillText', 'drawImage']) g[m] = () => { g.calls++; };
+  return g;
+}
+const DT = 1 / 60;
+
+test('hit-stop: 60/90/40 ms freezes sim, no stacking, total capped at 0.8 s per game', () => {
+  const fx = createJuice(makeCtx());
+  assert.equal(fx.hitStop(JUICE.HITSTOP_MS.hit), 60);
+  let sim = 0, raw = 0;
+  while (fx.hitStopActive) { sim += fx.update(DT); raw += DT; }
+  assert.ok(Math.abs(raw - sim - 0.06) < 1e-9, `frozen sim time ${raw - sim}`);
+  assert.equal(JUICE.HITSTOP_MS.ko, 90);
+  assert.equal(JUICE.HITSTOP_MS.wrong, 40);
+  // a second request while one is running extends to the larger one, it does not add
+  const fx2 = createJuice(makeCtx());
+  fx2.hitStop(60); assert.equal(fx2.hitStop(90), 30);
+  assert.ok(Math.abs(fx2.hitStopUsed - 0.09) < 1e-9);
+  // budget: 0.8 s of frozen time, then requests are skipped
+  const fx3 = createJuice(makeCtx());
+  let frozen = 0, granted = 0;
+  for (let i = 0; i < 40; i++) {
+    granted += fx3.hitStop(90);
+    for (let k = 0; k < 12; k++) frozen += DT - fx3.update(DT);
+  }
+  assert.ok(Math.abs(fx3.hitStopUsed - JUICE.HITSTOP_BUDGET) < 1e-9, `used ${fx3.hitStopUsed}`);
+  assert.ok(Math.abs(frozen - 0.8) < 1e-9, `frozen ${frozen}`);
+  assert.ok(Math.abs(granted - 800) < 1e-6);
+  assert.equal(fx3.hitStop(60), 0, 'over budget -> skipped');
+  assert.equal(fx3.update(DT), DT, 'sim runs at full speed after the budget is spent');
+});
+
+test('winner slow-mo: x0.3 for exactly 0.6 s of game time, once per game', () => {
+  const fx = createJuice(makeCtx());
+  assert.equal(fx.slowmo(), true);
+  assert.equal(fx.slowmo(), false, 'only once');
+  let raw = 0, sim = 0;
+  while (fx.slowmoActive) { raw += DT; sim += fx.update(DT); }
+  assert.ok(Math.abs(raw - 0.6) < 1e-9, `slow-mo lasted ${raw}`);
+  assert.ok(Math.abs(sim - 0.6 * 0.3) < 1e-9, `sim advanced ${sim}`);
+  assert.equal(fx.update(DT), DT);
+  // a big dt is split: 0.6 s slowed + the rest at full speed
+  const fy = createJuice(makeCtx()); fy.slowmo();
+  assert.ok(Math.abs(fy.update(1) - (0.18 + 0.4)) < 1e-9);
+});
+
+test('sfx throttle: same key + same player at most once per 80 ms; coin_gain pitch steps', () => {
+  const ctx = makeCtx();
+  const fx = createJuice(ctx);
+  let played = 0;
+  for (let i = 0; i < 60; i++) { if (fx.sfx('step', 'p0')) played++; fx.update(0.01); } // 0.6 s at 10 ms
+  assert.ok(played >= 7 && played <= 8, `played ${played} in 0.6 s`);
+  const times = [];
+  const fy = createJuice(makeCtx());
+  for (let i = 0; i < 100; i++) { if (fy.sfx('step', 'p0')) times.push(fy.t); fy.update(0.01); }
+  for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] >= 0.08 - 1e-9);
+  // different player or different key is not throttled
+  assert.equal(fx.sfx('step', 'p1'), true);
+  assert.equal(fx.sfx('menu_ok', 'p0'), true);
+  // coin_gain: +1 semitone per pickup within 0.6 s, reset after
+  ctx.sfxLog.length = 0;
+  for (let i = 0; i < 3; i++) { fx.sfx('coin_gain', 'p2'); fx.update(0.1); }
+  fx.update(0.7); fx.sfx('coin_gain', 'p2');
+  const rates = ctx.sfxLog.filter((e) => e[0] === 'coin_gain').map((e) => e[1]);
+  assert.deepEqual(rates.map((r) => Math.round(12 * Math.log2(r))), [0, 1, 2, 0]);
+});
+
+test('particles: 6-10 per burst, 0.4 s life, hard cap 120 live', () => {
+  const fx = createJuice(makeCtx());
+  fx.burst(100, 100, '#8585F9');
+  assert.ok(fx.particleCount >= 6 && fx.particleCount <= 10);
+  for (let i = 0; i < 30; i++) fx.burst(100, 100, '#8585F9', 20);
+  assert.equal(fx.particleCount, JUICE.PART.cap);
+  assert.equal(JUICE.PART.cap, 120);
+  fx.finish({ ranking: ['p0', 'p1', 'p2', 'p3'], winners: ['p0'] });
+  assert.ok(fx.particleCount <= 120);
+  for (let i = 0; i < 25; i++) fx.update(DT); // 0.416 s: burst particles gone, confetti (1.3 s) stays
+  assert.equal(fx.particleCount, JUICE.CARD.confetti);
+});
+
+test('score pops merge within 0.25 s on the same player; size 14 / 18', () => {
+  const fx = createJuice(makeCtx());
+  fx.pop('p0', '+1', 10, 10); fx.update(0.1); fx.pop('p0', '+1', 10, 10); fx.update(0.1); fx.pop('p0', '+1', 10, 10);
+  fx.pop('p1', '-2', 10, 10);
+  const p = fx.pops;
+  assert.equal(p.length, 2);
+  assert.deepEqual([p[0].text, p[0].size], ['+3', 18]);
+  assert.deepEqual([p[1].text, p[1].size], ['-2', 14]);
+  for (let i = 0; i < 37; i++) fx.update(DT);
+  assert.equal(fx.pops.length, 0, 'pops live 0.6 s');
+});
+
+test('last 5 s: tempo x1.25 at timeLeft <= 5, menu_move tick each whole second', () => {
+  const ctx = makeCtx();
+  const fx = createJuice(ctx);
+  const tempos = [];
+  for (let left = 8; left > 0; left -= DT) { tempos.push(fx.last5(left)); fx.update(DT); }
+  assert.equal(tempos[0], 1);
+  assert.equal(tempos[tempos.length - 1], 1.25);
+  assert.equal(ctx.sfxLog.filter((e) => e[0] === 'menu_move').length, 5);
+  // the tempo is a rule: it holds even with juice disabled
+  const off = createJuice(makeCtx(), { enabled: false });
+  assert.equal(off.last5(4.5), 1.25);
+});
+
+test('crown: switching leaders plays item; disabled kit returns raw dt', () => {
+  const ctx = makeCtx();
+  const fx = createJuice(ctx);
+  fx.crown('p0'); fx.crown('p0'); fx.crown('p1');
+  assert.equal(ctx.sfxLog.filter((e) => e[0] === 'item').length, 1);
+  const off = createJuice(makeCtx(), { enabled: false });
+  off.hitStop(90); off.slowmo();
+  assert.equal(off.update(DT), DT);
+});
+
+test('rng: one ctx.rng() call at create; draw makes zero rng calls and never changes state', () => {
+  const run = (drawOn) => {
+    const ctx = makeCtx(11);
+    const fx = createJuice(ctx);
+    assert.equal(ctx.rngCalls, 1, 'exactly one rng call at create');
+    const g = makeG();
+    const realRandom = Math.random;
+    const trace = [];
+    for (let i = 0; i < 600; i++) {
+      if (i % 40 === 0) { fx.shake(0.45); fx.hitStop(60); fx.burst(320, 180, '#F26D6D'); fx.pop('p' + (i % 4), '+1', 100, 100); fx.flash('p1'); fx.squash('p2', 'land'); fx.reaction('p3', i % 80 ? 'ko' : 'stun'); }
+      fx.last5(10 - i * DT); fx.crown('p' + (Math.floor(i / 90) % 4));
+      if (i === 500) fx.slowmo();
+      if (i === 560) fx.finish({ ranking: ['p0', 'p1', 'p2', 'p3'], winners: ['p0'] });
+      trace.push(fx.update(DT), fx.offset.x, fx.offset.y, fx.particleCount, fx.pops.length);
+      if (drawOn) {
+        const before = ctx.rngCalls;
+        Math.random = () => { throw new Error('Math.random in draw'); };
+        try {
+          fx.beginWorld(g);
+          for (const p of ctx.players) fx.drawSprite(g, p, 100 + p.index * 100, 300, { frame: 1 });
+          fx.drawCrown(g, 100, 240);
+          fx.endWorld(g);
+          fx.drawTimer(g, 600, 20, 10 - i * DT);
+          fx.drawOverlay(g);
+          if (i >= 560) fx.drawFinishCard(g, { ranking: ['p0', 'p1', 'p2', 'p3'], winners: ['p0'] }, ctx.players);
+        } finally { Math.random = realRandom; }
+        assert.equal(ctx.rngCalls, before, `draw called ctx.rng at tick ${i}`);
+      }
+    }
+    if (drawOn) assert.ok(g.calls > 0);
+    return { trace, rngCalls: ctx.rngCalls };
+  };
+  const on = run(true), off = run(false);
+  assert.equal(on.rngCalls, 1);
+  assert.deepEqual(on.trace, off.trace, 'drawing changes kit state');
+});
+
+test('numbers match plan section 4', () => {
+  assert.equal(JUICE.SHAKE.decay, 1.6); assert.equal(JUICE.SHAKE.maxPx, 6);
+  assert.deepEqual([JUICE.SHAKE.hit, JUICE.SHAKE.ko, JUICE.SHAKE.finish, JUICE.SHAKE.big], [0.25, 0.45, 0.3, 0.15]);
+  assert.deepEqual([JUICE.POP.rise, JUICE.POP.life, JUICE.POP.fade, JUICE.POP.scaleFrom, JUICE.POP.merge], [24, 0.6, 0.2, 1.6, 0.25]);
+  assert.deepEqual([JUICE.PART.vMin, JUICE.PART.vMax, JUICE.PART.gravity, JUICE.PART.life], [60, 140, 400, 0.4]);
+  assert.deepEqual(JUICE.SQUASH.land, [1.15, 0.85, 0.08]); assert.deepEqual(JUICE.SQUASH.jump, [0.9, 1.1, 0.06]);
+  assert.deepEqual([JUICE.SLOWMO.scale, JUICE.SLOWMO.sec, JUICE.SLOWMO.flashAlpha], [0.3, 0.6, 0.25]);
+  assert.deepEqual([JUICE.CROWN.w, JUICE.CROWN.h, JUICE.CROWN.pop], [7, 5, 1.4]);
+  assert.deepEqual([JUICE.CARD.hold, JUICE.CARD.scale, JUICE.CARD.confetti], [1.3, 2, 40]);
+  // shake offsets are integers and within 6 px
+  const fx = createJuice(makeCtx());
+  fx.shake(1);
+  for (let i = 0; i < 60; i++) {
+    fx.update(DT);
+    const { x, y } = fx.offset;
+    assert.ok(Number.isInteger(x) && Number.isInteger(y) && Math.abs(x) <= 6 && Math.abs(y) <= 6);
+  }
+});
