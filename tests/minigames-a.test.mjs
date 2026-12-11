@@ -151,3 +151,11 @@ for (const id of IDS) {
     }
   });
 }
+
+// ---- D5: the result arrives at or before durationSec over 50 seeds, also at speed-8 dt ----
+for (const id of IDS) {
+  const mod = (await import(`../src/minigames/${id}.mjs`)).default;
+  test(`${id}: D5 result by durationSec over 50 seeds (dt 1/60 and speed-8 dt)`, () => {
+    for (let s = 1; s <= SEEDS; s++) for (const dt of [DT, 8 / 60]) checkResult(mod, run(mod, s, 4, { dt }));
+  });
+}

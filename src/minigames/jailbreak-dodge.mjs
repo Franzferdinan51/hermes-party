@@ -22,7 +22,7 @@ export default {
   kind: '1v3',
   rules: 'Solo injector fires jailbreak prompts from the ledge. The three dodge: one hit and you are out. Survive 30 s to win.',
   controls: 'Solo: left/right move, A fire. Team: arrows move.',
-  durationSec: 32,
+  durationSec: 35, // true max: 3 s countdown + 30 s play + 1.3 s FINISH hold = 34.3 s (D5)
   create(ctx) {
     const W = ctx.width || 640, H = ctx.height || 360;
     const R = mkRng(ctx);

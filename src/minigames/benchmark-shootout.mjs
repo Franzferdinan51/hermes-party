@@ -7,7 +7,7 @@ import {
   tagColor, rankBy,
 } from './lib-b/common.mjs';
 
-const PLAY = 27;          // hard cap for the three rounds
+const PLAY = 25.5;        // hard cap for the three rounds: 3 + 25.5 + 1.3 hold = 29.8 s <= durationSec (D5)
 const ROUNDS = 3;
 const INTRO = 1.0, REVEAL = 1.6, OVERRUN = 0.35;
 const BAR_X = 120, BAR_W = 400;

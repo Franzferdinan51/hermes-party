@@ -20,7 +20,7 @@ export default {
   kind: '1v3',
   rules: 'Raiders carry GPUs to the bank on the left. The guard tags raiders: tagged = drop the GPU, stunned 1 s. Bank enough GPUs in 30 s or the guard wins.',
   controls: 'Move: arrows (4 directions). Grab and bank happen on touch.',
-  durationSec: 32,
+  durationSec: 35, // true max: 3 s countdown + 30 s play + 1.3 s FINISH hold = 34.3 s (D5)
   create(ctx) {
     const W = ctx.width || 640, H = ctx.height || 360;
     const R = mkRng(ctx);

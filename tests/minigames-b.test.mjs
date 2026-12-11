@@ -49,7 +49,7 @@ function run(mod, seed, players, opts = {}) {
   };
   const game = mod.create(ctx);
   const g = fakeG();
-  const dt = 1 / 60;
+  const dt = opts.dt || 1 / 60;
   let t = 0, res = null;
   while (t < 60) {
     res = game.update(dt);
@@ -64,7 +64,7 @@ function run(mod, seed, players, opts = {}) {
 function checkResult(mod, out, players) {
   const ids = players.map((p) => p.id);
   assert.ok(out.res, `${mod.id}: no result before 60 s cap`);
-  assert.ok(out.t <= mod.durationSec + 3 + 1e-6, `${mod.id}: took ${out.t.toFixed(2)} s > durationSec+3`);
+  assert.ok(out.t <= mod.durationSec + 1e-6, `${mod.id}: took ${out.t.toFixed(2)} s > durationSec ${mod.durationSec}`);
   const r = out.res.ranking;
   assert.equal(r.length, ids.length, `${mod.id}: ranking length`);
   assert.deepEqual([...r].sort(), [...ids].sort(), `${mod.id}: ranking must be a permutation`);
@@ -228,5 +228,22 @@ for (const id of IDS) {
       assert.equal(off.ticks, on.ticks, `${id}: seed ${seed} finish tick depends on draw`);
       assert.deepEqual(off.sfxLog, on.sfxLog, `${id}: seed ${seed} sfx depend on draw`);
     }
+  });
+}
+
+// ---- D5: the result arrives at or before durationSec (countdown + play + FINISH hold) ----
+for (const id of IDS) {
+  const mod = mods[id];
+  test(`${id}: D5 result by durationSec over 50 seeds (dt 1/60 and speed-8 dt)`, () => {
+    let worst = 0;
+    for (let seed = 1; seed <= 50; seed++) {
+      for (const dt of [1 / 60, 8 / 60]) {
+        const ps = makePlayers(4, TEAMS[KIND[id]]);
+        const out = run(mod, seed, ps, { dt });
+        checkResult(mod, out, ps);
+        worst = Math.max(worst, out.t);
+      }
+    }
+    assert.ok(worst <= mod.durationSec, `${id}: worst ${worst.toFixed(2)} s > ${mod.durationSec}`);
   });
 }

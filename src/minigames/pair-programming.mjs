@@ -35,7 +35,7 @@ export default {
   kind: '2v2',
   rules: 'Type the 4-key sequence as a pair: teammates alternate keys, first member first. A wrong key resets it. Most sequences in 30 s wins.',
   controls: 'Arrows/directions: type the key when your turn arrow is lit.',
-  durationSec: 32,
+  durationSec: 35, // true max: 3 s countdown + 30 s play + 1.3 s FINISH hold = 34.3 s (D5)
   create(ctx) {
     const W = ctx.width || 640, H = ctx.height || 360;
     const R = mkRng(ctx);
