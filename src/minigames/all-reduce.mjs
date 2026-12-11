@@ -8,8 +8,8 @@
 // All rules run on the RAW flow clock in 1/60 s sub-steps; the juice kit is cosmetic except the last-5 s tempo x1.25
 // (climb cooldown shrinks). draw() reads state only and never touches ctx.rng.
 import {
-  createJuice, JUICE, seatColor, PAL, tools, splitPairs, makeFlow, text, rect, panel, arrow, shadow, tag,
-  drawBackdrop, drawFloor, drawFlow,
+  createJuice, JUICE, seatColor, PAL, tools, splitPairs, makeFlow, text, rect, panel, arrow, shadow, tag, keycap,
+  drawBackdrop, drawFloor, drawFlow, seatLabel,
 } from './lib-new-b/common.mjs';
 
 const PLAY = 29, TOP = 12, WINDOW = 0.25, CLIMB = 0.5, LOCK = 0.5, SUB = 1 / 60;
@@ -17,6 +17,7 @@ const CPU = { min: 0.25, max: 0.45, wrong: 0.10, withHumanMin: 0.7, withHumanMax
 const BOLT = 0.3; // share of steps (after the first) that are NaN bolts
 const KEYS = ['up', 'left', 'right'];
 const BASE_Y = 318, STEP_H = 21, RACK_W = 84, SPR = 40;
+const DESYNC_T = 0.8; // s the offender's tag stays red after a slip (cosmetic; R-B3)
 
 // Test/preview hook: the key the given player's team must press now (null when not ready).
 export function STEP_KEY(game, index) { return game.stepKey ? game.stepKey(index) : null; }
@@ -39,7 +40,7 @@ export default {
 
     const teams = splitPairs(ctx.players).map((ps, ti) => {
       const members = ps.slice().sort((a, b) => a.index - b.index).map((p) => ({
-        p, pressAt: 0, key: null, pressed: false, follow: null, bubbleKey: null, bubbleT: 0, syncs: 0, slips: 0,
+        p, pressAt: 0, key: null, pressed: false, follow: null, bubbleKey: null, bubbleT: 0, syncs: 0, slips: 0, desyncT: 0,
       }));
       return {
         ti, label: (ps[0] && ps[0].team) || (ti ? 'B' : 'A'), members,
@@ -85,17 +86,26 @@ export default {
         } else fx.sfx('step', tm.label);
         fx.burst(x, y - 4, seatColor(tm.members[0].p));
         if (tm.step >= TOP) decide(tm);
-      } else slide(tm, key === 'up' ? 'NaN HIT!' : 'WRONG WAY!');
+      } else slide(tm, key === 'up' ? 'NaN HIT!' : 'WRONG WAY!', tm.members); // in sync, but on the wrong key
     }
 
-    function slide(tm, why) {
+    const memberX = (tm, m) => tm.cx + (tm.members.indexOf(m) - (tm.members.length - 1) / 2) * 34;
+
+    // offenders: the members who caused the slip (wrong key, or never pressed in the window). Their tags flash
+    // red and the pop lands on them (R-B3); out-of-sync slips pop 'DESYNC!'.
+    function slide(tm, why, offenders) {
       const x = tm.cx, y = BASE_Y - tm.step * STEP_H;
       tm.win = null; tm.ready = false;
       const had = tm.step;
       tm.step = Math.max(0, tm.step - 1); tm.slides++;
       tm.lock = LOCK; tm.msg = why; tm.msgT = 0.8; tm.slideT = had > tm.step ? 0.25 : 0;
       for (const m of tm.members) { m.slips++; m.bubbleT = 0; fx.flash(m.p.id); fx.reaction(m.p.id, 'stun'); }
-      fx.pop(tm.members[0].p.id, had > tm.step ? '-1' : 'SLIP!', x, y - 70, PAL.red, 18);
+      fx.pop(tm.members[0].p.id, had > tm.step ? '-1' : 'SLIP!', x, y + 12, PAL.red, 18);
+      const label = why === 'OUT OF SYNC!' ? 'DESYNC!' : why;
+      for (const m of offenders) m.desyncT = DESYNC_T;
+      if (offenders.length === 1 || tm.members.length === 1) {
+        for (const m of offenders) fx.pop(m.p.id, label, memberX(tm, m), y - SPR - 22, PAL.red, 16);
+      } else fx.pop(tm.members[0].p.id + ':desync', label, x, y - SPR - 22, PAL.red, 16);
       fx.hitStop(JUICE.HITSTOP_MS.wrong); fx.shake(JUICE.SHAKE.hit); fx.sfx('coin_lose', tm.label);
     }
 
@@ -114,14 +124,19 @@ export default {
         return;
       }
       if (key === tm.win.key) act(tm, key);
-      else slide(tm, 'OUT OF SYNC!');
+      else {
+        // different keys: whoever pressed something other than the step key is at fault (the 2nd presser if both)
+        const want = seq[tm.step], first = tm.win.by;
+        const bad = [first, m].filter((x) => x.bubbleKey !== want);
+        slide(tm, 'OUT OF SYNC!', bad.length ? bad : [m]);
+      }
     }
 
     function sub(h) {
       for (const tm of teams) {
         if (decided) return;
         tm.msgT = Math.max(0, tm.msgT - h); tm.slideT = Math.max(0, tm.slideT - h); tm.swingT = Math.max(0, tm.swingT - h);
-        for (const m of tm.members) m.bubbleT = Math.max(0, m.bubbleT - h);
+        for (const m of tm.members) { m.bubbleT = Math.max(0, m.bubbleT - h); m.desyncT = Math.max(0, m.desyncT - h); }
         if (!tm.ready) {
           if (tm.lock > 0) { tm.lock -= h; if (tm.lock <= 0) for (const m of tm.members) fx.reaction(m.p.id, null); }
           if (tm.cool > 0) tm.cool -= h;
@@ -141,7 +156,10 @@ export default {
           if (m.follow && tm.win) { m.follow.at -= h; if (m.follow.at <= 0) { press(tm, m, m.follow.key); break; } }
           else if (tm.el >= m.pressAt) { press(tm, m, m.key); break; }
         }
-        if (tm.ready && tm.win) { tm.win.t += h; if (tm.win.t > WINDOW + 1e-9) slide(tm, 'OUT OF SYNC!'); }
+        if (tm.ready && tm.win) {
+          tm.win.t += h;
+          if (tm.win.t > WINDOW + 1e-9) slide(tm, 'OUT OF SYNC!', tm.members.filter((x) => !x.pressed)); // the late one
+        }
       }
     }
 
@@ -183,17 +201,23 @@ export default {
           const on = done ? (Math.floor(anim * 6 + i + k) % 3) !== 0 : cur && k === 0;
           rect(g, cx + 10 + k * 8 + off, y + 7, 3, 3, on ? (done ? PAL.green : PAL.white) : '#2A2A55');
         }
-        // NaN bolt on unclimbed bolt steps
+        // NaN bolt on unclimbed bolt steps: big (30x20), pulsing red glow; brighter on the current step
         if (!done && seq[i] !== 'up') {
-          const bx = cx + (seq[i] === 'left' ? 1 : -1) * (RACK_W / 2 + 8) + off;
-          rect(g, bx - 12, y + 3, 24, STEP_H - 5, cur ? PAL.red : '#7A3050');
-          text(g, 'NaN', bx, y + STEP_H / 2, { size: 8, color: PAL.white, shadow: false });
+          const bx = cx + (seq[i] === 'left' ? 1 : -1) * (RACK_W / 2 + 14) + off;
+          const pulse = 0.5 + 0.5 * Math.sin(anim * 8 + i);
+          const a = g.globalAlpha;
+          g.globalAlpha = a * (cur ? 0.35 + 0.4 * pulse : 0.15 + 0.2 * pulse);
+          rect(g, bx - 19, y - 3, 38, STEP_H + 5, PAL.red);
+          g.globalAlpha = a;
+          rect(g, bx - 15, y + 1, 30, STEP_H - 1, cur ? PAL.red : '#A33A55');
+          text(g, 'NaN', bx, y + STEP_H / 2 + 1, { size: 11, color: PAL.white, shadowColor: '#3A0A1A' });
         }
       }
-      // summit flag
+      // summit flag (right edge, the next-key cap owns the centre)
       const fy = BASE_Y - TOP * STEP_H - 10;
-      rect(g, cx - 1, fy - 22, 2, 22, PAL.marble);
-      rect(g, cx + 1, fy - 22, 16, 10, tm.step >= TOP ? PAL.green : PAL.peri);
+      const fx0 = cx + RACK_W / 2 - 18;
+      rect(g, fx0 - 1, fy - 22, 2, 22, PAL.marble);
+      rect(g, fx0 + 1, fy - 22, 16, 10, tm.step >= TOP ? PAL.green : PAL.peri);
       // climbers
       const y = BASE_Y - tm.step * STEP_H - (tm.slideT > 0 ? -Math.round(STEP_H * (tm.slideT / 0.25) - STEP_H) : 0);
       const n = tm.members.length;
@@ -201,7 +225,7 @@ export default {
         const x = cx + (i - (n - 1) / 2) * 34 + sw;
         shadow(g, x, y, 20);
         fx.drawSprite(g, m.p, x, y, { size: SPR, frame: tm.cool > 0 ? 3 : 0, flip: i > 0 });
-        tag(g, m.p, x, y - SPR - 2, m.p.cpu ? '' : ' YOU');
+        tag(g, m.p, x, y - SPR - 2, m.p.cpu ? '' : ' YOU', m.desyncT > 0 ? (Math.floor(anim * 12) % 2 ? PAL.red : PAL.white) : null);
         if (m.bubbleT > 0 && m.bubbleKey) bubble(g, x + (i ? 20 : -20), y - SPR - 22, m.bubbleKey, seatColor(m.p));
         else if (tm.ready && m.p.cpu && !m.pressed) {
           const mate = partnerOf(tm, m);
@@ -209,6 +233,15 @@ export default {
           if (mate && !mate.p.cpu && at != null && tm.el >= at - CPU.bubble) bubble(g, x + (i ? 20 : -20), y - SPR - 22, m.key, seatColor(m.p));
         }
       });
+    }
+
+    // R-B3: the team's next required key as a big key cap above its tower (lit = press it now; red edge = NaN bolt)
+    function drawNextKey(g, tm) {
+      if (tm.step >= TOP) return;
+      const key = seq[tm.step], lit = tm.ready && !tm.win && flow.playing;
+      const bob = lit ? Math.round(Math.sin(anim * 10) * 1.5) : 0;
+      keycap(g, tm.cx, 46 + bob, key, { size: 30, lit: lit || flow.phase === 'count', edge: key === 'up' ? PAL.peri : PAL.red, px: 3 });
+      if (tm.win && flow.playing) text(g, 'NOW!', tm.cx + 30, 46, { size: 11, align: 'left', color: PAL.white });
     }
 
     function drawPanel(g, tm) {
@@ -268,9 +301,15 @@ export default {
         text(g, 'ALL-REDUCE', 12, 15, { size: 12, align: 'left', color: PAL.peri });
         text(g, 'same key together!', W - 12, 15, { size: 10, align: 'right', color: PAL.text });
         fx.drawTimer(g, W / 2, 15, flow.phase === 'count' ? PLAY : flow.left);
-        for (const tm of teams) drawPanel(g, tm);
+        for (const tm of teams) { drawPanel(g, tm); drawNextKey(g, tm); }
         fx.drawOverlay(g);
-        drawFlow(g, W, H, flow, 'ALL-REDUCE', 'Press the SAME key as your partner within 0.25 s. Climb to the top!');
+        drawFlow(g, W, H, flow, 'ALL-REDUCE', 'Press the SAME key as your partner within 0.25 s. Climb to the top!', {
+          sec: 1.5,
+          lines: [
+            { s: 'Press the SAME key as your partner within 0.25 s', color: PAL.white },
+            { s: teams.map((tm) => 'TEAM ' + tm.label + ': ' + tm.members.map((m) => seatLabel(m.p)).join('+')).join('   vs   '), color: PAL.peri },
+          ],
+        });
         if (flow.phase === 'card' || flow.phase === 'done') fx.drawFinishCard(g, flow.result, ctx.players);
       },
       dispose() { humanKeys.clear(); },

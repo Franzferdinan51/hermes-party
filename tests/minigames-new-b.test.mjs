@@ -292,6 +292,70 @@ if (mods['branch-prediction']) {
 
 if (mods['all-reduce']) {
   const mod = mods['all-reduce'];
+  const { STEP_KEY } = await import('../src/minigames/all-reduce.mjs');
+  const KEYS = ['up', 'left', 'right'];
+  const tagOf = (log, lbl) => log.find((e) => e[0] === 't' && new RegExp('^' + lbl + '( YOU)?$').test(e[1]));
+
+  // P1 (index 0) and P2 (index 1) are human partners. P1 presses the step key; P2 presses `p2` (a key name, or
+  // 'wrong', or null = never). Returns the frames drawn just after the slip.
+  function slip(seed, p2) {
+    const ps = makePlayers(4, ['A', 'A', 'B', 'B']); ps[0].cpu = false; ps[1].cpu = false;
+    let at = -1, want = null;
+    const keys = (t, game) => {
+      if (at >= 0) return [];
+      const k = STEP_KEY(game, 0);
+      if (!k) return [];
+      at = t; want = k;
+      const other = p2 === 'wrong' ? KEYS.find((x) => x !== k) : null;
+      return ['0' + k, ...(other ? ['1' + other] : [])];
+    };
+    const out = drive(mod, seed, ps, COUNT + 120, keys, (t) => at >= 0 && t >= at + 20 && t <= at + 24);
+    return { ...out, want };
+  }
+
+  for (const [name, mode] of [['P2 presses a different key', 'wrong'], ['P2 never presses (window runs out)', null]]) {
+    test(`all-reduce R-B3: DESYNC! pops on the offending player and flashes only that tag (${name})`, () => {
+      for (let seed = 1; seed <= 8; seed++) {
+        const { frames } = slip(seed, mode);
+        const f = frames.find((x) => x.log.some((e) => e[0] === 't' && e[1] === 'DESYNC!'));
+        assert.ok(f, `seed ${seed}: no DESYNC! pop`);
+        const d = f.log.find((e) => e[0] === 't' && e[1] === 'DESYNC!');
+        const p1 = tagOf(f.log, 'P1'), p2 = tagOf(f.log, 'P2');
+        assert.ok(Math.abs(d[2] - p2[2]) < Math.abs(d[2] - p1[2]), `seed ${seed}: DESYNC! at x=${d[2]} not on P2 (${p2[2]}) vs P1 (${p1[2]})`);
+        // tag rects (height 11): P2's is red/white flashing, P1's keeps its seat colour
+        const tagRect = (x) => f.log.find((e) => e[0] === 'r' && e[4] === 11 && Math.abs(e[1] + e[3] / 2 - x) < 2);
+        assert.ok(['#F26D6D', '#FAFAFF'].includes(tagRect(p2[2])[5]), `seed ${seed}: P2 tag not flashing`);
+        assert.equal(tagRect(p1[2])[5], '#8585F9', `seed ${seed}: P1 tag must not flash`);
+      }
+    });
+  }
+
+  test('all-reduce R-B3: big pulsing NaN bolts (>= 16 px) and a big next-key cap above each tower', () => {
+    let bolts = 0;
+    for (let seed = 1; seed <= 6; seed++) {
+      const { frames } = drive(mod, seed, makePlayers(4, ['A', 'A', 'B', 'B']), COUNT + 30, null, (t) => t === COUNT + 20);
+      const log = frames[0].log;
+      const nan = log.filter((e) => e[0] === 'r' && ['#F26D6D', '#A33A55'].includes(e[5]) && e[3] >= 16 && e[4] >= 16);
+      const nanText = log.filter((e) => e[0] === 't' && e[1] === 'NaN').length;
+      if (nanText) assert.ok(nan.length > 0, `seed ${seed}: NaN bolts drawn smaller than 16 px`);
+      bolts += nan.length;
+      for (const cx of [196, 444]) {
+        const cap = log.find((e) => e[0] === 'r' && e[3] === 30 && e[4] === 30 && Math.abs(e[1] + 15 - cx) < 2 && e[2] < 80);
+        assert.ok(cap, `seed ${seed}: no 30 px next-key cap above the tower at x=${cx}`);
+      }
+    }
+    assert.ok(bolts > 0, 'no NaN bolt drawn in 6 seeds');
+  });
+
+  test('all-reduce R-B3: 1.5 s start banner "Press the SAME key as your partner within 0.25 s"', () => {
+    const { frames } = drive(mod, 7, makePlayers(4, ['A', 'A', 'B', 'B']), 121, null, (t) => t === 30 || t === 120);
+    const has = (f) => f.log.some((e) => e[0] === 't' && e[1] === 'Press the SAME key as your partner within 0.25 s');
+    assert.ok(has(frames[0])); assert.ok(!has(frames[1]));
+  });
+}
+
+if (mods['all-reduce']) {
+  const mod = mods['all-reduce'];
   test('all-reduce: every 2v2 layout x 50 seeds, winners = exactly one team ranked first; both teams win sometimes', () => {
     for (const layout of PAIR_LAYOUTS) {
       const A = layout.map((t, i) => (t === 'A' ? 'p' + i : null)).filter(Boolean).sort();
