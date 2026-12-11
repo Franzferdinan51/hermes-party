@@ -6,7 +6,7 @@
 // a 3x-wide PROMPT INJECTION power shot (the solo shakes while charging), 12 px glyph shots with 3-frame trails,
 // arena height 194 -> 150 px. Juice kit: hit-stop, shake, flash, pops, particles, KO fly-off, LAST 5, finish card.
 import {
-  PAL, clamp, rng as mkRng, readHuman, splitSolo, text, rect, panel, shadow, headTag, drawBackdrop, drawFloor,
+  PAL, clamp, rng as mkRng, splitSolo, text, rect, panel, shadow, headTag, drawBackdrop, drawFloor,
   drawColumn, names, makeJuice, makeJuiceFlow, drawJuiceFlow, drawBg, hasBg, veil, drawActor, JUICE,
 } from './lib-b/common.mjs';
 
@@ -79,7 +79,7 @@ export default {
     function soloStep(dt) {
       let mv = 0, wantFire = false, holdA = false;
       if (!solo.cpu) {
-        const c = readHuman(ctx, solo);
+        const c = flow.human(solo);
         mv = (c.right ? 1 : 0) - (c.left ? 1 : 0);
         holdA = c.a || c.pA;
         // tap A = shot on release; hold A 0.6 s = power shot (fires by itself at full charge)
@@ -139,7 +139,7 @@ export default {
       d.inv = Math.max(0, d.inv - dt);
       let mx = 0, my = 0;
       if (!d.p.cpu) {
-        const c = readHuman(ctx, d.p);
+        const c = flow.human(d.p);
         mx = (c.right ? 1 : 0) - (c.left ? 1 : 0);
         my = (c.down ? 1 : 0) - (c.up ? 1 : 0);
       } else {
@@ -302,25 +302,25 @@ export default {
       text(g, 'SURVIVORS ' + surv + '/' + D.length, 93, 15, { size: 11, color: PAL.white });
       panel(g, W - 178, 4, 170, 22, PAL.deep, PAL.red);
       text(g, 'INJECTOR P' + (seatOf(solo) + 1), W - 93, 15, { size: 11, color: PAL.white });
-      fx.drawTimer(g, W / 2, 15, flow.phase === 'count' ? PLAY : flow.left);
+      fx.drawTimer(g, W / 2, 15, flow.clockLeft);
       if (flow.playing && stage > 0) text(g, STAGE[stage].name.replace('!', ''), W / 2, 36, { size: 9, color: PAL.red });
     }
 
     return {
       update(dt) {
         if (!(dt > 0)) dt = 0;
-        anim += fx.update(dt);
-        tempo = fx.last5(flow.playing ? flow.left : PLAY);   // a rule: x1.25 shot speed and fire rate in the last 5 s
-        const play = flow.step(dt);
-        if (play > 0 && !result) {
-          clock += play;
+        // sim in fixed STEP ticks on the sim clock (frozen by hit-stop, paid back after); time limit on the raw clock
+        anim += flow.update(dt, (h) => {
+          if (result) return;
+          tempo = flow.tempo;                 // a rule: x1.25 shot speed and fire rate in the last 5 s
+          clock += h;
           const ns = flow.sinceGo < 10 ? 0 : flow.left > 10 ? 1 : 2;
           if (ns !== stage) { stage = ns; fx.pop(solo.id, STAGE[ns].name, clamp(S.x, 100, W - 100), LEDGE_Y - 58, PAL.red, 14); fx.sfx('turn_banner'); }
-          soloStep(play);
-          for (const d of D) dodgerStep(d, play);
-          shotsStep(play);
+          soloStep(h);
+          for (const d of D) dodgerStep(d, h);
+          shotsStep(h);
           if (!alive().length || flow.timeUp()) decide();
-        }
+        });
         snap();
         return flow.done ? result : null;
       },
@@ -339,7 +339,9 @@ export default {
         drawJuiceFlow(g, W, H, flow, fx, ctx.players, 'JAILBREAK DODGE', 'Solo: move + A fire (hold A = power shot)  |  Team: dodge, 2 hits = out', [
           { s: 'INJECTOR P' + (seatOf(solo) + 1) + ': move + A to fire, HOLD A = power shot', color: PAL.red },
           { s: 'DODGERS: 2 hits = out. One survivor = team wins', color: PAL.green },
-        ]);
+        ], // R3-3: slim strip over the empty band between the ledge (feet 128) and the dodgers' hearts (>= 185);
+        // title and count above the solo's tag, so no character or name tag is covered
+        { titleY: 46, numX: W / 2 + 150, numY: 48, numSize: 40, x: W / 2 - 250, y: 140, w: 500, lineH: 16, size: 12 });
       },
       dispose() { shots.length = 0; },
     };

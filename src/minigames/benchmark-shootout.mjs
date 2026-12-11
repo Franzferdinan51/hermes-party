@@ -8,7 +8,7 @@
 // other players' stops appear as ghost ticks after the reveal, an error <= 0.5 pops a gold BENCHMAXXED.
 // Juice kit: shake, pops, particles, leader crown, slow-mo, finish card.
 import {
-  PAL, clamp, rng as mkRng, readHuman, text, rect, panel, shadow, headTag, drawBackdrop, drawFloor, rankBy,
+  PAL, clamp, rng as mkRng, text, rect, panel, shadow, headTag, drawBackdrop, drawFloor, rankBy,
   makeJuice, makeJuiceFlow, drawJuiceFlow, drawBg, hasBg, veil, drawActor, JUICE,
 } from './lib-b/common.mjs';
 
@@ -129,7 +129,7 @@ export default {
         rd.pos = posAt(rd.t);
         for (const s of S) {
           if (s.stop != null) continue;
-          const hit = s.p.cpu ? rd.pos >= s.plan : readHuman(ctx, s.p).pA;
+          const hit = s.p.cpu ? rd.pos >= s.plan : flow.human(s.p).pA;
           if (hit) { s.stop = rd.pos; s.hop = 0.2; fx.sfx('menu_ok', s.id); fx.squash(s.id, 'jump'); }
         }
         if (S.every((s) => s.stop != null) || rd.t >= runLen() + OVERRUN) finishRound();
@@ -242,14 +242,14 @@ export default {
     return {
       update(dt) {
         if (!(dt > 0)) dt = 0;
-        anim += fx.update(dt);
-        tempo = fx.last5(flow.playing ? flow.left : PLAY);   // a rule: x1.25 bar speed in the last 5 s of the cap
-        const play = flow.step(dt);
-        for (const s of S) s.hop = Math.max(0, s.hop - dt);
-        if (play > 0 && !result) {
-          stepPlay(play);
+        // sim in fixed STEP ticks on the sim clock (frozen by hit-stop, paid back after); time limit on the raw clock
+        anim += flow.update(dt, (h) => {
+          if (result) return;
+          tempo = flow.tempo;                 // a rule: x1.25 bar speed in the last 5 s of the cap
+          stepPlay(h);
           if (!result && flow.timeUp()) timeUp();
-        }
+        });
+        for (const s of S) s.hop = Math.max(0, s.hop - dt);
         return flow.done ? result : null;
       },
       draw(g) {

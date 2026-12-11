@@ -238,8 +238,10 @@ export function names(ps) { return ps.map((p) => p.name || ('P' + (seatOf(p) + 1
 
 // ---------- round 3: juice kit, HD-2D background, finish card ----------
 // Juice kit for a mini-b game. The kit makes its one ctx.rng() call here, so create it before any other rng use.
-// ctx.juice === false disables every cosmetic (results must not change: the sim runs on the raw play dt).
+// ctx.juice === false disables every cosmetic (results must not change: the sim runs in fixed STEP ticks, see below).
 export function makeJuice(ctx) { return createJuice(ctx, { enabled: ctx.juice !== false }); }
+export const STEP = 1 / 60;
+const PRESS = ['pLeft', 'pRight', 'pUp', 'pDown', 'pA'];
 
 /** C1: true when ctx.bg is a drawable image (null/missing/failed load -> procedural fallback). */
 export function hasBg(ctx) { return !!(ctx && usable(ctx.bg)); }
@@ -269,61 +271,118 @@ export function drawActor(g, fx, p, x, y, st = {}) {
   g.globalAlpha = a;
 }
 
-// Countdown 3-2-1-GO -> play (playSec, raw dt) -> FINISH! slow-mo (0.6 s raw) -> finish card (1.3 s) -> done.
-// Time left over in the frame that ends the play phase carries into the slow-mo, so the true max is
-// countSec + playSec + 0.6 + 1.3 (+ one frame) and durationSec (D5) holds at any dt.
+// Countdown 3-2-1-GO -> play -> FINISH! slow-mo (0.6 s raw) -> finish card (1.3 s) -> done.
+// Clocks (juice kit, qa/fun/plan.md section 4; same pattern as lib-a createFlow):
+//   flow clock = RAW dt: countdown, the play time limit, slow-mo and the finish card, so durationSec (D5) holds:
+//     max total = countSec + playSec + 0.6 + 1.3 (+ one STEP per phase boundary).
+//   sim clock = simDt = fx.update(raw): step(STEP, flow) runs in fixed STEP ticks paid from simDt. A hit-stop freezes
+//     the play field; the frozen time is owed and paid back at x1.5 afterwards, and whatever is still owed when the raw
+//     time limit hits is run at once. The game always gets the same steps in the same order, so CPU-only results are
+//     identical with juice on or off and at any dt. Rules read the sim clock: flow.sinceGo, flow.left, flow.tempo.
+//     The HUD timer shows the raw limit: flow.clockLeft.
+// Human input is latched per seat once per update and handed to exactly one step: flow.human(p) inside step() returns
+// readHuman()'s shape; a press made in a frame that runs 0 steps (hit-stop) waits for the next step, and a frame that
+// runs several steps hands it to the first one only.
 export function makeJuiceFlow(ctx, fx, playSec, opts = {}) {
   const countSec = opts.countSec != null ? opts.countSec : 3;
   const SLOW = JUICE.SLOWMO.sec, HOLD = JUICE.CARD.hold;
-  let lastBeep = Math.ceil(countSec) + 1, spill = 0;
+  const N = Math.round(playSec / STEP);   // sim steps in a full play phase
+  let lastBeep = Math.ceil(countSec) + 1, steps = 0, acc = 0, debt = 0, pend = [], cur = [];
+  const players = ctx.players || [];
+  const latch = () => {
+    pend = players.map((p, i) => {
+      if (!p || p.cpu) return null;
+      const now = readHuman(ctx, p), old = pend[i];
+      if (old) for (const k of PRESS) now[k] = now[k] || old[k];
+      return now;
+    });
+  };
+  const take = () => {
+    cur = pend;
+    pend = pend.map((x) => { if (!x) return null; const y = { ...x }; for (const k of PRESS) y[k] = false; return y; });
+  };
   const f = {
-    phase: 'count', t: 0, left: playSec, playSec, countSec, sinceGo: -1, endT: 0, result: null, banner: '',
+    phase: 'count', t: 0, playSec, countSec, rawPlayT: 0, endT: 0, result: null, banner: '', tempo: 1,
+    get sinceGo() { return f.phase === 'count' ? -1 : steps * STEP; },          // sim clock (rules)
+    get left() { return Math.max(0, playSec - steps * STEP); },                 // sim time left (rules)
+    get clockLeft() { return f.phase === 'count' ? playSec : Math.max(0, playSec - f.rawPlayT); }, // raw (HUD)
     get playing() { return f.phase === 'play'; },
     get done() { return f.phase === 'done'; },
     get carding() { return f.phase === 'card' || f.phase === 'done'; },
-    step(dt) {
-      let rest = dt, play = 0;
-      spill = 0;
-      if (f.phase === 'count') {
-        const use = Math.min(rest, countSec - f.t);
-        f.t += use; rest -= use;
-        const n = Math.ceil(countSec - f.t - 1e-9);
-        if (n < lastBeep && n > 0) { lastBeep = n; fx.sfx('menu_move', 'count'); }
-        if (f.t >= countSec - 1e-9) { f.phase = 'play'; f.sinceGo = 0; fx.sfx('start'); }
+    /** Call once per game update with the raw dt; step(STEP, flow) runs the sim. Returns the sim dt (animation). */
+    update(dt, step) {
+      if (f.phase === 'done') return 0;
+      latch();
+      let rem = Math.max(0, Number(dt) || 0), sim = 0;
+      while (rem > 1e-9 && f.phase !== 'done') {
+        const h = Math.min(STEP, rem);
+        rem -= h;
+        const s = fx.update(h);
+        sim += s;
+        tick(h, s, step);
       }
-      if (f.phase === 'play' && rest > 0) {
-        const use = Math.min(rest, f.left);
-        f.left -= use; f.sinceGo += use; play = use; rest -= use;
-        if (f.left < 1e-9) { f.left = 0; spill = rest; }
-      } else if (f.phase === 'slow' || f.phase === 'card') f.endT += dt;
-      if (f.phase === 'slow' && f.endT >= SLOW - 1e-9) { f.phase = 'card'; f.endT = Math.max(0, f.endT - SLOW); fx.finish(f.result); }
-      if (f.phase === 'card' && f.endT >= HOLD - 1e-9) f.phase = 'done';
-      return play;
+      return sim;
     },
-    timeUp() { return f.phase === 'play' && f.left <= 0; },
+    /** This step's controls of a human seat (readHuman() shape), or null for CPU seats. */
+    human(p) { return cur[players.indexOf(p)] || null; },
+    timeUp() { return f.phase === 'play' && steps >= N; },
     finish(result, banner) {
       if (f.phase !== 'play') return;
-      f.phase = 'slow'; f.endT = spill; f.result = result; f.banner = banner || '';
+      f.phase = 'slow'; f.endT = 0; f.result = result; f.banner = banner || '';
       fx.slowmo(); fx.sfx('finish'); fx.shake(JUICE.SHAKE.finish);
     },
   };
+  function tick(h, sim, step) {
+    if (f.phase === 'count') {
+      take();
+      f.t += h;
+      const n = Math.ceil(countSec - f.t - 1e-9);
+      if (n < lastBeep && n > 0) { lastBeep = n; fx.sfx('menu_move', 'count'); }
+      if (f.t >= countSec - 1e-9) { f.phase = 'play'; fx.sfx('start'); }
+      return;
+    }
+    if (f.phase === 'play') {
+      f.rawPlayT += h;
+      debt += h - sim;                                      // time frozen by hit-stop is owed to the sim
+      const pay = sim > 0 ? Math.min(debt, sim * 0.5) : 0;  // ... and paid back at x1.5
+      debt -= pay;
+      acc += sim + pay;
+      const over = f.rawPlayT >= playSec - 1e-9;            // raw time limit: run every owed step now
+      while ((over || acc >= STEP - 1e-9) && f.phase === 'play' && steps < N) {
+        acc -= STEP;
+        steps++;
+        f.tempo = fx.last5(f.left);                         // a rule: x1.25 in the last 5 s (also with juice off)
+        take();
+        step(STEP, f);
+      }
+      return;
+    }
+    take();
+    f.endT += h;
+    if (f.phase === 'slow' && f.endT >= SLOW - 1e-9) { f.phase = 'card'; f.endT = 0; fx.finish(f.result); }
+    else if (f.phase === 'card' && f.endT >= HOLD - 1e-9) f.phase = 'done';
+  }
   return f;
 }
 
 /** Count (title, 1.5 s role banner, then hint), GO!, FINISH! during slow-mo, then the kit finish card with the
- *  result line at the top once the FINISH! banner has settled. roles: [{s, color}] */
-export function drawJuiceFlow(g, W, H, flow, fx, players, title, hint, roles) {
+ *  result line at the top once the FINISH! banner has settled. roles: [{s, color}]
+ *  lay (optional, count phase only) places the countdown in the game's empty bands so no character or name tag is
+ *  covered: {titleX, titleY, numX, numY, numSize, x, y, w, lineH, size} (role panel box top-left x/y and width, line
+ *  height, font size). */
+export function drawJuiceFlow(g, W, H, flow, fx, players, title, hint, roles, lay = {}) {
   if (flow.phase === 'count') {
     const a = g.globalAlpha;
     g.globalAlpha = a * 0.45; rect(g, 0, 0, W, H, PAL.deep); g.globalAlpha = a;
     const n = Math.max(1, Math.ceil(flow.countSec - flow.t - 1e-9));
-    text(g, title, W / 2, H / 2 - 58, { size: 22, color: PAL.peri });
+    const bw = lay.w || 500, bx = lay.x != null ? lay.x : W / 2 - bw / 2, by = lay.y != null ? lay.y : H / 2 + 34;
+    const lh = lay.lineH || 22, fs = lay.size || 14;
+    text(g, title, lay.titleX != null ? lay.titleX : W / 2, lay.titleY != null ? lay.titleY : H / 2 - 58, { size: 22, color: PAL.peri });
     if (roles && roles.length && flow.t < 1.5) {
-      const h = 10 + roles.length * 22;
-      panel(g, W / 2 - 250, H / 2 + 34, 500, h, PAL.navy, PAL.white);
-      roles.forEach((ln, i) => text(g, ln.s, W / 2, H / 2 + 34 + 16 + i * 22, { size: 14, color: ln.color || PAL.white }));
-    } else if (hint) text(g, hint, W / 2, H / 2 + 48, { size: 12, color: PAL.white });
-    text(g, String(n), W / 2, H / 2, { size: 52, mono: true, color: PAL.white, shadowColor: PAL.blue });
+      panel(g, bx, by, bw, 10 + roles.length * lh, PAL.navy, PAL.white);
+      roles.forEach((ln, i) => text(g, ln.s, bx + bw / 2, by + 5 + lh / 2 + i * lh, { size: fs, color: ln.color || PAL.white }));
+    } else if (hint) text(g, hint, bx + bw / 2, lay.y != null ? by + 5 + lh / 2 : H / 2 + 48, { size: 12, color: PAL.white });
+    text(g, String(n), lay.numX != null ? lay.numX : W / 2, lay.numY != null ? lay.numY : H / 2, { size: lay.numSize || 52, mono: true, color: PAL.white, shadowColor: PAL.blue });
   } else if (flow.phase === 'play' && flow.sinceGo < 0.6) {
     text(g, 'GO!', W / 2, H / 2, { size: 52, color: PAL.white, shadowColor: PAL.blue });
   } else if (flow.phase === 'slow') {

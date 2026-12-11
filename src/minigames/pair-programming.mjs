@@ -8,7 +8,7 @@
 // press A within 0.20 s (a miss redoes the step). Juice kit: pops, particles, hit-stop, stun reaction, LAST 5 tempo
 // (CPU typing x1.25), slow-mo, finish card.
 import {
-  PAL, rng as mkRng, readHuman, splitPairs, text, rect, panel, shadow, headTag, drawBackdrop, drawFloor, drawColumn,
+  PAL, rng as mkRng, splitPairs, text, rect, panel, shadow, headTag, drawBackdrop, drawFloor, drawColumn,
   names, makeJuice, makeJuiceFlow, drawJuiceFlow, drawBg, hasBg, veil, drawActor, JUICE,
 } from './lib-b/common.mjs';
 
@@ -158,7 +158,7 @@ export default {
         for (const m of tm.members) {
           if (m.p.cpu) cpuStep(tm, m, dt);
           else {
-            const c = readHuman(ctx, m.p);
+            const c = flow.human(m.p);
             const k = c.pUp ? 'up' : c.pRight ? 'right' : c.pDown ? 'down' : c.pLeft ? 'left' : null;
             if (k) press(tm, m, k);
             if (c.pA) pressA(tm, m);
@@ -277,18 +277,18 @@ export default {
     return {
       update(dt) {
         if (!(dt > 0)) dt = 0;
-        anim += fx.update(dt);
-        tempo = fx.last5(flow.playing ? flow.left : PLAY);   // a rule: CPUs type x1.25 faster in the last 5 s
-        const play = flow.step(dt);
+        // sim in fixed STEP ticks on the sim clock (frozen by hit-stop, paid back after); time limit on the raw clock
+        anim += flow.update(dt, (h) => {
+          if (result) return;
+          tempo = flow.tempo;                 // a rule: CPUs type x1.25 faster in the last 5 s
+          clock += h;
+          stepPlay(h);
+          if (teams.some((tm) => tm.score >= FLOORS)) decide(true);
+          else if (flow.timeUp()) decide(false);
+        });
         for (const tm of teams) {
           for (const m of tm.members) m.hop = Math.max(0, m.hop - dt);
           tm.shown = Math.min(tm.score, tm.shown + dt * 4);   // climb animation (cosmetic)
-        }
-        if (play > 0 && !result) {
-          clock += play;
-          stepPlay(play);
-          if (teams.some((tm) => tm.score >= FLOORS)) decide(true);
-          else if (flow.timeUp()) decide(false);
         }
         return flow.done ? result : null;
       },
@@ -302,7 +302,7 @@ export default {
         for (const tm of teams) drawClimbers(g, tm);
         fx.endWorld(g);
         for (const tm of teams) drawPanel(g, tm);
-        fx.drawTimer(g, W / 2, 15, flow.phase === 'count' ? PLAY : flow.left);
+        fx.drawTimer(g, W / 2, 15, flow.clockLeft);
         fx.drawOverlay(g);
         drawJuiceFlow(g, W, H, flow, fx, ctx.players, 'PAIR PROGRAMMING', 'Alternate keys with your partner, then A together. First to floor 8!', [
           { s: 'Alternate the arrows with your partner (lit cap = your key)', color: PAL.white },

@@ -6,7 +6,7 @@
 // and bank (GPU flies 30 px on a tag, big +N pop, particles, progress-bar pulse, ONE MORE! at 1 short, 20 px GPUs).
 // Juice kit: hit-stop, shake, flash, stun reaction, pops, particles, LAST 5 tempo, slow-mo, finish card.
 import {
-  PAL, clamp, rng as mkRng, readHuman, splitSolo, text, rect, panel, shadow, headTag, drawBackdrop, drawFloor,
+  PAL, clamp, rng as mkRng, splitSolo, text, rect, panel, shadow, headTag, drawBackdrop, drawFloor,
   drawColumn, names, makeJuice, makeJuiceFlow, drawJuiceFlow, drawBg, hasBg, veil, drawActor, JUICE,
 } from './lib-b/common.mjs';
 
@@ -19,7 +19,9 @@ const seatCol = (p) => SEAT_COL[seatOf(p)];
 const PLAY = 29.8;            // 3 s count + 29.8 s play + 0.6 s slow-mo + 1.3 s card = 34.7 s <= durationSec (D5)
 const AR = { x0: 34, x1: 606, y0: 120, y1: 346 };   // feet area
 const BANK = { x0: 34, x1: 112, y0: 140, y1: 330 };
-const RUN_V = 116, CARRY_V = 94, GUARD_V = 124, GOLD_SLOW = 0.8;
+// guard 114 px/s (was 124): every scheduled golden H100 now shows (R3-2b), which helps the raiders; 114 keeps CPU solo
+// wins near the retune-b 69/200 (ABBB x 200 seeds: 70)
+const RUN_V = 116, CARRY_V = 94, GUARD_V = 114, GOLD_SLOW = 0.8;
 const STUN = 1.0, SAFE = 0.6, TAG_R = 22, GRAB_R = 18;
 const GPU_ON_FLOOR = 6;
 const DASH = { crouch: 0.15, sec: 0.25, mult: 2.2, cd: 1.5 };
@@ -54,10 +56,10 @@ export default {
     const gpus = [];
     let gid = 0;
 
-    function spawnGpu(gold) {
-      const q = { id: ++gid, x: gold ? R.range(500, AR.x1 - 20) : R.range(290, AR.x1 - 30), y: R.range(AR.y0 + 14, AR.y1 - 6), holder: null, gold: !!gold,
-        fly: 0, fx0: 0, fy0: 0 };
-      gpus.push(q);
+    function spawnGpu(gold, reuse) {
+      const q = reuse || { id: ++gid, holder: null, gold: !!gold, fly: 0, fx0: 0, fy0: 0 };
+      q.x = gold ? R.range(500, AR.x1 - 20) : R.range(290, AR.x1 - 30); q.y = R.range(AR.y0 + 14, AR.y1 - 6); q.fly = 0;
+      if (!reuse) gpus.push(q);
       if (gold) { fx.pop(solo.id, 'GOLDEN H100!', q.x, q.y - 26, PAL.gold, 14); fx.sfx('item'); fx.burst(q.x, q.y - 6, PAL.gold, 10); }
       return q;
     }
@@ -153,7 +155,7 @@ export default {
     function guardStep(dt) {
       let m, dash = false;
       if (!solo.cpu) {
-        const c = readHuman(ctx, solo);
+        const c = flow.human(solo);
         m = [(c.right ? 1 : 0) - (c.left ? 1 : 0), (c.down ? 1 : 0) - (c.up ? 1 : 0)];
         dash = c.pA;
       } else ({ m, dash } = guardAI(dt));
@@ -196,7 +198,7 @@ export default {
         return;
       }
       let m;
-      if (!r.p.cpu) { const c = readHuman(ctx, r.p); m = [(c.right ? 1 : 0) - (c.left ? 1 : 0), (c.down ? 1 : 0) - (c.up ? 1 : 0)]; }
+      if (!r.p.cpu) { const c = flow.human(r.p); m = [(c.right ? 1 : 0) - (c.left ? 1 : 0), (c.down ? 1 : 0) - (c.up ? 1 : 0)]; }
       else m = raiderAI(r, dt);
       const v = (r.carry ? CARRY_V * (r.carry.gold ? GOLD_SLOW : 1) : RUN_V) * tempo;
       move(r, m[0], m[1], v, dt);
@@ -223,12 +225,14 @@ export default {
     }
 
     function stepPlay(dt) {
-      // golden H100 schedule on the raw play clock (a rule, independent of juice)
+      // golden H100 schedule on the sim clock (a rule, independent of juice): every scheduled time shows a golden
+      // spawn. An uncarried golden H100 still on the floor relocates (same pop and burst); a carried one stays with
+      // its carrier and a new one appears.
       const sched = [GOLD_AT, ...GOLD_LAST.map((l) => PLAY - l)];
-      // at most one golden H100 in play: a scheduled spawn is skipped while the previous one is still out
-      const goldLive = gpus.some((q) => q.gold);
-      if (goldNext < sched.length && flow.sinceGo >= sched[goldNext] - 1e-9 && !goldLive) { spawnGpu(true); goldNext++; }
-      while (goldNext < sched.length && flow.sinceGo >= sched[goldNext] - 1e-9 && gpus.some((q) => q.gold)) goldNext++;
+      while (goldNext < sched.length && flow.sinceGo >= sched[goldNext] - 1e-9) {
+        spawnGpu(true, gpus.find((q) => q.gold && !q.holder));
+        goldNext++;
+      }
       for (const q of gpus) if (q.fly > 0) q.fly = Math.max(0, q.fly - dt);
       guardStep(dt);
       for (const r of T) raiderStep(r, dt);
@@ -322,19 +326,19 @@ export default {
       if (flow.playing && TARGET - banked === 1 && Math.floor(fx.t * 4) % 2 === 0) text(g, 'ONE MORE!', px + pw / 2, 44, { size: 16, color: PAL.green });
       panel(g, W - 178, 4, 170, 22, PAL.deep, PAL.red);
       text(g, 'GUARD P' + (seatOf(solo) + 1) + '  TAGS ' + G.tags, W - 93, 15, { size: 11, color: PAL.white });
-      fx.drawTimer(g, W / 2, 15, flow.phase === 'count' ? PLAY : flow.left);
+      fx.drawTimer(g, W / 2, 15, flow.clockLeft);
     }
 
     return {
       update(dt) {
         if (!(dt > 0)) dt = 0;
-        anim += fx.update(dt);
-        tempo = fx.last5(flow.playing ? flow.left : PLAY);   // a rule: everyone moves x1.25 in the last 5 s
-        const play = flow.step(dt);
-        if (play > 0 && !result) {
-          stepPlay(play);
+        // sim in fixed STEP ticks on the sim clock (frozen by hit-stop, paid back after); time limit on the raw clock
+        anim += flow.update(dt, (h) => {
+          if (result) return;
+          tempo = flow.tempo;                 // a rule: everyone moves x1.25 in the last 5 s
+          stepPlay(h);
           if (banked >= TARGET || flow.timeUp()) decide();
-        }
+        });
         snap();
         return flow.done ? result : null;
       },
@@ -350,7 +354,9 @@ export default {
         drawJuiceFlow(g, W, H, flow, fx, ctx.players, 'GPU HEIST', 'Raiders: carry GPUs to the BANK (gold = 3)  |  Guard: tag them, A = dash', [
           { s: 'GUARD P' + (seatOf(solo) + 1) + ': tag the raiders, A = DASH', color: PAL.red },
           { s: 'RAIDERS: carry GPUs to the BANK, bank ' + TARGET + ' to win', color: PAL.green },
-        ]);
+        ], // R3-3: panel in the empty band under the HUD, between the bank raiders (x <= 125) and the guard (x >= 532);
+        // title and count just above the vault floor (GPU cards start at y 118), so no character or name tag is covered
+        { titleY: 100, numX: W / 2 + 150, numY: 98, numSize: 40, x: 132, y: 32, w: 390, lineH: 18, size: 12 });
       },
       dispose() { gpus.length = 0; },
     };

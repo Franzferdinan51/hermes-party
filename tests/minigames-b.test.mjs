@@ -231,25 +231,121 @@ for (const id of IDS) {
   });
 }
 
-// ---- round 3: juice is cosmetic: ctx.juice === false gives the same result, finish tick and draw has no rng ----
+// ---- round 3: juice is cosmetic: ctx.juice === false / ctx.bg give the same result at speed 1 and 8 ----
+// The sim runs in fixed STEP ticks on the sim clock, so a hit-stop delays an early finish (all KO'd, target banked) by
+// the frozen time it still owes; the result itself is identical and both runs stay within durationSec.
 for (const id of IDS) {
   const mod = mods[id];
-  test(`${id}: juice on vs off gives the same result over 20 seeds (CPU-only)`, () => {
-    const go = (seed, juice) => {
+  test(`${id}: juice on/off and ctx.bg on/off give the same result over 50 seeds (speed 1 and 8, CPU-only)`, () => {
+    const bg = { complete: true, naturalWidth: 640, naturalHeight: 360, width: 640, height: 360 };
+    const go = (seed, juice, withBg, dt) => {
       const ctx = { width: 640, height: 360, players: makePlayers(4, TEAMS[KIND[id]]), input: { down: () => false, pressed: () => false },
-        sfx() {}, rng: mulberry32(seed), speed: 1, juice };
+        sfx() {}, rng: mulberry32(seed), speed: 1, juice, bg: withBg ? bg : null };
       const game = mod.create(ctx);
-      let res = null, ticks = 0;
-      while (!res && ticks < 3600) { res = game.update(1 / 60); ticks++; }
-      return { res, ticks };
+      const g = fakeG();
+      let res = null, t = 0;
+      while (!res && t < 60) { res = game.update(dt); game.draw(g); t += dt; }
+      return { res, t };
     };
-    for (let seed = 1; seed <= 20; seed++) {
-      const on = go(seed, true), off = go(seed, false);
-      assert.deepEqual(off.res, on.res, `${id}: seed ${seed} result depends on juice`);
-      assert.equal(off.ticks, on.ticks, `${id}: seed ${seed} finish tick depends on juice`);
+    for (let seed = 1; seed <= 50; seed++) for (const dt of [1 / 60, 8 / 60]) {
+      const ref = go(seed, false, false, 1 / 60);
+      for (const [juice, withBg] of [[true, false], [true, true], [false, true], [false, false]]) {
+        const out = go(seed, juice, withBg, dt);
+        assert.deepEqual(out.res, ref.res, `${id}: seed ${seed} dt ${dt} juice ${juice} bg ${withBg} changed the result`);
+        assert.ok(out.t <= mod.durationSec + 1e-6, `${id}: seed ${seed} took ${out.t.toFixed(2)} s`);
+      }
     }
   });
 }
+
+// ---- R3-2a: lib-b flow: hit-stop freezes the sim, the owed steps are paid back, presses land on exactly one step ----
+{
+  const { makeJuiceFlow, makeJuice, STEP } = await import('../src/minigames/lib-b/common.mjs');
+  const mkFlow = (input, players) => {
+    const ctx = { width: 640, height: 360, players, input, sfx() {}, rng: mulberry32(1), speed: 1 };
+    const fx = makeJuice(ctx);
+    return { fx, flow: makeJuiceFlow(ctx, fx, 10) };
+  };
+
+  test('lib-b flow: hit-stop freezes the field, catches up afterwards, total steps fixed', () => {
+    const { fx, flow } = mkFlow({ down: () => false, pressed: () => false }, makePlayers(2));
+    let x = 0, hits = 0, frames = 0;
+    const per = [];
+    const step = (h, f) => { x += 100 * h; if (f.sinceGo >= 2 - 1e-9 && !hits) { hits++; fx.hitStop(90); } };
+    let res = 0;
+    while (!flow.carding && frames < 2000) {
+      const before = x;
+      flow.update(1 / 60, step);
+      if (flow.playing || hits) per.push({ moved: x - before, stop: fx.hitStopActive });
+      frames++;
+      res++;
+    }
+    const hitAt = per.findIndex((p) => p.stop);
+    assert.ok(hitAt >= 0, 'hit-stop started');
+    // frames fully inside the hit-stop run 0 steps: the field (x) does not move
+    const frozen = per.slice(hitAt + 1).findIndex((p) => !p.stop);
+    assert.ok(frozen >= 4, `frozen frames ${frozen}`);
+    for (const p of per.slice(hitAt + 1, hitAt + 1 + frozen)) assert.equal(p.moved, 0, 'field moved during hit-stop');
+    // afterwards some frames run 2 steps (x1.5 pay-back), and the total is exactly playSec of sim time
+    assert.ok(per.some((p) => p.moved > 100 * STEP * 1.5), 'no catch-up frame');
+    assert.ok(Math.abs(x - 100 * 10) < 1e-6, `sim time ${x / 100} != 10`);
+  });
+
+  test('lib-b flow: a press during hit-stop acts once; a multi-step frame hands it to one step', () => {
+    const players = makePlayers(2); players[0].cpu = false;
+    let pressNow = false;
+    const input = { down: () => false, pressed: (i, k) => pressNow && i === 0 && k === 'a' };
+    for (const dt of [1 / 60, 8 / 60]) {
+      const { fx, flow } = mkFlow(input, players);
+      let got = 0, stopped = false, frames = 0;
+      const step = (h, f) => {
+        const c = f.human(players[0]);
+        assert.ok(c, 'human controls');
+        assert.equal(f.human(players[1]), null, 'CPU seat has no controls');
+        if (c.pA) got++;
+        if (f.sinceGo >= 1 - 1e-9 && !stopped) { stopped = true; fx.hitStop(90); }
+      };
+      while (!flow.carding && frames < 2000) {
+        pressNow = dt < 0.1 ? fx.hitStopActive && got === 0 && frames % 2 === 0 : stopped && frames % 50 === 0 && got === 0;
+        flow.update(dt, step);
+        frames++;
+      }
+      assert.equal(got, 1, `dt ${dt}: press acted ${got} times`);
+    }
+  });
+}
+
+// ---- R3-2b: gpu-heist golden H100 shows at every scheduled time (15 s, 5/3/1 s left), idle repro (qa/round3) ----
+test('gpu-heist: idle repro shows 4 golden spawn events at 4 distinct places', () => {
+  const mod = mods['gpu-heist'];
+  if (!mod) return;
+  const players = Array.from({ length: 4 }, (_, seat) => ({ id: `p${seat + 1}`, index: seat, seat, cpu: false, team: seat === 0 ? 'A' : 'B' }));
+  const pops = [];
+  let cards = [];
+  const g = new Proxy({ globalAlpha: 1, fillStyle: '',
+    fillRect(x, y, w, h) { if (this.fillStyle === '#F5C542' && w === 20 && h === 14) cards.push(`${x},${y}`); },
+    fillText(t) { if (t === 'GOLDEN H100!') pops.push(t); },
+    measureText: (t) => ({ width: t.length * 6 }) }, { get: (o, k) => (k in o ? o[k] : () => {}) });
+  const sfx = [];
+  const ctx = { width: 640, height: 360, speed: 1, players, input: { down: () => false, pressed: () => false },
+    sfx: (s) => sfx.push(s), rng: mulberry32(7) };
+  const game = mod.create(ctx);
+  const seen = [];
+  let res = null;
+  for (let i = 0; i < 40 * 60 && !res; i++) {
+    res = game.update(1 / 60);
+    cards = [];
+    game.draw(g);
+    if (cards.length) {
+      assert.equal(cards.length, 1, 'one golden card on the floor at a time');
+      if (seen[seen.length - 1] !== cards[0]) seen.push(cards[0]);
+    }
+  }
+  assert.ok(res, 'finished');
+  assert.equal(sfx.filter((s) => s === 'item').length, 4, '4 golden spawn sfx (nobody grabs)');
+  assert.equal(seen.length, 4, `golden places ${seen}`);
+  assert.equal(new Set(seen).size, 4, 'distinct places');
+});
 
 // ---- C1: ctx.bg is drawn at (0,0) when present and never changes the result ----
 for (const id of IDS) {
