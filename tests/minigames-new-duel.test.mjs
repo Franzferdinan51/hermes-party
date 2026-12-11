@@ -176,6 +176,40 @@ test('gradient-descent: first to 2 run wins ends early; run 3 has the fog when r
   assert.ok(early > 0 && three > 0, `expected both 2-run and 3-run games (got ${early}/${three})`);
 });
 
+test('gradient-descent: RUN n/3 shows the run actually played and the card shows the run score (R-D1)', () => {
+  // 2-0: P1 stops short of MIN every run, P2 never brakes -> decided after run 2.
+  const h = makeCtx(7, 2, { humans: [0, 1], script: (i) => (i === 0 && brake ? { down: ['a'] } : {}) });
+  let brake = false, prevX = null;
+  const inst = GDm.create(h.ctx);
+  let res = null, t = 0;
+  while (!res && t < 60) {
+    const st = inst.state, me = st.players[0];
+    const v = prevX != null && st.phase === 'slide' ? (me.x - prevX) / DT : GD.v0;
+    prevX = st.phase === 'slide' ? me.x : null;
+    brake = st.phase === 'slide' && me.x + (v * v) / (2 * GD.brake) >= st.lines[st.run] - 16;
+    res = inst.update(DT); t += DT; h.cur.frame++;
+  }
+  const texts = [];
+  const g = fakeG();
+  g.fillText = (s) => { texts.push(String(s)); };
+  inst.draw(g);
+  assert.deepEqual(res.winners, ['p0']);
+  assert.equal(inst.state.players[0].runs.length, 2, 'a 2-0 duel plays exactly 2 runs');
+  assert.equal(inst.state.run, 1);
+  assert.equal(inst.state.score, '2-0');
+  assert.ok(texts.includes('RUN 2/3'), `HUD should read RUN 2/3, drew ${texts.filter((s) => s.startsWith('RUN'))}`);
+  assert.ok(!texts.includes('RUN 3/3'));
+  assert.ok(texts.includes('2-0'), 'finish card shows the 2-0 run score');
+
+  // CPU duels: counter always matches the runs played; score = run wins best first.
+  for (let s = 1; s <= 30; s++) {
+    const r = run(GDm, s, 2);
+    const ps = r.state.players;
+    assert.equal(r.state.run, ps[0].runs.length - 1, `seed ${s}: run index vs runs played`);
+    assert.equal(r.state.score, ps.map((p) => p.wins).sort((a, b) => b - a).join('-'), `seed ${s}: score`);
+  }
+});
+
 // ---------------- tug-of-weights rules ----------------
 const TUGm = mods['tug-of-weights'];
 const { TUG } = await import('../src/minigames/tug-of-weights.mjs');

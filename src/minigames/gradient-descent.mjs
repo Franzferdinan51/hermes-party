@@ -45,7 +45,7 @@ export default {
     }));
     const tick = makeTicker();
     let t = 0, phase = 'count', beep = 4, run = 0, pt = 0, cardT = 0;
-    let order = [], shownK = 0, runWinners = [], result = null, how = '';
+    let order = [], shownK = 0, runWinners = [], result = null, how = '', score = '';
 
     const lane = (s) => TOP + s.lane * laneH;
     const curveY = (s, x) => {
@@ -127,6 +127,7 @@ export default {
       const tied = (a, b) => a.wins === b.wins && Math.abs(a.total - b.total) <= 1e-6;
       result = { ranking: rows.map((s) => s.p.id), winners: rows.filter((s) => tied(s, rows[0])).map((s) => s.p.id) };
       how = result.winners.length > 1 ? 'DEAD HEAT — TIE!' : `${label(rows[0].p)} FOUND THE MINIMUM!`;
+      score = rows.map((s) => s.wins).join('-'); // run wins, best first: '2-0', '2-1', '2-1-0'
       fx.slowmo();
       phase = 'slow';
     }
@@ -166,8 +167,8 @@ export default {
         while (shownK < order.length && pt >= GD.revealGap * (shownK + 1)) revealOne(order[shownK++]);
         if (shownK >= order.length && pt >= GD.revealGap * order.length + GD.revealTail) {
           updateLeader();
-          run++;
-          if (S.some((s) => s.wins >= GD.toWin) || run >= GD.runs) { run = Math.min(run, GD.runs - 1); decide(); } else startRun();
+          // `run` stays on the run just played when the duel is decided, so the HUD reads RUN 2/3 after a 2-0.
+          if (S.some((s) => s.wins >= GD.toWin) || run + 1 >= GD.runs) decide(); else { run++; startRun(); }
         }
         return;
       }
@@ -202,7 +203,7 @@ export default {
       for (let y = top + 6; y < curveY(s, L) + 6; y += 8) rect(g, L - 1, y, 3, 5, PAL.green);
       text(g, 'MIN', L, top + 10, { size: 9, color: PAL.green });
       // ghost ticks of earlier runs
-      s.runs.forEach((r, k) => { if (!r.bust && k < run) rect(g, Math.round(r.x) - 1, curveY(s, r.x) - 8, 3, 8, seatColor(s.p)); });
+      s.runs.forEach((r, k) => { if (!r.bust && (k < run || result)) rect(g, Math.round(r.x) - 1, curveY(s, r.x) - 8, 3, 8, seatColor(s.p)); });
       // sprite
       const x = Math.min(s.x, L + 10);
       const moving = phase === 'slide' && !s.done;
@@ -254,11 +255,13 @@ export default {
         if (phase === 'card' || phase === 'done') {
           fx.drawFinishCard(g, result, ctx.players);
           text(g, how, W / 2, 64, { size: 14, color: PAL.peri });
+          text(g, score, W / 2, 98, { size: 28, color: PAL.white, shadowColor: PAL.blue });
+          text(g, 'RUNS', W / 2, 120, { size: 10, color: PAL.text });
         }
       },
 
       dispose() {},
-      get state() { return { phase, run, lines: lines.slice(), players: S.map((s) => ({ x: s.x, done: s.done, wins: s.wins, total: s.total, runs: s.runs.slice() })) }; },
+      get state() { return { phase, run, score, lines: lines.slice(), players: S.map((s) => ({ x: s.x, done: s.done, wins: s.wins, total: s.total, runs: s.runs.slice() })) }; },
     };
   },
 };
