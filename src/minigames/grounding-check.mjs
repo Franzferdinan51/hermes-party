@@ -168,8 +168,10 @@ export default {
             else fx.sfx('coin_gain', id);
           }
         }
-        if (o.kind !== 'red' && S.some((q) => q !== s && (who.includes(q) || (!q.hop && q.w === o.w)))) {
-          wellPops.set(o.w, { t0: viewT }); // the loser(s) see one STOLEN! over the well; replaces any older one
+        if (S.some((q) => q !== s && (who.includes(q) || (!q.hop && q.w === o.w)))) {
+          // one label over the well for whoever lost the race (replaces any older one): a FACT/CITE was STOLEN,
+          // a red orb was DODGED (the other player took the halving)
+          wellPops.set(o.w, { t0: viewT, label: o.kind === 'red' ? 'DODGED!' : 'STOLEN!' });
         }
       }
     }
@@ -292,7 +294,7 @@ export default {
         const [wx, wy] = wellXY(w);
         g.globalAlpha = age > P.life - P.fade ? Math.max(0, (P.life - age) / P.fade) : 1;
         // 22 px above the winner's +N pop (which rises from wy - 58) so the two never overlap
-        text(g, 'STOLEN!', wx, Math.round(wy - 80 - P.rise * (age / P.life)), { size: 12, align: 'center', color: PAL.text });
+        text(g, wp.label || 'STOLEN!', wx, Math.round(wy - 80 - P.rise * (age / P.life)), { size: 12, align: 'center', color: PAL.text });
         g.globalAlpha = 1;
       }
     }

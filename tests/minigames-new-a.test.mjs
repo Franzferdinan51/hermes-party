@@ -159,6 +159,28 @@ function ticks(inst, rig, count, keys = []) {
     const stolen = g.log.filter((e) => e.op === 'text' && e.s === 'STOLEN!' && e.c === '#E6E6EF');
     assert.equal(stolen.length, 1, `STOLEN! drawn ${stolen.length}x`);
   });
+
+  test('grounding-check R-A1: a red-orb race halves one player and shows one DODGED! for the other', () => {
+    // same inputs as qa/fun-verify/round1/edge-probes.mjs (two humans, both on the red orb's well, same tick)
+    const rig = humanRig(2);
+    const vals = [.01, .44, .5, .8, .8, .52, .5, .8, .8, .44, .1, .8, .8, .92];
+    let draws = 0, rnd = 97141; // after the listed values, the same LCG the verifier's probe uses
+    rig.ctx.rng = () => { rnd = (Math.imul(rnd, 1664525) + 1013904223) >>> 0; return vals[draws++] ?? rnd / 4294967296; };
+    const inst = mod.create(rig.ctx);
+    ticks(inst, rig, 144); ticks(inst, rig, 1, ['0:a']);
+    ticks(inst, rig, 40); ticks(inst, rig, 1, ['1:a']);
+    assert.deepEqual(scores(inst), [1, 1]);
+    ticks(inst, rig, 1, ['1:left']); ticks(inst, rig, 34); // one press: P2 hops from well 6 onto the red orb's well 5
+    ticks(inst, rig, 1, ['0:a', '1:a']);
+    const sc = scores(inst);
+    assert.equal(sc[0] + sc[1], 1, `exactly one player halved: ${sc}`);
+    ticks(inst, rig, 3);
+    const g = fakeG(); inst.draw(g);
+    const label = (s) => g.log.filter((e) => e.op === 'text' && e.s === s && e.c !== '#0D0D24').length;
+    assert.equal(label('HALVED!'), 1, 'one HALVED!');
+    assert.equal(label('DODGED!'), 1, 'one DODGED! for the player who escaped the halving');
+    assert.equal(label('STOLEN!'), 0, 'a red orb is not stolen');
+  });
 }
 
 {
