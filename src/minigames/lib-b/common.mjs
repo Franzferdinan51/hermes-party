@@ -1,3 +1,4 @@
+import { outlineSprite } from '../lib-fx/juice.mjs';
 // Shared helpers for mini-b minigames (jailbreak-dodge, gpu-heist, pair-programming,
 // benchmark-shootout). Pure: no globals, no timers; all time comes from update(dt).
 
@@ -148,6 +149,7 @@ export function drawChar(g, p, x, y, st = {}) {
     g.imageSmoothingEnabled = false;
     g.translate(Math.round(x), Math.round(y));
     if (st.flip) g.scale(-1, 1);
+    if (!st.noOutline) outlineSprite(g, img, -Math.round(w / 2), -h, w, h, tagColor(p), 2);
     g.drawImage(img, -Math.round(w / 2), -h, w, h);
   } else {
     rect(g, x - 12, y - h + 8, 24, h - 8, tagColor(p));

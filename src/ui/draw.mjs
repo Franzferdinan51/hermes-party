@@ -124,8 +124,32 @@ export class Sprites {
     }
     return this.meta.get(login)
   }
-  /** Draw frame `f` (0 idle, 1-2 walk, 3 jump) with the feet at (x, y). */
-  draw(g, login, f, x, y, scale = 0.5, {flip = false, alpha = 1} = {}) {
+  /** Solid-colour silhouette of `img` (cached per image + colour); null where no canvas exists (headless tests). */
+  silhouette(img, color) {
+    this.sil ??= new Map()
+    const key = `${img.src || ''}|${img.width}x${img.height}|${color}`
+    if (this.sil.has(key)) return this.sil.get(key)
+    let c = null
+    try {
+      c = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(img.width, img.height)
+        : globalThis.document?.createElement ? Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}) : null
+      if (c) {
+        const x = c.getContext('2d')
+        x.drawImage(img, 0, 0)
+        x.globalCompositeOperation = 'source-in'
+        x.fillStyle = color
+        x.fillRect(0, 0, img.width, img.height)
+      }
+    } catch { c = null }
+    this.sil.set(key, c)
+    return c
+  }
+  /**
+   * Draw frame `f` (0 idle, 1-2 walk, 3 jump) with the feet at (x, y).
+   * `outline: '#hex'` draws a solid ring of `outlineW` drawn px around the figure (dark rim inside, colour outside)
+   * so overlapping characters stay separable on a busy background.
+   */
+  draw(g, login, f, x, y, scale = 0.5, {flip = false, alpha = 1, outline = null, outlineW = 2} = {}) {
     const img = this.assets.img(spritePaths(login)[f]) || this.assets.img(spritePaths(login)[0])
     if (!img) return
     const b = this.box(login)
@@ -133,7 +157,18 @@ export class Sprites {
     const dx = Math.round(x - w / 2), dy = Math.round(y - (b.y1 + 1) * scale)
     g.save()
     g.globalAlpha *= alpha
-    if (flip) { g.translate(dx + w, dy); g.scale(-1, 1); g.drawImage(img, 0, 0, w, h) } else g.drawImage(img, dx, dy, w, h)
+    g.imageSmoothingEnabled = false
+    if (flip) { g.translate(dx + w, dy); g.scale(-1, 1) } else g.translate(dx, dy)
+    if (outline) {
+      const ring = (color, r) => {
+        const s = this.silhouette(img, color)
+        if (!s) return
+        for (const [ox, oy] of [[-r, 0], [r, 0], [0, -r], [0, r], [-r, -r], [r, -r], [-r, r], [r, r]]) g.drawImage(s, ox, oy, w, h)
+      }
+      ring(outline, outlineW + 1)          // seat colour, outer
+      ring('#0D0D24', 1)                    // 1 px navy rim right at the figure
+    }
+    g.drawImage(img, 0, 0, w, h)
     g.restore()
   }
   /** Height in px of the drawn figure (feet to top of hair) at `scale`. */

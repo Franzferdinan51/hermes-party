@@ -704,7 +704,8 @@ export class BoardScene {
       if (v.jumpT > 0) frame = 3
       else if (v.hop > 0) frame = 1 + (Math.floor(v.walk / 0.09) % 2)
       const jump = v.jumpT > 0 ? Math.sin((1 - v.jumpT / 0.45) * Math.PI) * 8 : 0
-      app.sprites.draw(g, v.id, frame, x, y - v.hop - jump, SCALE, {flip: v.flip, alpha: v.alpha})
+      // seat-colour outline (thicker for the active player) keeps neighbours separable on the bright board
+      app.sprites.draw(g, v.id, frame, x, y - v.hop - jump, SCALE, {flip: v.flip, alpha: v.alpha, outline: SEAT[v.seat], outlineW: v.id === this.active ? 3 : 2})
       const top = y - app.sprites.height(v.id, SCALE) - 6
       if (v.id === this.active && !v.dice && v.counter === null) {
         g.fillStyle = SEAT[v.seat]

@@ -106,6 +106,20 @@ function silhouette(img, color) {
   return out;
 }
 
+/**
+ * Seat-colour outline behind a sprite (khope: characters must stay separable). Draw it right BEFORE the sprite with
+ * the same transform and rect. Outer ring `r` px in `color`, 1 px navy rim inside. Draw-only; no-op without a canvas.
+ */
+export function outlineSprite(g, img, x, y, w, h, color, r = 2) {
+  const ring = (c, d) => {
+    const s = silhouette(img, c);
+    if (!s) return;
+    for (const [ox, oy] of [[-d, 0], [d, 0], [0, -d], [0, d], [-d, -d], [d, -d], [-d, d], [d, d]]) g.drawImage(s, x + ox, y + oy, w, h);
+  };
+  ring(color, r + 1);
+  ring(C.deep, 1);
+}
+
 function text(g, s, x, y, size, color, align = 'center') {
   g.font = `bold ${Math.round(size)}px ${FONT}`;
   g.textAlign = align; g.textBaseline = 'middle';
@@ -351,6 +365,7 @@ export function createJuice(ctx, opts = {}) {
       if (flip) g.scale(-1, 1);
       if (frameReady(img)) {
         g.imageSmoothingEnabled = false;
+        if (o.outline !== false && !white) outlineSprite(g, img, -hw, -hh, w, h, seatColor(p), 2);
         g.drawImage(img, -hw, -hh, w, h);
         const ov = white ? silhouette(img, JUICE.FLASH.color) : dark ? silhouette(img, '#000000') : null;
         if (ov) {

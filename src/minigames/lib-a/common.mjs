@@ -1,4 +1,5 @@
 // Shared helpers for the mini-a 4way minigames.
+import { outlineSprite } from '../lib-fx/juice.mjs';
 // Pure: no timers, no globals, no Audio. All time comes from update(dt); all randomness from ctx.rng.
 
 // Seat colours P1..P4 (P4 pink; gold is reserved for coins/stars/tokens). Look up by seatOf(p).
@@ -152,9 +153,11 @@ export function drawPlayer(g, p, x, feetY, t, s = {}) {
     g.imageSmoothingEnabled = false;
     if (s.flip) {
       g.save(); g.translate(X, 0); g.scale(-1, 1);
+      if (!s.noOutline) outlineSprite(g, img, -SPRITE / 2, Y - SPRITE, SPRITE, SPRITE, PCOL[seatOf(p) % 4], 2);
       g.drawImage(img, -SPRITE / 2, Y - SPRITE, SPRITE, SPRITE);
       g.restore();
     } else {
+      if (!s.noOutline) outlineSprite(g, img, X - SPRITE / 2, Y - SPRITE, SPRITE, SPRITE, PCOL[seatOf(p) % 4], 2);
       g.drawImage(img, X - SPRITE / 2, Y - SPRITE, SPRITE, SPRITE);
     }
   } else {
