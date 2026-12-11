@@ -76,12 +76,24 @@ def walkway(base, spaces):
     return base
 
 
+HD = os.path.join(HERE, "src", "board-hd.png")   # HD-2D daytime sky-island art (khope 2026-12-11)
+
+
 def main():
     spaces = load_spaces()
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    if os.path.exists(HD):
+        # High-detail background stays high-res; only the walkway is chunky pixel art on top.
+        bg = Image.open(HD).convert("RGBA").resize((W, H), Image.Resampling.LANCZOS)
+        layer = Image.new("RGBA", (W // SCALE, H // SCALE), (0, 0, 0, 0))
+        walkway(layer, spaces)
+        bg.alpha_composite(layer.resize((W, H), Image.Resampling.NEAREST))
+        bg.convert("RGB").save(OUT, optimize=True)
+        print("board (hd)", OUT, (W, H), "spaces", len(spaces))
+        return
     base = Image.open(os.path.join(HERE, "src", "board.png")).convert("RGB")
     assert base.size == (W // SCALE, H // SCALE), base.size
     low = walkway(base, spaces)
-    os.makedirs(os.path.dirname(OUT), exist_ok=True)
     low.resize((W, H), Image.Resampling.NEAREST).save(OUT, optimize=True)
     print("board", OUT, (W, H), "spaces", len(spaces))
 

@@ -12,9 +12,9 @@ import {Co, clamp, lerp, easeOut, easeInOut, shuffle} from '../ui/util.mjs'
 
 export const ITEM_NAME = {'double-dice': 'Double Dice', 'triple-dice': 'Triple Dice', 'golden-pipe': 'Golden Pipe'}
 const STEP_T = 0.18
-const SCALE = 0.62                 // ~60 px tall characters (sprites are ~96 px)
+const SCALE = 0.76                 // ~73 px tall characters (sprites are ~96 px); khope: bigger
 const TILE = 48                    // space tiles, centred on the engine coordinate
-const FAN = 30                     // x spacing of players sharing a space
+const FAN = 44                     // x spacing of players sharing a space (73 px chars)
 export const DUEL_GAMES = ['benchmark-shootout', 'merge-conflict']
 export const REACT_ZOOM = 1.3      // ?/star/duel/friend reaction close-up
 export const PUNCH = 0.15          // turn-start zoom punch (1.0 -> 1.15 -> 1.0)
