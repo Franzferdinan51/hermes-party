@@ -420,9 +420,10 @@ export class MinigameScene {
     g.imageSmoothingEnabled = false
     g.globalAlpha = 1
     const left = Math.max(0, Math.ceil(PRACTICE_SEC - this.stageT))
-    rect(g, 236, 336, 168, 20, 'rgba(242,109,109,0.92)')
-    strokeRect(g, 236, 336, 168, 20, C.white, 1)
-    text(g, `PRACTICE · ${left} s · no score`, 320, 350, {size: 10, color: C.white, align: 'center', shadow: C.deep})
+    // Top right, under the games' top HUD band and clear of their bottom score panels.
+    rect(g, 462, 32, 170, 20, 'rgba(242,109,109,0.92)')
+    strokeRect(g, 462, 32, 170, 20, C.white, 1)
+    text(g, `PRACTICE · ${left} s · no score`, 547, 46, {size: 10, color: C.white, align: 'center', shadow: C.deep})
   }
 
   drawResults(g) {

@@ -75,7 +75,7 @@ try {
       select: hp => hp.scene === 'select',
       board: hp => hp.scene === 'board' && hp.round >= 1 && !hp.stage,
       roulette: hp => hp.stage === 'roulette',
-      rules: hp => hp.scene === 'minigame' && hp.stage === 'rules',
+      howto: hp => hp.scene === 'minigame' && hp.stage === 'rules',
       minigame: hp => hp.scene === 'minigame' && hp.stage === 'play' && (hp._playT = (hp._playT ?? 0) + 1) > 0,
       results: hp => hp.scene === 'results',
     }
@@ -111,6 +111,7 @@ try {
       stars: window.__HP.events.filter(e => e.type === 'star').length,
       bgm: window.__HP.bgmLog,
       kinds: window.__HP.events.filter(e => e.type === 'minigame').map(e => e.kind),
+      duels: window.__HP.duelsPlayed.map(d => `${d.game}:${d.winner ?? 'tie'}`),
     }))
     const secs = ((Date.now() - t0) / 1000).toFixed(1)
     const problems = []
@@ -120,8 +121,14 @@ try {
     if (final.errors.length || consoleErrors.length) problems.push(`errors ${JSON.stringify([...final.errors, ...consoleErrors]).slice(0, 1500)}`)
     if (final.standings.length !== 4) problems.push(`standings ${final.standings.length}`)
     if (final.maxCovered > 0.15) problems.push(`covered ${final.maxCovered.toFixed(3)} s`)
+    // MPDS bag: the same minigame never two rounds in a row (round minigames and board duels).
+    const repeats = final.played.filter((id, i) => i > 0 && id === final.played[i - 1])
+    if (repeats.length) problems.push(`back-to-back repeat ${repeats.join(',')}`)
+    const duelIds = final.duels.map(d => d.split(':')[0])
+    if (duelIds.some(id => !['gradient-descent', 'tug-of-weights'].includes(id))) problems.push(`duel game ${duelIds}`)
+    if (duelIds.some((id, i) => i > 0 && id === duelIds[i - 1])) problems.push(`back-to-back duel ${duelIds}`)
     console.log(`seed ${seed}: ${problems.length ? 'FAIL' : 'PASS'} in ${secs}s | round ${final.round} | minigames ${final.played.length} ` +
-      `[${final.played.join(',')}] kinds [${final.kinds.join(',')}] | frenzy@${final.frenzy} | stars ${final.stars} bonus ${final.bonus} | ` +
+      `[${final.played.join(',')}] kinds [${final.kinds.join(',')}] duels [${final.duels.join(',')}] | frenzy@${final.frenzy} | stars ${final.stars} bonus ${final.bonus} | ` +
       `errors ${final.errors.length + consoleErrors.length} | max covered ${final.maxCovered.toFixed(3)} s | wipes ${final.transitions} | ` +
       `standings ${final.standings.map(r => `${r.rank}.${r.id}(${r.stars}★ ${r.coins}c)`).join(' ')}`)
     console.log(`  bgm sequence: ${final.bgm.join(' > ')}`)
