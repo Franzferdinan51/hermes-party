@@ -16,6 +16,7 @@ export class Input {
     this.fresh = new Set()
     this.codes = new Set()     // raw codes pressed this frame
     this.taps = []             // logical {x,y} taps this frame
+    this.tapA = false          // '0:a' this frame came from a tap (not the P1 key)
     this.anyKey = false
     this.listeners = []
   }
@@ -28,19 +29,32 @@ export class Input {
       for (let i = 0; i < 4; i += 1) {
         const k = KEYMAP[i][e.code]
         if (!k) continue
-        if (!this.held.has(`${i}:${k}`)) this.fresh.add(`${i}:${k}`)
+        if (!this.held.has(`${i}:${k}`)) { this.fresh.add(`${i}:${k}`); if (i === 0 && k === 'a') this.tapA = false }
         this.held.add(`${i}:${k}`)
       }
       if (e.code.startsWith('Arrow') || e.code === 'Space' || e.code === 'Backspace') e.preventDefault()
     })
     on('keyup', e => { for (let i = 0; i < 4; i += 1) { const k = KEYMAP[i][e.code]; if (k) this.held.delete(`${i}:${k}`) } })
     on('blur', () => this.held.clear())
-    on('pointerdown', e => {
-      this.anyKey = true
-      const p = toLogical ? toLogical(e.clientX, e.clientY) : {x: 0, y: 0}
-      this.taps.push(p)
-      this.fresh.add('0:a')
-    })
+    on('pointerdown', e => this.pointer(toLogical ? toLogical(e.clientX, e.clientY) : {x: 0, y: 0}))
+  }
+
+  /** A tap at logical {x,y}: recorded in `taps` and, for scenes that do not read positions, also P1 `a`. */
+  pointer(p) {
+    this.anyKey = true
+    this.taps.push(p)
+    if (!this.fresh.has('0:a')) { this.fresh.add('0:a'); this.tapA = true }
+  }
+
+  /**
+   * Take this frame's taps for position-based handling. The P1 `a` the taps synthesised is consumed with
+   * them, so one click is one action (a real P1 `a` key press the same frame stays).
+   */
+  takeTaps() {
+    const taps = this.taps
+    this.taps = []
+    if (this.tapA) { this.fresh.delete('0:a'); this.tapA = false }
+    return taps
   }
 
   down(i, key) { return this.held.has(`${i}:${key}`) }
@@ -53,7 +67,7 @@ export class Input {
   anyTake(key, seats = [0, 1, 2, 3]) { const i = seats.find(s => this.pressed(s, key)); return i === undefined ? false : this.take(i, key) }
   code(c) { return this.codes.has(c) }
   /** Call after the first sub-step of a frame so presses count once. */
-  endStep() { this.fresh.clear(); this.codes.clear(); this.taps = []; this.anyKey = false }
+  endStep() { this.fresh.clear(); this.codes.clear(); this.taps = []; this.tapA = false; this.anyKey = false }
   /** Minigame view: index -> seat remap (minigames see compact indices 0..n-1). */
   view(seatOf) {
     return {

@@ -110,11 +110,11 @@ export class SelectScene {
 
   updateSeats(dt, inp) {
     if (this.enterT < 0.3) return
-    for (const tap of inp.taps) {
+    // Taps act by position; takeTaps() also consumes the P1 `a` a tap synthesises (one click = one step).
+    for (const tap of inp.takeTaps()) {
       const hit = this.hitSeats(tap)
       if (hit !== null) { this.cursor = hit; this.activateSeatsItem() }
     }
-    inp.taps = []
     if (inp.anyPressed('left') || inp.anyPressed('up')) { this.cursor = (this.cursor + 5) % 6; this.app.audio.sfx('menu_move') }
     if (inp.anyPressed('right') || inp.anyPressed('down')) { this.cursor = (this.cursor + 1) % 6; this.app.audio.sfx('menu_move') }
     if (inp.anyPressed('a')) this.activateSeatsItem()
@@ -144,7 +144,7 @@ export class SelectScene {
   updatePick(dt, inp) {
     const humans = this.seats.map((s, i) => ({s, i})).filter(({s}) => s.mode === 'human')
     // Mouse: tap a cell -> first unlocked human (P1 first) moves there; tapping the hovered cell locks it.
-    for (const tap of inp.taps) {
+    for (const tap of inp.takeTaps()) {
       const cell = this.hitCell(tap)
       const who = humans.find(({s}) => !s.locked)
       if (cell === null) {
@@ -160,7 +160,6 @@ export class SelectScene {
       if (who.s.cell === cell) this.tryLock(who.s)
       else { who.s.cell = cell; this.app.audio.sfx('menu_move') }
     }
-    inp.taps = []
     for (const {s, i} of humans) {
       if (s.locked) {
         s.lockT += dt

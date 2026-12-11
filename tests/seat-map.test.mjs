@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import {MINIGAMES} from '../src/minigames/registry.mjs'
 import {Input} from '../src/ui/input.mjs'
 import {seatOrderedPlayers, minigameInput} from '../src/scenes/seats.mjs'
+import {SelectScene} from '../src/scenes/select.mjs'
 
 const DT = 1 / 60
 const SECONDS = 14
@@ -143,3 +144,50 @@ for (const mod of MINIGAMES) {
     assert.equal(moved['dev-s3'], 0, `${mod.id}: seat 2 keys moved P4 ${JSON.stringify(moved)}`)
   })
 }
+
+// R2-2: one pointer click on a seat card = one mode step; the tap's synthetic P1 `a` is not a second step.
+function selectRig() {
+  const target = new EventTarget()
+  const input = new Input()
+  input.attach(target, (x, y) => ({x, y}))
+  const fire = (type, props) => target.dispatchEvent(Object.assign(new Event(type), props))
+  const app = {
+    input, rng: Math.random, startGame() {},
+    roster: Array.from({length: 35}, (_, i) => ({login: `dev${i}`, name: `Dev ${i}`})),
+    audio: new Proxy({}, {get: () => () => {}}),
+  }
+  const scene = new SelectScene(app)
+  const frame = () => { scene.update(1 / 60); input.endStep() }
+  for (let i = 0; i < 30; i += 1) frame()   // past the 0.3 s entry guard
+  const click = (x, y) => { fire('pointerdown', {clientX: x, clientY: y}); frame() }
+  const key = code => { fire('keydown', {code, repeat: false}); frame(); fire('keyup', {code}) }
+  return {scene, click, key, modes: () => scene.seats.map(s => s.mode)}
+}
+
+test('select: one click on a seat card advances its mode exactly one step', () => {
+  const {click, modes} = selectRig()
+  assert.deepEqual(modes(), ['human', 'cpu', 'cpu', 'cpu'])
+  const p3 = [8 + 2 * 158 + 75, 30]
+  click(...p3); assert.deepEqual(modes(), ['human', 'cpu', 'off', 'cpu'])
+  click(...p3); assert.deepEqual(modes(), ['human', 'cpu', 'human', 'cpu'])
+  click(...p3); assert.deepEqual(modes(), ['human', 'cpu', 'cpu', 'cpu'])
+  click(8 + 75, 30); assert.deepEqual(modes(), ['cpu', 'cpu', 'cpu', 'cpu'])
+})
+
+test('select: keyboard seat paths unchanged; a click elsewhere is not a P1 `a`', () => {
+  const {scene, click, key, modes} = selectRig()
+  key('KeyF'); assert.deepEqual(modes(), ['cpu', 'cpu', 'cpu', 'cpu'])         // P1 A on seat 1
+  key('KeyD'); key('Enter'); assert.deepEqual(modes(), ['cpu', 'off', 'cpu', 'cpu']) // cursor -> P2, P2 A
+  click(600, 200); assert.deepEqual(modes(), ['cpu', 'off', 'cpu', 'cpu'])     // empty space: nothing
+  assert.equal(scene.cursor, 1)
+})
+
+test('select pick: one click on a grid cell moves the cursor, a second click locks it', () => {
+  const {scene, click, key} = selectRig()
+  key('KeyS'); key('KeyS'); key('KeyS'); key('KeyS'); key('KeyF')   // cursor -> START
+  assert.equal(scene.stage, 'pick')
+  const p1 = scene.seats[0]
+  const cell1 = [140 + 44 + 20, 76 + 20]
+  click(...cell1); assert.equal(p1.cell, 1); assert.equal(p1.locked, null)
+  click(...cell1); assert.equal(p1.locked, 'dev1')
+})
