@@ -54,13 +54,13 @@ test('roster: 35 selectable developers, host excluded, display overrides', () =>
   assert.ok(roster.every(r => r.role))
 })
 
-test('audio: equal-power crossfade keeps power, 9 dB duck with 0.2 s ramps, 0.6-0.8 s fades', () => {
+test('audio: equal-power crossfade keeps power, 9 dB duck with 0.15 s ramps, 0.6-0.8 s fades', () => {
   const out = equalPowerCurve(1, 0), inn = equalPowerCurve(0, 1)
   assert.equal(out[0], 1); assert.equal(out.at(-1), 0); assert.equal(inn[0], 0); assert.equal(inn.at(-1), 1)
   for (let i = 0; i < out.length; i += 1) assert.ok(Math.abs(out[i] ** 2 + inn[i] ** 2 - 1) < 1e-6)
   assert.equal(DUCK_DB, -9)
   assert.ok(Math.abs(20 * Math.log10(DUCK_GAIN) + 9) < 1e-9)
-  assert.equal(DUCK_RAMP, 0.2)
+  assert.equal(DUCK_RAMP, 0.15)
   assert.ok(XFADE >= 0.6 && XFADE <= 0.8)
 })
 

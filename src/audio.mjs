@@ -4,7 +4,7 @@
 
 export const DUCK_DB = -9
 export const DUCK_GAIN = 10 ** (DUCK_DB / 20)   // ~0.355
-export const DUCK_RAMP = 0.2
+export const DUCK_RAMP = 0.15   // one duck for every jingle: turn, star, podium, minigame and duel results
 export const XFADE = 0.7
 const MAX_BGM_CACHE = 5
 
@@ -216,18 +216,20 @@ export class AudioDirector {
   }
 
   /**
-   * Play a jingle. duck=true: BGM ducks 9 dB with 0.2 s ramps for the jingle and restores after.
-   * duck=false: no ducking (caller faded the BGM out). `delay` seconds before it starts.
+   * Play a jingle. duck=true (every in-game jingle): the BGM keeps playing and ducks 9 dB over DUCK_RAMP,
+   * the jingle starts once the duck is down, the BGM restores after it. A BGM change while ducked
+   * (e.g. board BGM after a minigame result) is an ordinary crossfade under the duck.
+   * duck=false: no ducking. `delay` seconds before it starts.
    */
   jingle(name, {duck = true, delay = 0} = {}) {
     const entry = this.manifest.jingles?.[name]
-    this.log('jingle', {name, duck, delay})
+    this.log('jingle', {name, duck, delay, bgm: this.current?.key ?? null})
     if (this.muted || !this.ctx || !entry?.file) return
     this.loadSmall(this.url(entry.file)).then(buffer => {
       if (!buffer || !this.ctx) return
       const ctx = this.ctx
       const now = ctx.currentTime
-      const start = now + delay + (duck ? DUCK_RAMP * 0.75 : 0)
+      const start = now + delay + (duck ? DUCK_RAMP : 0)
       const src = ctx.createBufferSource()
       src.buffer = buffer
       const gain = ctx.createGain()

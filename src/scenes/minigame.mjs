@@ -1,5 +1,6 @@
 // Minigame scene: teams card -> rules card (minigame_intro BGM, A or auto after 4 s) -> iris -> play
-// (minigame BGM, cycling) -> FINISH -> BGM fades 0.4 s -> win/lose jingle -> results card with coins -> board.
+// (minigame BGM, cycling) -> FINISH -> win/lose jingle ducks the BGM -> results card with coins -> board
+// (board BGM crossfades in on the iris back).
 // A minigame that throws (create/update/draw) is caught, logged in __HP.errors, and replaced by a random result.
 import {randomMinigameResult} from '../engine/cpu.mjs'
 import {KIND_LABEL} from '../minigames/registry.mjs'
@@ -75,13 +76,13 @@ export class MinigameScene {
     }})
     while (!covered) yield 0
     while (!this.result) yield 0
-    // FINISH: fade the BGM 0.4 s, then the jingle (no ducking needed: BGM is out), then the card.
+    // FINISH: the win/lose jingle ducks the minigame BGM (shared jingle duck, never a cut); the BGM keeps
+    // playing under the results card and crossfades to the board BGM on the iris back (BoardScene.enter).
+    // Round minigames and duels take this same path.
     yield 0.5
-    this.app.audio.stopBgm(0.4)
-    yield 0.45
     const humans = this.players.filter(p => !p.cpu).map(p => p.id)
     const won = humans.length === 0 || humans.some(id => this.result.winners.includes(id))
-    this.app.audio.jingle(won ? 'minigame_win' : 'minigame_lose', {duck: false})
+    this.app.audio.jingle(won ? 'minigame_win' : 'minigame_lose')
     if (this.duel) {
       // One winner takes the stake (capped by the loser's coins); a shared win is a draw.
       const winner = this.result.winners.length === 1 ? this.result.winners[0] : null
