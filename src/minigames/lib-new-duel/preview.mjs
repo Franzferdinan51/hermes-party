@@ -33,7 +33,10 @@ export async function runPreview(id) {
   addEventListener('keyup', (e) => { for (let i = 0; i < 4; i++) { const k = KEYMAP[i][e.code]; if (k) held.delete(i + k); } });
   const input = { down: (i, k) => held.has(i + k), pressed: (i, k) => fresh.has(i + k) };
   const sfxLog = [];
-  const ctx = { width: 640, height: 360, players, input, sfx: (s) => sfxLog.push(s), rng: mulberry32(seed), speed, juice: q.get('juice') !== '0' };
+  // C3: the game's HD-2D background (C1 ctx.bg); a failed load (naturalWidth 0) passes null. ?bg=0 hides it.
+  const bgImg = q.get('bg') === '0' ? null : await loadImg(`../../assets/bg/mg/${mod.id}.png`);
+  const bg = bgImg && bgImg.naturalWidth ? bgImg : null;
+  const ctx = { width: 640, height: 360, players, input, sfx: (s) => sfxLog.push(s), rng: mulberry32(seed), speed, juice: q.get('juice') !== '0', bg };
   const game = mod.create(ctx);
   const cv = document.getElementById('c'), g = cv.getContext('2d'), info = document.getElementById('info');
   function fit() {

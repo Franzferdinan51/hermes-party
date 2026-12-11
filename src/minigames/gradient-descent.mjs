@@ -11,7 +11,7 @@
 // Timing: rules run on RAW dt in fixed steps (hit-stop / slow-mo never change the result); juice is cosmetic.
 import { createJuice, JUICE, seatColor } from './lib-fx/juice.mjs';
 import {
-  PAL, STEP, COUNT_SEC, makeTicker, keys, rect, text, panel, headTag, drawBackdrop, drawCountdown, label, clamp,
+  PAL, STEP, COUNT_SEC, makeTicker, keys, rect, text, panel, headTag, drawBackdrop, drawBg, drawCountdown, label, clamp,
 } from './lib-new-duel/common.mjs';
 
 export const GD = Object.freeze({
@@ -182,18 +182,24 @@ export default {
     function drawLane(g, s) {
       const top = lane(s), bot = top + laneH - 2, L = line();
       const fog = fogged() && ((phase === 'intro' && pt >= GD.fogIn) || phase === 'slide'); // lifts for the reveal
+      const ga = g.globalAlpha, art = !!ctx.bg; // C2: on the HD-2D art the lane and floors are translucent overlays
+      if (art) g.globalAlpha = ga * 0.55;
       rect(g, 0, top, W, laneH - 2, s.lane % 2 ? '#1E1E3C' : '#1A1A36');
-      rect(g, 0, top, W, 1, '#2E2E5C');
+      g.globalAlpha = ga;
+      rect(g, 0, top, W, art ? 2 : 1, art ? PAL.deep : '#2E2E5C');
+      if (art) g.globalAlpha = ga * 0.75;
       // start platform
       rect(g, 8, curveY(s, GD.x0), GD.x0 - 8, bot - curveY(s, GD.x0), PAL.stone2);
       // the loss curve floor up to the minimum line
-      for (let x = GD.x0; x < L; x += 4) {
-        const y = curveY(s, x);
-        rect(g, x, y, Math.min(4, L - x), bot - y, PAL.stone);
-        rect(g, x, y, Math.min(4, L - x), 2, PAL.peri);
-      }
+      for (let x = GD.x0; x < L; x += 4) rect(g, x, curveY(s, x), Math.min(4, L - x), bot - curveY(s, x), PAL.stone);
       // OVERFIT pit: dark red drop with spikes
       rect(g, L, curveY(s, L) + 6, W - L, bot - curveY(s, L) - 6, '#3A1426');
+      g.globalAlpha = ga;
+      for (let x = GD.x0; x < L; x += 4) {
+        const y = curveY(s, x);
+        if (art) rect(g, x, y + 2, Math.min(4, L - x), 2, PAL.deep);
+        rect(g, x, y, Math.min(4, L - x), 2, PAL.peri);
+      }
       for (let x = L + 4; x < W - 4; x += 10) {
         rect(g, x + 3, bot - 10, 4, 8, PAL.red);
         rect(g, x + 4, bot - 14, 2, 4, PAL.red);
@@ -240,7 +246,7 @@ export default {
 
       draw(g) {
         g.imageSmoothingEnabled = false;
-        drawBackdrop(g, W, H, TOP);
+        if (!drawBg(g, ctx.bg, 0.1)) drawBackdrop(g, W, H, TOP);
         fx.beginWorld(g);
         for (const s of S) drawLane(g, s);
         fx.endWorld(g);

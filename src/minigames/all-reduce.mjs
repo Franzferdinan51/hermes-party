@@ -9,7 +9,7 @@
 // (climb cooldown shrinks). draw() reads state only and never touches ctx.rng.
 import {
   createJuice, JUICE, seatColor, PAL, tools, splitPairs, makeFlow, text, rect, panel, arrow, shadow, tag, keycap,
-  drawBackdrop, drawFloor, drawFlow, seatLabel,
+  drawBackdrop, drawBg, drawFloor, drawFlow, seatLabel,
 } from './lib-new-b/common.mjs';
 
 const PLAY = 29, TOP = 12, WINDOW = 0.25, CLIMB = 0.5, LOCK = 0.5, SUB = 1 / 60;
@@ -190,12 +190,17 @@ export default {
       const cx = tm.cx;
       const sw = tm.swingT > 0 ? Math.round(tm.swingDir * 6 * Math.sin((tm.swingT / 0.35) * Math.PI)) : 0;
       // rack body
+      const ga = g.globalAlpha;
+      if (ctx.bg) g.globalAlpha = ga * 0.72; // C2: translucent rack over the lighthouse art
       rect(g, cx - RACK_W / 2 - 4, BASE_Y - TOP * STEP_H - 10, RACK_W + 8, TOP * STEP_H + 14, PAL.stone2);
+      g.globalAlpha = ga;
       for (let i = 0; i < TOP; i++) {
         const y = BASE_Y - (i + 1) * STEP_H;
         const done = i < tm.step, cur = i === tm.step;
         const off = cur || done ? sw : 0;
+        if (ctx.bg && !cur) g.globalAlpha = ga * 0.75;
         rect(g, cx - RACK_W / 2 + off, y + 2, RACK_W, STEP_H - 3, done ? '#1E3A4A' : cur ? PAL.navy : '#151534');
+        g.globalAlpha = ga;
         rect(g, cx - RACK_W / 2 + 4 + off, y + 6, 26, 4, done ? PAL.green : PAL.dim);
         for (let k = 0; k < 4; k++) {
           const on = done ? (Math.floor(anim * 6 + i + k) % 3) !== 0 : cur && k === 0;
@@ -289,9 +294,11 @@ export default {
       },
       draw(g) {
         g.imageSmoothingEnabled = false;
-        drawBackdrop(g, W, H);
+        if (!drawBg(g, ctx.bg, 0.15)) drawBackdrop(g, W, H);
         fx.beginWorld(g);
+        if (ctx.bg) g.globalAlpha = 0.6;
         drawFloor(g, 0, BASE_Y, W, H - BASE_Y, 32);
+        g.globalAlpha = 1;
         // centre divider: the interconnect
         for (let y = 60; y < BASE_Y; y += 10) rect(g, W / 2 - 1, y, 2, 5, PAL.peri2);
         for (const tm of teams) drawTower(g, tm);

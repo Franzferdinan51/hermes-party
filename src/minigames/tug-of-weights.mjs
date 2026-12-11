@@ -13,7 +13,7 @@
 import { createJuice, JUICE, seatColor } from './lib-fx/juice.mjs';
 import {
   PAL, STEP, COUNT_SEC, makeTicker, keys, resultByScore, rect, text, panel, headTag,
-  drawBackdrop, drawFloor, drawCountdown, label,
+  drawBackdrop, drawBg, drawFloor, drawCountdown, label,
 } from './lib-new-duel/common.mjs';
 
 export const TUG = Object.freeze({
@@ -157,15 +157,16 @@ export default {
 
       draw(g) {
         g.imageSmoothingEnabled = false;
-        drawBackdrop(g, W, H, 128);
-        drawFloor(g, 0, 128, W, H - 128);
+        if (!drawBg(g, ctx.bg, 0.1)) { drawBackdrop(g, W, H, 128); drawFloor(g, 0, 128, W, H - 128); }
         fx.beginWorld(g);
         // win marks (120 px toward each player) and the centre line
         for (const s of S) {
           const mx = CX + s.dir.x * TUG.win, my = CY + s.dir.y * TUG.win * RY;
           const px = -s.dir.y, py = s.dir.x * RY;
+          if (ctx.bg) for (let k = -3; k <= 3; k++) rect(g, mx + px * k * 6 - 3, my + py * k * 6 - 3, 6, 6, PAL.deep);
           for (let k = -3; k <= 3; k++) rect(g, mx + px * k * 6 - 2, my + py * k * 6 - 2, 4, 4, seatColor(s.p));
         }
+        if (ctx.bg) rect(g, CX - 2, CY - 41, 4, 66, PAL.deep);
         rect(g, CX - 1, CY - 40, 2, 64, PAL.peri2);
         const cx = CX + shown.x, cy = CY + shown.y * RY;
         const SZ = n > 2 ? 52 : 72;

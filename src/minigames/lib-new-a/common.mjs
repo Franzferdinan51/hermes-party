@@ -167,6 +167,16 @@ export function drawCountdown(g, flow, hint) {
 // cheap deterministic hash for decoration (never consumes ctx.rng)
 export function hash(i) { let x = (i * 2654435761) >>> 0; x ^= x >>> 13; x = Math.imul(x, 1274126177) >>> 0; return (x >>> 8) / 16777216; }
 
+// C1: the HD-2D backdrop (ctx.bg, 640x360) at (0,0), with an optional navy scrim (alpha `dim`) so play elements
+// read on bright art. Returns false when there is no bg (tests, load failure): the caller draws its procedural
+// backdrop instead. Draw-only: never touches state or rng.
+export function drawBg(g, bg, dim = 0) {
+  if (!bg) return false;
+  g.drawImage(bg, 0, 0, 640, 360);
+  if (dim > 0) { const a = g.globalAlpha; g.globalAlpha = a * dim; rect(g, 0, 0, 640, 360, PAL.deep); g.globalAlpha = a; }
+  return true;
+}
+
 // Night-Olympus backdrop: banded sky, twinkling stars, moon, colonnade, stone ground from `horizon` down.
 export function drawBackdrop(g, t, horizon = 96) {
   const bands = ['#0D0D24', '#101030', '#13133A', '#171744', '#1B1B4E'];

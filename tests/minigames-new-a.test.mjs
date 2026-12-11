@@ -47,6 +47,7 @@ function makeCtx(seed, n, o = {}) {
     sfx: (name) => sfx.push(name), rng: mulberry32(seed), speed: o.speed || 1,
   };
   if (o.juice === false) ctx.juice = false;
+  if (o.bg) ctx.bg = o.bg;
   return { ctx, sfx };
 }
 
@@ -264,6 +265,18 @@ for (const id of IDS) {
       const on = run(mod, s), off = run(mod, s, { juice: false });
       assert.deepEqual(off.res, on.res, `${id}: seed ${s} result depends on juice`);
       assert.equal(off.ticks, on.ticks, `${id}: seed ${s} finish time depends on juice`);
+    }
+  });
+
+  test(`${id}: C1 ctx.bg is drawn and never changes the result over 20 seeds`, () => {
+    const BG = { width: 640, height: 360 };
+    for (let s = 1; s <= 20; s++) {
+      const off = run(mod, s), on = run(mod, s, { bg: BG });
+      assert.deepEqual(on.res, off.res, `${id}: seed ${s} result depends on ctx.bg`);
+      assert.equal(on.ticks, off.ticks, `${id}: seed ${s} finish tick depends on ctx.bg`);
+      assert.deepEqual(on.sfx, off.sfx, `${id}: seed ${s} sfx depend on ctx.bg`);
+      assert.equal(on.drawRng, 0, `${id}: seed ${s} draw() with bg used rng`);
+      assert.ok(on.g.calls.drawImage > off.g.calls.drawImage, `${id}: seed ${s} bg never drawn`);
     }
   });
 

@@ -47,6 +47,7 @@ function run(mod, seed, players, opts = {}) {
     sfx: (n) => sfxLog.push(n), rng: () => { if (inDraw) drawRng++; return base(); }, speed: 1,
   };
   if (opts.juice === false) ctx.juice = false;
+  if (opts.bg) ctx.bg = opts.bg;
   const game = mod.create(ctx);
   const g = fakeG();
   const dt = opts.dt || 1 / 60;
@@ -101,6 +102,18 @@ for (const id of IDS) {
       }
     }
     assert.ok(worst <= mod.durationSec, `${id}: worst ${worst.toFixed(2)} s`);
+  });
+
+  test(`${id}: C1 ctx.bg never changes the result over 20 seeds`, () => {
+    const BG = { width: 640, height: 360 };
+    for (let seed = 1; seed <= 20; seed++) {
+      const mk = () => makePlayers(4, DEF_TEAMS[KIND[id]]);
+      const off = run(mod, seed, mk()), on = run(mod, seed, mk(), { bg: BG });
+      assert.deepEqual(on.res, off.res, `${id}: seed ${seed} result depends on ctx.bg`);
+      assert.equal(on.ticks, off.ticks, `${id}: seed ${seed} finish tick depends on ctx.bg`);
+      assert.deepEqual(on.sfxLog, off.sfxLog, `${id}: seed ${seed} sfx depend on ctx.bg`);
+      assert.equal(on.drawRng, 0, `${id}: seed ${seed} draw() with bg called ctx.rng`);
+    }
   });
 
   test(`${id}: draw on/off/sparse and juice on/off give the same result over 20 seeds; draw uses no rng`, () => {

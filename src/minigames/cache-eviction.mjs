@@ -5,7 +5,7 @@
 // Rules run on the raw sub-step (seeded, juice-independent); the juice kit only changes what is drawn.
 import {
   PAL, JUICE, seatOf, seatColor, makeJuice, createFlow, text, rect, panel, tag, shortName,
-  drawBackdrop, drawTopBar, drawCountdown,
+  drawBackdrop, drawBg, drawTopBar, drawCountdown,
 } from './lib-new-a/common.mjs';
 
 const PLAY = 25;
@@ -289,11 +289,13 @@ export default {
       const warn = t.state === 'warn';
       const u = warn ? Math.min(1, (time - t.t) / WARN) : 0;
       if (warn) { x += Math.round(Math.sin(viewT * 60 + t.c * 3 + t.r) * (1 + 2 * u)); }
+      if (!warn && ctx.bg) g.globalAlpha = 0.62; // C2: safe tiles are a translucent overlay on the HD-2D floor
       rect(g, x + 1, y + TH - DEPTH, TW - 2, DEPTH, warn ? RED.dark : PAL.navy);
       rect(g, x + 1, y + 1, TW - 2, TH - DEPTH, warn ? (Math.floor(viewT * 10) % 2 ? RED.glow : '#C22A48') : PAL.stoneHi);
       rect(g, x + 4, y + 4, TW - 8, TH - DEPTH - 6, warn ? '#FF8A9E' : '#2E2E5C');
       rect(g, x + 4, y + 4, TW - 8, 2, warn ? PAL.white : PAL.peri);
       for (let k = 0; k < 4; k++) rect(g, x + 10 + k * 12, y + TH - DEPTH - 3, 6, 2, warn ? RED.dark : PAL.marbleDark);
+      g.globalAlpha = 1;
       if (warn) {
         rect(g, x + 6, y + TH - DEPTH - 10, Math.round((TW - 12) * (1 - u)), 3, PAL.white);
         text(g, 'EVICT', x + TW / 2, y + 22, { size: 9, align: 'center', color: PAL.white, shadow: 1 });
@@ -319,9 +321,11 @@ export default {
       draw(g) {
         g.imageSmoothingEnabled = false;
         fx.beginWorld(g);
-        drawBackdrop(g, viewT, 360);
+        if (!drawBg(g, ctx.bg, 0.12)) drawBackdrop(g, viewT, 360);
+        if (ctx.bg) g.globalAlpha = 0.6;
         rect(g, FX0 - 4, FY0 - 4, COLS * TW + 8, ROWS * TH + 8, PAL.marbleDark);
         rect(g, FX0 - 4, FY0 + ROWS * TH + 4, COLS * TW + 8, 8, PAL.stone);
+        g.globalAlpha = 1;
         for (const t of tiles) drawTile(g, t);
         const order = [...S].sort((a, b) => a.vy - b.vy || a.i - b.i);
         const ph = flow.st.phase, carding = ph === 'card' || ph === 'done';

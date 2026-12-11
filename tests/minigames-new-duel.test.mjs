@@ -43,7 +43,7 @@ function makeCtx(seed, n, o = {}) {
   const cur = { frame: 0 };
   const sfx = [];
   const ctx = {
-    width: 640, height: 360, players, speed: 1, juice: o.juice,
+    width: 640, height: 360, players, speed: 1, juice: o.juice, bg: o.bg,
     rng: () => { rngCalls++; return base(); },
     sfx: (name) => sfx.push(name),
     input: {
@@ -114,6 +114,17 @@ for (const id of IDS) {
     for (const n of [3, 4]) for (let s = 1; s <= 50; s++) {
       checkResult(mod, run(mod, s, n), `n=${n} seed ${s}`);
       checkResult(mod, run(mod, s, n, { dt: 8 / 60 }), `n=${n} seed ${s} speed 8`);
+    }
+  });
+
+  test(`${id}: C1 ctx.bg is drawn and never changes the result (20 seeds, 2 and 4 seats)`, () => {
+    const BG = { width: 640, height: 360 };
+    for (let s = 1; s <= 20; s++) for (const n of [2, 4]) {
+      const off = run(mod, s, n), on = run(mod, s, n, { bg: BG });
+      assert.deepEqual(on.res, off.res, `seed ${s} n ${n}: result depends on ctx.bg`);
+      assert.equal(on.t, off.t, `seed ${s} n ${n}: finish time depends on ctx.bg`);
+      assert.deepEqual(on.sfx, off.sfx, `seed ${s} n ${n}: sfx depend on ctx.bg`);
+      assert.ok(on.g.calls.drawImage > off.g.calls.drawImage, `seed ${s} n ${n}: bg never drawn`);
     }
   });
 

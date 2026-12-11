@@ -4,7 +4,7 @@
 // Rules run on the raw sub-step (seeded, juice-independent); the juice kit only changes what is drawn.
 import {
   PAL, JUICE, seatColor, makeJuice, createFlow, rankBy, text, rect, panel, tag, shortName,
-  drawBackdrop, drawTopBar, drawCountdown,
+  drawBackdrop, drawBg, drawTopBar, drawCountdown,
 } from './lib-new-a/common.mjs';
 
 const PLAY = 25;
@@ -230,9 +230,15 @@ export default {
       const o = orbAt(w);
       const rum = o && o.state === 'rumble';
       const jx = rum ? Math.round(Math.sin(viewT * 70 + w) * 1.5) : 0;
-      rect(g, wx - 24 + jx, wy - 8, 48, 16, rum ? PAL.text : PAL.marbleDark);
-      rect(g, wx - 22 + jx, wy - 6, 44, 12, rum ? '#B8B8E6' : PAL.marble);
-      rect(g, wx - 17 + jx, wy - 4, 34, 7, PAL.deep);
+      if (ctx.bg && !rum) { // C2: on the HD-2D art the well is a translucent rim with a 2 px dark outline
+        g.globalAlpha = 0.75; rect(g, wx - 26, wy - 10, 52, 20, PAL.deep);
+        g.globalAlpha = 0.7; rect(g, wx - 24, wy - 8, 48, 16, PAL.marble);
+        g.globalAlpha = 0.8; rect(g, wx - 19, wy - 5, 38, 9, PAL.deep); g.globalAlpha = 1;
+      } else {
+        rect(g, wx - 24 + jx, wy - 8, 48, 16, rum ? PAL.text : PAL.marbleDark);
+        rect(g, wx - 22 + jx, wy - 6, 44, 12, rum ? '#B8B8E6' : PAL.marble);
+        rect(g, wx - 17 + jx, wy - 4, 34, 7, PAL.deep);
+      }
       if (rum) {
         const pr = Math.min(1, o.age / RUMBLE);
         g.globalAlpha = 0.25 + 0.35 * pr; rect(g, wx - 10, wy - 46, 20, 40, PAL.text); g.globalAlpha = 1;
@@ -314,7 +320,7 @@ export default {
       draw(g) {
         g.imageSmoothingEnabled = false;
         fx.beginWorld(g);
-        drawBackdrop(g, viewT, 104);
+        if (!drawBg(g, ctx.bg, 0.22)) drawBackdrop(g, viewT, 104);
         for (let w = 0; w < COLS * ROWS; w++) drawWell(g, w);
         for (const o of orbs) drawOrb(g, o);
         const order = [...S].sort((a, b) => a.vy - b.vy || a.i - b.i);

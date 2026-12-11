@@ -7,7 +7,7 @@
 // x1.25 (a rule: shorter escape window in round 4). draw() reads state only and never touches ctx.rng.
 import {
   createJuice, JUICE, seatColor, PAL, tools, splitSolo, makeFlow, text, rect, panel, shadow, tag, keycap,
-  drawBackdrop, drawFlow, seatLabel,
+  drawBackdrop, drawBg, drawFlow, seatLabel,
 } from './lib-new-b/common.mjs';
 
 const PLAY = 20, ROUNDS = 4, ROUND = 5;
@@ -233,12 +233,19 @@ export default {
         rect(g, x0, y - 10, W - x0, 16, PAL.red);
         g.globalAlpha = a;
       }
+      if (ctx.bg) { const a = g.globalAlpha; g.globalAlpha = a * 0.6; rect(g, x0, y - 6, W - x0, 14, PAL.deep); g.globalAlpha = a; }
       for (let x = x0; x < W; x += 14) rect(g, x, y - 3, 5, 8, '#3A3A6E');
       rect(g, x0, y - 2, W - x0, 2, PAL.marbleD);
       rect(g, x0, y + 3, W - x0, 2, PAL.marbleD);
     }
 
     function drawRails(g) {
+      if (ctx.bg) { // C2: dark translucent rail beds under the trunk and the fork
+        const a = g.globalAlpha; g.globalAlpha = a * 0.6;
+        rect(g, 0, TRUNK_Y - 6, FORK_X0, 14, PAL.deep);
+        for (let b = 0; b < 3; b++) for (let i = 0; i <= 13; i++) rect(g, FORK_X0 + i * 4, TRUNK_Y + (BR_Y[b] - TRUNK_Y) * (i / 13) - 6, 4, 14, PAL.deep);
+        g.globalAlpha = a;
+      }
       for (let x = 0; x < FORK_X0; x += 14) rect(g, x, TRUNK_Y - 3, 5, 8, '#3A3A6E');
       rect(g, 0, TRUNK_Y - 2, FORK_X0, 2, PAL.marbleD);
       rect(g, 0, TRUNK_Y + 3, FORK_X0, 2, PAL.marbleD);
@@ -389,9 +396,11 @@ export default {
       },
       draw(g) {
         g.imageSmoothingEnabled = false;
-        drawBackdrop(g, W, H);
+        if (!drawBg(g, ctx.bg, 0.2)) drawBackdrop(g, W, H);
         fx.beginWorld(g);
+        if (ctx.bg) g.globalAlpha = 0.6;
         rect(g, 0, 300, W, H - 300, PAL.stone);
+        g.globalAlpha = 1;
         rect(g, 0, 300, W, 2, PAL.peri2);
         drawRails(g);
         drawRunners(g);

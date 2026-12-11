@@ -154,6 +154,16 @@ export function tag(g, p, x, y, extra, color) {
   text(g, lbl, x, y - 5, { size: 8, color: PAL.deep, shadow: false });
 }
 
+// C1: the HD-2D backdrop (ctx.bg, 640x360) at (0,0), with an optional navy scrim (alpha `dim`) so play elements
+// read on bright art. Returns false when there is no bg (tests, load failure): the caller draws its procedural
+// backdrop instead. Draw-only: never touches state or rng.
+export function drawBg(g, bg, dim = 0) {
+  if (!bg) return false;
+  g.drawImage(bg, 0, 0, 640, 360);
+  if (dim > 0) { const a = g.globalAlpha; g.globalAlpha = a * dim; rect(g, 0, 0, 640, 360, PAL.deep); g.globalAlpha = a; }
+  return true;
+}
+
 // Night sky, distant temple columns.
 export function drawBackdrop(g, W, H) {
   rect(g, 0, 0, W, H, PAL.bg);
