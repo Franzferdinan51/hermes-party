@@ -1,10 +1,13 @@
 /** Deterministic Mario Party DS rules for a data-driven Hermes Party board. */
 
+import {EVENT_GAMES} from './boards/olympus.mjs'
+
 export const STARTING_COINS = 10
 export const STAR_PRICE = 20
 export const COIN_CAP = 999
 export const ITEM_CAP = 3
-export const ITEMS = ['double-dice', 'triple-dice', 'golden-pipe']
+export const ITEMS = ['double-dice', 'triple-dice', 'steal-item', 'trap-hex', 'golden-pipe']
+export const SHOP_PRICES = {'double-dice': 5, 'triple-dice': 10, 'steal-item': 7, 'trap-hex': 6, 'golden-pipe': 15}
 export const SPACE_TYPES = ['start', 'blue', 'red', 'star', 'item', 'friend', 'duel', 'event']
 export const DUEL_STAKES = [5, 10]
 export const FRIEND_BONUS = 5
@@ -12,7 +15,8 @@ export const MINIGAME_REWARD = 10
 
 const DEFAULT_PLAYERS = ['p1', 'p2', 'p3', 'p4']
 const DICE_COUNT = {'double-dice': 2, 'triple-dice': 3}
-const ITEM_WEIGHTS = [['double-dice', 5], ['triple-dice', 3], ['golden-pipe', 2]]
+const ITEM_WEIGHTS = [['double-dice', 5], ['triple-dice', 3], ['steal-item', 2], ['trap-hex', 3], ['golden-pipe', 2]]
+const SHOP_MIN = Math.min(...Object.values(SHOP_PRICES))
 const BLUE_ISH = new Set(['blue', 'star', 'item', 'start'])
 const GREEN_ISH = new Set(['friend', 'duel', 'event'])
 
@@ -182,6 +186,19 @@ function readBoard(board) {
       requireRule(space.event !== undefined || events.length > 0, `Event space ${space.id} has no encounter`)
     }
   }
+  // A cycle entirely made of shops could keep a roll moving forever without spending a step.
+  const visiting = new Set()
+  const checked = new Set()
+  function checkShops(space) {
+    if (!space.shop || checked.has(space.id)) return
+    requireRule(!visiting.has(space.id), 'Zero-step shop cycle')
+    visiting.add(space.id)
+    for (const edge of space.next) checkShops(spaces.get(edge.to))
+    visiting.delete(space.id)
+    checked.add(space.id)
+  }
+  for (const space of spaces.values()) checkShops(space)
+
   const predecessors = new Map([...spaces.keys()].map(id => [id, []]))
   for (const space of spaces.values()) {
     for (const edge of space.next) predecessors.get(edge.to).push({from: space.id, cost: edge.cost})
@@ -196,6 +213,7 @@ export class BoardGame {
   #spaces
   #predecessors
   #events
+  #eventGames
   #starSpots
   #players
   #rounds
@@ -209,6 +227,9 @@ export class BoardGame {
   #star
   #starDistance = new Map()
   #encounter = null
+  #stock = []
+  #start
+  #traps = new Map()
   #armedItem = null
   #usedItem = false
   #pending = null
@@ -228,7 +249,11 @@ export class BoardGame {
     this.#spaces = spaces
     this.#predecessors = predecessors
     this.#events = events
+    this.#eventGames = source.eventGames ?? EVENT_GAMES
+    requireRule(Array.isArray(this.#eventGames) && this.#eventGames.length && this.#eventGames.every(isId),
+      'A board needs valid event games')
     this.#starSpots = source.starSpots
+    this.#start = source.start
     this.#seed = seed >>> 0
     const startingSpace = start === undefined ? source.start : start
     requireRule(this.#spaces.has(startingSpace), `Unknown starting space: ${startingSpace}`)
@@ -283,11 +308,12 @@ export class BoardGame {
       players: this.#players,
       remaining: this.#remaining,
       star: this.#star,
+      traps: Object.fromEntries(this.#traps),
       starDistance: this.#starDistance.get(player.space) ?? null,
       options: this.#options().map(({edge, effect, ...option}) => option),
-      usableItems: this.#phase === 'roll' && !this.#usedItem ? [...new Set(player.items)] : [],
+      usableItems: this.#phase === 'roll' && !this.#usedItem ? this.#usableItems() : [],
       encounter: encounter ? {id: encounter.id, title: encounter.title, lines: encounter.lines,
-        space: player.space} : null,
+        space: player.space, game: encounter.game, gameSeed: encounter.gameSeed} : null,
       dice: this.#dice,
       armedItem: this.#armedItem,
       pending: this.#pending,
@@ -315,20 +341,38 @@ export class BoardGame {
       case 'use-item': {
         const item = action.item
         requireRule(this.#phase === 'roll' && !this.#usedItem, 'You cannot use an item now')
-        requireRule(ITEMS.includes(item) && this.#player.items.includes(item), 'Item is not available')
+        requireRule(this.#usableItems().includes(item), 'Item is not available')
         accepted = {type: 'use-item', item}
         this.#useItem(item, events)
         break
       }
+      case 'shop-buy':
       case 'choose': {
-        const option = this.#options().find(candidate => candidate.id === action.option)
+        const buy = action.type === 'shop-buy'
+        if (buy) requireRule(this.#phase === 'shop' && this.#stock.includes(action.item), 'Invalid shop purchase')
+        const id = buy ? action.item : action.option
+        const option = this.#options().find(candidate => candidate.id === id)
         requireRule(option && option.enabled, 'Choice is unavailable')
-        accepted = {type: 'choose', option: option.id}
+        accepted = buy ? {type: 'shop-buy', item: id} : {type: 'choose', option: id}
         if (this.#phase === 'duel') {
           requireRule(DUEL_STAKES.includes(action.stake), `A duel stake must be one of ${DUEL_STAKES}`)
           accepted.stake = action.stake
         }
         this.#choose(option, accepted, events)
+        break
+      }
+      case 'event-result': {
+        requireRule(this.#phase === 'event', 'No event is waiting for a result')
+        const {coinsDelta = 0, item, warpTo, label} = action
+        requireRule(Number.isInteger(coinsDelta), 'An event needs an integer coin delta')
+        requireRule(item == null || item === 'random' || ITEMS.includes(item), 'Unknown event item')
+        requireRule(warpTo == null || this.#spaces.has(warpTo), 'Unknown event warp destination')
+        requireRule(label == null || typeof label === 'string', 'Invalid event label')
+        accepted = {type: 'event-result', coinsDelta: Math.max(-15, Math.min(25, coinsDelta))}
+        if (item != null) accepted.item = item
+        if (warpTo != null) accepted.warpTo = warpTo
+        if (label != null) accepted.label = label
+        this.#eventResult(accepted, events)
         break
       }
       case 'duel-result': {
@@ -372,16 +416,46 @@ export class BoardGame {
 
   #setStar(id) {
     this.#star = id
-    this.#starDistance = new Map([[id, 0]])
-    const queue = [id]
+    this.#starDistance = this.#distances(id, {reverse: true})
+  }
+
+  // 0–1 BFS: entering a shop is free even when measuring a route backwards from the star.
+  #distances(origin, {reverse = false, limit = Infinity} = {}) {
+    const distances = new Map([[origin, 0]])
+    const queue = [origin]
     while (queue.length) {
       const at = queue.shift()
-      for (const {from} of this.#predecessors.get(at)) {
-        if (this.#starDistance.has(from)) continue
-        this.#starDistance.set(from, this.#starDistance.get(at) + 1)
-        queue.push(from)
+      const edges = reverse ? this.#predecessors.get(at) : this.#spaces.get(at).next
+      for (const edge of edges) {
+        const next = reverse ? edge.from : edge.to
+        const step = this.#spaces.get(reverse ? at : next).shop ? 0 : 1
+        const distance = distances.get(at) + step
+        if (distance > limit || distance >= (distances.get(next) ?? Infinity)) continue
+        distances.set(next, distance)
+        if (step) queue.push(next)
+        else queue.unshift(next)
       }
     }
+    return distances
+  }
+
+  #trapOptions() {
+    const options = []
+    for (const [id, steps] of this.#distances(this.#player.space, {limit: 3})) {
+      const space = this.#spaces.get(id)
+      if (space.shop || id === this.#start || space.type === 'start' || space.type === 'star' ||
+          this.#starSpots.includes(id) || this.#traps.has(id)) continue
+      options.push({id, label: id, steps, cost: 0, enabled: true})
+    }
+    return options
+  }
+
+  #usableItems() {
+    return [...new Set(this.#player.items)].filter(item => {
+      if (item === 'steal-item') return this.#others().some(p => p.items.length)
+      if (item === 'trap-hex') return this.#trapOptions().length > 0
+      return true
+    })
   }
 
   #useItem(item, events) {
@@ -393,6 +467,8 @@ export class BoardGame {
       const to = this.#predecessors.get(this.#star).find(edge => edge.cost === 0).from
       events.push({type: 'warp', player: player.id, from: player.space, to, reason: 'golden-pipe'})
       player.space = to
+    } else if (item === 'steal-item' || item === 'trap-hex') {
+      this.#phase = item === 'steal-item' ? 'steal-item' : 'trap-place'
     } else {
       this.#armedItem = item
     }
@@ -420,6 +496,17 @@ export class BoardGame {
           id: edge.to, label: edge.label, cost: edge.cost, enabled: edge.cost <= coins,
           starDistance: this.#starDistance.get(edge.to) ?? null, edge,
         }))
+      case 'trap-place': {
+        // Rivals who could land here on their next single die, not merely pass through.
+        const routes = this.#others().map(p => this.#distances(p.space, {limit: 10}))
+        return this.#trapOptions().map(option => ({...option,
+          rivalsInRange: routes.filter(route => route.get(option.id) > 0).length}))
+      }
+      case 'steal-item':
+        return this.#others().filter(p => p.items.length).map(p => ({id: p.id, label: p.id, cost: 0, enabled: true}))
+      case 'shop':
+        return [...this.#stock.map(item => ({id: item, label: item, item, cost: SHOP_PRICES[item],
+          enabled: coins >= SHOP_PRICES[item]})), {id: 'leave', label: 'Leave', cost: 0, enabled: true}]
       case 'star':
         return [
           {id: 'buy', label: 'Buy star', cost: STAR_PRICE, enabled: coins >= STAR_PRICE},
@@ -446,8 +533,29 @@ export class BoardGame {
     const player = this.#player
     switch (this.#phase) {
       case 'branch':
-        this.#takeEdge(option.edge, events)
-        if (!this.#offerStar(events)) this.#advance(events)
+        if (!this.#takeEdge(option.edge, events)) this.#advance(events)
+        return
+      case 'trap-place':
+        this.#traps.set(option.id, player.id)
+        events.push({type: 'trap-place', player: player.id, space: option.id})
+        this.#phase = 'roll'
+        return
+      case 'steal-item': {
+        const target = this.#players.find(p => p.id === option.id)
+        const [item] = target.items.splice(this.#randomInt(target.items.length), 1)
+        player.items.push(item) // The glove freed one slot.
+        events.push({type: 'steal-item', player: player.id, target: target.id, item})
+        this.#phase = 'roll'
+        return
+      }
+      case 'shop':
+        if (option.id !== 'leave') {
+          this.#changeCoins(player, -option.cost, 'shop', events)
+          this.#giveItem(player, option.item, events)
+          events.push({type: 'shop-buy', player: player.id, space: player.space, item: option.item, cost: option.cost})
+        }
+        this.#stock = []
+        this.#advance(events)
         return
       case 'star':
         if (option.id === 'buy') this.#buyStar(events)
@@ -479,6 +587,16 @@ export class BoardGame {
     }
   }
 
+  #eventResult({coinsDelta, item, warpTo, label}, events) {
+    const {id, game} = this.#encounter
+    this.#encounter = null
+    this.#phase = 'end'
+    if (coinsDelta) this.#changeCoins(this.#player, coinsDelta, 'event', events)
+    if (item) this.#giveItem(this.#player, item === 'random' ? this.#drawItem() : item, events)
+    if (warpTo) this.#applyEffects({type: 'warp', to: warpTo}, events)
+    events.push({type: 'event-resolved', player: this.#player.id, id, game, label: label ?? ''})
+  }
+
   #duelResult(winnerId, events) {
     const {player, rival, stake} = this.#pending
     this.#pending = null
@@ -504,21 +622,30 @@ export class BoardGame {
           options: this.#options().map(({edge, ...option}) => option)})
         return
       }
-      this.#takeEdge(space.next[0], events)
-      if (this.#offerStar(events)) return
+      if (this.#takeEdge(space.next[0], events)) return
     }
     this.#land(events)
   }
 
+  // Returns true if movement paused for an offer, including on an edge chosen at a fork.
   #takeEdge(edge, events) {
-    const from = this.#player.space
-    if (edge.cost) this.#changeCoins(this.#player, -edge.cost, 'branch', events)
-    this.#player.space = edge.to
-    this.#remaining -= 1
-    events.push({type: 'move', player: this.#player.id, from, to: edge.to, remaining: this.#remaining})
-  }
+    const player = this.#player
+    const from = player.space
+    if (edge.cost) this.#changeCoins(player, -edge.cost, 'branch', events)
+    player.space = edge.to
+    const shop = this.#spaces.get(edge.to).shop
+    if (!shop) this.#remaining -= 1
+    events.push({type: 'move', player: player.id, from, to: edge.to, remaining: this.#remaining})
+    if (shop && player.coins >= SHOP_MIN && player.items.length < ITEM_CAP) {
+      const pool = [...ITEMS]
+      this.#stock = Array.from({length: 3}, () => pool.splice(this.#randomInt(pool.length), 1)[0])
+      // Even the poorest eligible visitor gets a real choice.
+      if (this.#stock.every(item => SHOP_PRICES[item] > player.coins)) this.#stock[0] = 'double-dice'
+      this.#phase = 'shop'
+      events.push({type: 'shop-offer', player: player.id, space: edge.to, options: this.#options()})
+      return true
+    }
 
-  #offerStar(events) {
     if (this.#player.space !== this.#star) return false
     this.#phase = 'star'
     events.push({type: 'star-offer', player: this.#player.id, space: this.#star, cost: STAR_PRICE,
@@ -542,6 +669,15 @@ export class BoardGame {
     player.lastSpace = kind
     this.#phase = 'end'
     events.push({type: 'land', player: player.id, space: space.id, kind, base: space.type})
+    const owner = this.#traps.get(space.id)
+    if (owner && owner !== player.id) {
+      this.#traps.delete(space.id)
+      const recipient = this.#players.find(p => p.id === owner)
+      const amount = Math.min(5, player.coins, COIN_CAP - recipient.coins)
+      events.push({type: 'trap-trigger', player: player.id, owner, space: space.id, amount})
+      this.#changeCoins(player, -amount, 'trap', events)
+      this.#changeCoins(recipient, amount, 'trap', events)
+    }
     const multiplier = this.#frenzy ? 2 : 1
     switch (kind) {
       case 'blue':
@@ -568,9 +704,11 @@ export class BoardGame {
       case 'event': {
         player.stats.happenings += 1
         const encounter = space.event ?? this.#events[this.#randomInt(this.#events.length)]
+        const game = this.#eventGames[this.#randomInt(this.#eventGames.length)]
+        const gameSeed = this.#randomInt(2 ** 32)
         this.#phase = 'event'
-        this.#encounter = encounter
-        events.push({type: 'encounter', player: player.id, id: encounter.id, title: encounter.title,
+        this.#encounter = {...encounter, game, gameSeed}
+        events.push({type: 'encounter', player: player.id, id: encounter.id, title: encounter.title, game, gameSeed,
           lines: structuredClone(encounter.lines), space: space.id,
           options: this.#options().map(({effect, ...option}) => option)})
         break

@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {BoardGame} from '../src/engine/engine.mjs'
+import {BoardGame, SHOP_PRICES as prices} from '../src/engine/engine.mjs'
 import {chooseAction, randomMinigameResult, seededRng} from '../src/engine/cpu.mjs'
-import {OLYMPUS} from '../src/engine/boards/olympus.mjs'
+import {EVENT_GAMES, OLYMPUS} from '../src/engine/boards/olympus.mjs'
 
 const PLAYERS = ['teknium1', 'jquesnelle', 'notwitcheer', 'dmayhem93']
 
 /** Play a full game: CPU decides every board action, random legal minigame and duel results. */
-function playCpuGame(seed, players = PLAYERS) {
+function playCpuGame(seed, players = PLAYERS, playEvents = false) {
   const game = new BoardGame(OLYMPUS, {seed, players})
   const rng = seededRng(seed * 7919 + 1)
   const log = []
@@ -16,7 +16,12 @@ function playCpuGame(seed, players = PLAYERS) {
     assert.ok(steps < 5000, `seed ${seed}: game did not finish`)
     const state = game.state
     let action = chooseAction(state, rng)
-    if (state.phase === 'minigame') {
+    if (playEvents && state.phase === 'event') {
+      // Simulate a relayed result rather than deciding via legacy dialogue.
+      const prize = seededRng(state.encounter.gameSeed)()
+      action = {type: 'event-result', coinsDelta: prize < 0.5 ? -3 : 8, label: state.encounter.game}
+      if (prize > 0.8) action.item = 'random'
+    } else if (state.phase === 'minigame') {
       minigames.push({round: state.round, kind: state.pending.kind})
       action = randomMinigameResult(state.pending, state.order, rng)
     } else if (state.phase === 'duel-result') {
@@ -105,6 +110,73 @@ test('replay: same board + setup + action trace -> identical events', () => {
     for (const entry of game.trace) assert.deepEqual(replay.dispatch(entry.action), entry.events)
     assert.deepEqual(replay.state, game.state)
   }
+})
+
+test('CPU reserves the star price, buys a useful pipe and refuses a final-turn purchase', () => {
+  const stock = ['golden-pipe', 'double-dice', 'trap-hex', 'leave']
+  const state = {phase: 'shop', round: 4, rounds: 10, active: 'p1', starDistance: 3,
+    players: [{id: 'p1', coins: 24, items: []}, {id: 'p2', items: []}],
+    options: stock.map(id => ({id, cost: prices[id] ?? 0, enabled: true}))}
+  assert.deepEqual(chooseAction(state), {type: 'choose', option: 'leave'})
+  state.starDistance = 19
+  state.players[0].coins = 35
+  assert.deepEqual(chooseAction(state), {type: 'choose', option: 'golden-pipe'})
+  assert.deepEqual(chooseAction({...state, round: 10}), {type: 'choose', option: 'leave'})
+})
+
+test('CPU steals the most valuable bag and targets a trap where more rivals can land', () => {
+  const game = new BoardGame(OLYMPUS, {players: ['p1', 'p2', 'p3'], items: {
+    p1: ['steal-item', 'double-dice'], p2: ['double-dice'], p3: ['golden-pipe']}})
+  const use = chooseAction(game.state)
+  assert.deepEqual(use, {type: 'use-item', item: 'steal-item'})
+  game.dispatch(use)
+  assert.deepEqual(chooseAction(game.state), {type: 'choose', option: 'p3'})
+  const trap = new BoardGame(OLYMPUS, {players: ['p1', 'p2', 'p3'], items: {p1: ['trap-hex']},
+    starts: {p1: 'L3', p2: 'L4', p3: 'L5'}})
+  assert.deepEqual(chooseAction(trap.state), {type: 'use-item', item: 'trap-hex'})
+  trap.dispatch(chooseAction(trap.state))
+  assert.deepEqual(chooseAction(trap.state), {type: 'choose', option: 'L6'})
+})
+
+test('50 seeded CPU games: same decisions, trace and final state, including relayed event results', () => {
+  const seen = new Set()
+  const games = new Set()
+  for (let seed = 1; seed <= 50; seed += 1) {
+    const {game, log} = playCpuGame(seed, PLAYERS, true)
+    const repeat = playCpuGame(seed, PLAYERS, true).game
+    const replay = new BoardGame(OLYMPUS, {seed, players: PLAYERS})
+    const trace = game.trace
+    assert.deepEqual(repeat.trace, trace, `CPU divergence: ${seed}`)
+    assert.deepEqual(repeat.state, game.state)
+    for (const {action, events} of trace) assert.deepEqual(replay.dispatch(action), events, `replay: ${seed}`)
+    assert.deepEqual(replay.state, game.state)
+    let rolls = [], lands = [], rounds = 0
+    for (const event of log) {
+      seen.add(event.type)
+      if (event.type === 'encounter') games.add(event.game)
+      if (event.type === 'roll') rolls.push(event.player)
+      if (event.type === 'land') lands.push(event.player)
+      if (event.type === 'minigame') {
+        assert.deepEqual(rolls, PLAYERS)
+        assert.deepEqual(lands, PLAYERS)
+        assert.equal(event.round, ++rounds)
+        rolls = []
+        lands = []
+      }
+    }
+    assert.equal(rounds, 10)
+    assert.equal(game.state.phase, 'results')
+  }
+  assert.deepEqual(games, new Set(EVENT_GAMES))
+  for (const type of ['shop-buy', 'steal-item', 'trap-place', 'trap-trigger', 'event-resolved']) {
+    assert.ok(seen.has(type), `missing simulated event: ${type}`)
+  }
+})
+
+test('CPU simulation defaults are deterministic without an injected random stream', () => {
+  const pending = {kind: '4way', teams: null}
+  const expected = randomMinigameResult(pending, PLAYERS, seededRng(1))
+  for (let n = 0; n < 10; n += 1) assert.deepEqual(randomMinigameResult(pending, PLAYERS), expected)
 })
 
 test('chooseAction is pure and only returns legal actions', () => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {BoardGame, ITEMS, STAR_PRICE, battlePayout, bonusStars, effectiveType, pickMinigame, rankStandings,
+import {BoardGame, ITEMS, SHOP_PRICES, STAR_PRICE, battlePayout, bonusStars, effectiveType, pickMinigame, rankStandings,
   spaceColor}
   from '../src/engine/engine.mjs'
 import {OLYMPUS, BOARD_ART, GEOMETRY, EVENT_GAMES} from '../src/engine/boards/olympus.mjs'
@@ -39,7 +39,7 @@ test('blue +3, red -3 (floored at 0), start does nothing', () => {
   assert.equal(playerOf(start, 'p1').lastSpace, 'start')
 })
 
-test('item space gives one of the three items, capped at 3 held', () => {
+test('item space gives a valid item, capped at 3 held', () => {
   const game = new BoardGame(loop({fill: 'item'}), {players: ['p1'], star: 'S'})
   const events = game.dispatch(ROLL)
   const got = events.find(e => e.type === 'item')
@@ -51,6 +51,177 @@ test('item space gives one of the three items, capped at 3 held', () => {
   full.dispatch({type: 'use-item', item: 'double-dice'})
   full.dispatch(ROLL)
   assert.equal(playerOf(full, 'p1').items.length, 3)
+})
+
+test('shop: three distinct seeded items at fixed prices, buy one without spending a step', () => {
+  const prices = {'double-dice': 5, 'triple-dice': 10, 'steal-item': 7, 'trap-hex': 6, 'golden-pipe': 15}
+  assert.deepEqual(ITEMS, Object.keys(prices))
+  assert.deepEqual(SHOP_PRICES, prices)
+  const board = loop({fill: 'start'})
+  board.spaces[1].shop = true
+  const seen = new Set()
+  for (let seed = 1; seed <= 25; seed += 1) {
+    const setup = {players: ['p1'], seed, star: 'S', coins: {p1: 30}}
+    const game = new BoardGame(board, setup)
+    const copy = new BoardGame(board, setup)
+    const roll = game.dispatch(ROLL)
+    assert.deepEqual(copy.dispatch(ROLL), roll)
+    const {phase, options, remaining} = game.state
+    assert.equal(phase, 'shop')
+    assert.equal(remaining, roll[0].total)
+    assert.deepEqual(copy.state.options, options)
+    assert.equal(options.length, 4)
+    assert.equal(options.at(-1).id, 'leave')
+    const stock = options.slice(0, 3)
+    assert.equal(new Set(stock.map(o => o.id)).size, 3)
+    for (const o of stock) {
+      assert.ok(o.enabled && ITEMS.includes(o.id))
+      assert.equal(o.cost, prices[o.id])
+      seen.add(o.id)
+    }
+    const item = stock[0].id
+    assert.throws(() => game.dispatch(choose(ITEMS.find(i => !stock.some(o => o.id === i)))), /unavailable/)
+    const events = game.dispatch(choose(item))
+    assert.deepEqual(events.find(e => e.type === 'shop-buy'),
+      {type: 'shop-buy', player: 'p1', space: 'p1', item, cost: prices[item]})
+    assert.deepEqual(copy.dispatch({type: 'shop-buy', item}), events)
+    assert.deepEqual(playerOf(game, 'p1').items, [item])
+    assert.equal(coinsOf(game, 'p1'), 30 - prices[item])
+    assert.equal(playerOf(game, 'p1').space, `p${remaining + 1}`)
+    assert.equal(game.state.phase, 'end')
+    assert.throws(() => game.dispatch({type: 'shop-buy', item}), /shop/)
+  }
+  assert.deepEqual(seen, new Set(ITEMS))
+})
+
+test('shop: fork entry, leave, unaffordable choices, poor or full players pass through', () => {
+  const board = loop({fill: 'start', next: {0: ['p1', 'p9']}})
+  board.spaces[1].shop = true
+  for (const [coins, items, offer] of [[5, [], true], [4, [], false], [25, Array(3).fill('double-dice'), false]]) {
+    const game = new BoardGame(board, {players: ['p1'], star: 'S', coins: {p1: coins}, items: {p1: items}})
+    const [roll] = game.dispatch(ROLL)
+    game.dispatch(choose('p1'))
+    if (offer) {
+      assert.equal(game.state.phase, 'shop')
+      assert.equal(game.state.remaining, roll.total)
+      const disabled = game.state.options.find(o => !o.enabled)
+      assert.ok(disabled.cost > coins)
+      assert.throws(() => game.dispatch(choose(disabled.id)), /unavailable/)
+      game.dispatch(choose('leave'))
+    }
+    assert.equal(game.state.phase, 'end')
+    assert.equal(playerOf(game, 'p1').space, `p${roll.total + 1}`)
+    assert.equal(coinsOf(game, 'p1'), coins)
+    assert.deepEqual(playerOf(game, 'p1').items, items)
+  }
+})
+
+const use = item => ({type: 'use-item', item})
+
+test('steal-item: empty rivals are not targets and the glove is not wasted', () => {
+  for (const players of [['p1'], ['p1', 'p2']]) {
+    const game = new BoardGame(loop(), {players, items: {p1: ['steal-item']}})
+    const before = game.state
+    assert.ok(!before.usableItems.includes('steal-item'))
+    assert.throws(() => game.dispatch(use('steal-item')), /not available/)
+    assert.deepEqual(game.state, before)
+    assert.deepEqual(game.trace, [])
+  }
+})
+
+test('steal-item: seeded transfer into a full bag after using the glove, then roll only', () => {
+  const bag = ['golden-pipe', 'triple-dice', 'trap-hex']
+  const stolen = new Set()
+  for (const seed of [1, 1000, 1700]) {
+    const setup = {seed, players: ['p1', 'p2', 'p3'], star: 'S',
+      items: {p1: ['double-dice', 'steal-item', 'double-dice'], p3: bag}}
+    const game = new BoardGame(loop(), setup)
+    const replay = new BoardGame(loop(), setup)
+    assert.deepEqual(game.dispatch(use('steal-item')), replay.dispatch(use('steal-item')))
+    assert.equal(game.state.phase, 'steal-item')
+    assert.deepEqual(game.state.options.map(o => o.id), ['p3'])
+    assert.throws(() => game.dispatch(choose('p2')), /unavailable/)
+    assert.throws(() => game.dispatch(ROLL), /roll phase/)
+    const events = game.dispatch(choose('p3'))
+    assert.deepEqual(events, replay.dispatch(choose('p3')))
+    const item = playerOf(game, 'p1').items[2]
+    stolen.add(item)
+    assert.deepEqual(events.find(e => e.type === 'steal-item'), {type: 'steal-item', player: 'p1', target: 'p3', item})
+    assert.deepEqual(playerOf(game, 'p3').items, bag.filter(i => i !== item))
+    assert.equal(game.state.phase, 'roll')
+    assert.deepEqual(game.state.usableItems, [])
+    assert.throws(() => game.dispatch(use(item)), /cannot use/)
+    assert.equal(game.dispatch(ROLL)[0].values.length, 1)
+  }
+  assert.deepEqual(stolen, new Set(bag))
+})
+
+test('trap-hex: current space and every fork up to three steps, excluding start, stars and shops', () => {
+  const board = loop({types: {2: 'star'}, starSpots: ['p2', 'S'], next: {1: ['p2', {to: 'p6', cost: 5}]}})
+  board.spaces[6].shop = true
+  const game = new BoardGame(board, {star: 'S', items: {p1: ['trap-hex']}})
+  game.dispatch(use('trap-hex'))
+  assert.equal(game.state.phase, 'trap-place')
+  assert.deepEqual(new Map(game.state.options.map(o => [o.id, o.steps])), new Map([['p1', 1], ['p3', 3], ['p7', 2], ['p8', 3]]))
+  for (const id of ['p0', 'p2', 'p4', 'p6', 'p9']) assert.throws(() => game.dispatch(choose(id)), /unavailable/)
+  const events = game.dispatch(choose('p7'))
+  assert.deepEqual(events, [{type: 'trap-place', player: 'p1', space: 'p7'}])
+  assert.deepEqual(game.state.traps, {p7: 'p1'})
+  assert.equal(game.state.phase, 'roll')
+  assert.deepEqual(game.state.usableItems, [])
+  const blocked = new BoardGame(loop({fill: 'star'}), {items: {p1: ['trap-hex']}})
+  assert.deepEqual(blocked.state.usableItems, [])
+  assert.throws(() => blocked.dispatch(use('trap-hex')), /not available/)
+})
+
+test('trap-hex: land only, owner immune, no stacking, one capped transfer before tile payout', () => {
+  for (const [balance, amount] of [[12, 5], [2, 2], [0, 0]]) {
+    // Seed 1 rolls 3, 4, 6, 8. Owner stops on p3; p2 passes it; p3 and p4 both land on it.
+    const game = new BoardGame(loop(), {seed: 1, star: 'S', starts: {p3: 'p9', p4: 'p7'},
+      coins: {p3: balance}, items: {p1: ['trap-hex'], p2: ['trap-hex']}})
+    game.dispatch(use('trap-hex'))
+    game.dispatch(choose('p3'))
+    assert.equal(game.dispatch(ROLL).find(e => e.type === 'land').space, 'p3')
+    game.dispatch(END)
+    game.dispatch(use('trap-hex'))
+    assert.ok(!game.state.options.some(o => o.id === 'p3'))
+    game.dispatch(choose('p1'))
+    game.dispatch(ROLL)
+    game.dispatch(END)
+    const snapshot = game.state
+    assert.deepEqual(snapshot.traps, {p3: 'p1', p1: 'p2'})
+    delete snapshot.traps.p3
+    const events = game.dispatch(ROLL)
+    assert.deepEqual(events.find(e => e.type === 'trap-trigger'),
+      {type: 'trap-trigger', player: 'p3', owner: 'p1', space: 'p3', amount})
+    assert.deepEqual(game.state.traps, {p1: 'p2'})
+    assert.equal(coinsOf(game, 'p1'), 13 + amount)
+    assert.equal(coinsOf(game, 'p3'), balance - amount + 3)
+    game.dispatch(END)
+    assert.ok(!game.dispatch(ROLL).some(e => e.type === 'trap-trigger'))
+  }
+})
+
+test('trap-hex: current space is selectable, including when another player stands there', () => {
+  const game = new BoardGame(loop(), {start: 'p5', items: {p1: ['trap-hex']}})
+  game.dispatch(use('trap-hex'))
+  assert.deepEqual(game.state.options.map(o => o.id), ['p5', 'p6', 'p7', 'p8'])
+  game.dispatch(choose('p5'))
+  assert.deepEqual(game.state.traps, {p5: 'p1'})
+  assert.equal(coinsOf(game, 'p2'), 10)
+})
+
+test('shop: zero-step paths count correctly for star distance and must lead to a real space', () => {
+  const board = loop({types: {3: 'star'}, starSpots: ['p3']})
+  board.spaces[1].shop = board.spaces[2].shop = true
+  const game = new BoardGame(board, {players: ['p1'], star: 'p3'})
+  assert.equal(game.state.starDistance, 1)
+  game.dispatch(ROLL)
+  game.dispatch(choose('leave'))
+  game.dispatch(choose('leave'))
+  assert.equal(game.state.phase, 'star')
+  board.spaces[2].next = ['p1', 'p3']
+  assert.throws(() => new BoardGame(board), /shop cycle/)
 })
 
 test('friend space: the lander picks another player and both gain 5', () => {
@@ -200,6 +371,84 @@ test('event space draws a board encounter: coins, item, warp, swap coins; counts
   assert.throws(() => paid.dispatch(choose('offer')), /unavailable/)
   paid.dispatch(choose('decline'))
   assert.equal(coinsOf(paid, 'p1'), 4)
+})
+
+test('event-result: seeded game and gameSeed are public, replayable and cover all six games', () => {
+  const seen = new Set()
+  for (let seed = 1; seed <= 50; seed += 1) {
+    // With the star supplied, the first roll is three: L5 -> L8 (event).
+    const setup = {seed, start: 'L5', star: 'L14', players: ['p1']}
+    const game = new BoardGame(OLYMPUS, setup)
+    const replay = new BoardGame(OLYMPUS, setup)
+    const encounter = game.dispatch(ROLL).at(-1)
+    assert.equal(encounter.type, 'encounter')
+    assert.ok(EVENT_GAMES.includes(encounter.game))
+    assert.ok(Number.isInteger(encounter.gameSeed) && encounter.gameSeed >= 0 && encounter.gameSeed < 2 ** 32)
+    seen.add(encounter.game)
+    assert.equal(game.state.encounter.game, encounter.game)
+    assert.equal(game.state.encounter.gameSeed, encounter.gameSeed)
+    const result = {type: 'event-result', coinsDelta: 100, item: 'trap-hex', warpTo: 'E5', label: 'Jackpot'}
+    const events = game.dispatch(result)
+    assert.deepEqual(game.trace.at(-1).action, {...result, coinsDelta: 25})
+    assert.equal(events.at(-1).type, 'event-resolved')
+    assert.equal(events.at(-1).label, result.label)
+    assert.equal(game.state.phase, 'end')
+    assert.equal(game.state.encounter, null)
+    assert.equal(playerOf(game, 'p1').stats.happenings, 1)
+    assert.equal(coinsOf(game, 'p1'), 35)
+    assert.deepEqual(playerOf(game, 'p1').items, ['trap-hex'])
+    assert.equal(playerOf(game, 'p1').space, 'E5')
+    assert.throws(() => game.dispatch(result), /event/)
+    for (const entry of game.trace) assert.deepEqual(replay.dispatch(entry.action), entry.events)
+    assert.deepEqual(replay.state, game.state)
+  }
+  assert.deepEqual(seen, new Set(EVENT_GAMES))
+})
+
+test('event-result: validate before mutation, clamp loss, respect bag limit and legacy choose', () => {
+  const setup = {start: 'L5', star: 'L14', players: ['p1'], coins: {p1: 50}, items: {p1: ITEMS.slice(0, 3)}}
+  const game = new BoardGame(OLYMPUS, setup)
+  const result = {type: 'event-result', coinsDelta: -100, item: 'random'}
+  assert.throws(() => game.dispatch(result), /event/)
+  game.dispatch(ROLL)
+  const before = game.state
+  for (const invalid of [{item: 'not-an-item'}, {warpTo: 'no-such-space'}, {coinsDelta: Infinity},
+    {coinsDelta: '25'}, {coinsDelta: 0.5}, {label: {}}]) {
+    assert.throws(() => game.dispatch({...result, ...invalid}))
+    assert.deepEqual(game.state, before)
+    assert.equal(game.trace.length, 1)
+  }
+  const events = game.dispatch(result)
+  assert.equal(coinsOf(game, 'p1'), 35)
+  assert.equal(events.find(e => e.type === 'item').action, 'full')
+  assert.deepEqual(playerOf(game, 'p1').items, setup.items.p1)
+  const legacy = new BoardGame(OLYMPUS, setup)
+  legacy.dispatch(ROLL)
+  legacy.dispatch(choose(legacy.state.options.find(o => o.enabled).id))
+  assert.equal(legacy.state.phase, 'end')
+})
+
+test('round minigame waits for every roll, landing, event result and end, including the last seat', () => {
+  for (let n = 1; n <= 4; n += 1) {
+    const board = loop({fill: 'event', events: [{id: 'gift', title: 'Gift', lines: []}]})
+    const players = P4.slice(0, n)
+    const game = new BoardGame(board, {players, star: 'S', rounds: 1})
+    for (const id of players) {
+      assert.equal(game.state.active, id)
+      const roll = game.dispatch(ROLL)
+      assert.deepEqual(roll.filter(e => ['roll', 'land', 'encounter'].includes(e.type)).map(e => e.type),
+        ['roll', 'land', 'encounter'])
+      assert.throws(() => game.dispatch(END), /completed turn/)
+      const resolved = game.dispatch({type: 'event-result', coinsDelta: 0})
+      assert.equal(game.state.pending, null)
+      assert.ok(![...roll, ...resolved].some(e => e.type === 'minigame'))
+      const [event] = game.dispatch(END)
+      assert.equal(event.type, id === players.at(-1) ? 'minigame' : 'handoff')
+    }
+    assert.equal(game.state.phase, 'minigame')
+    assert.deepEqual(Object.keys(game.state.pending.colors), players)
+    assert.ok(game.state.players.every(p => p.lastSpace === 'event' && p.stats.happenings === 1))
+  }
 })
 
 test('star: offered when passing, buy costs 20 and relocates to a different spot', () => {

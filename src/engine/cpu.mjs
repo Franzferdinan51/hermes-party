@@ -1,6 +1,6 @@
 /** Pure CPU policy for the Hermes Party board engine. */
 
-import {DUEL_STAKES, STAR_PRICE} from './engine.mjs'
+import {DUEL_STAKES, SHOP_PRICES, STAR_PRICE} from './engine.mjs'
 
 function pickRandom(list, rng) {
   return list[Math.min(list.length - 1, Math.floor(rng() * list.length))]
@@ -10,14 +10,33 @@ function byStanding(a, b) {
   return b.stars - a.stars || b.coins - a.coins
 }
 
+// A random draw from a rival's bag is worth its average price, not its best item's price.
+function bagValue(player) {
+  if (!player.items.length) return 0
+  return player.items.reduce((sum, item) => sum + SHOP_PRICES[item], 0) / player.items.length
+}
+
+function shopChoice(state, me, enabled, rivals) {
+  if (state.round === state.rounds) return 'leave' // No more item turns.
+  const far = state.starDistance === null || state.starDistance > 10
+  const reserve = !far || me.coins >= STAR_PRICE ? STAR_PRICE : 5
+  const canBuy = item => enabled.some(o => o.id === item && me.coins - o.cost >= reserve) && !me.items.includes(item)
+  if (far && canBuy('golden-pipe') && me.coins >= STAR_PRICE + SHOP_PRICES['golden-pipe']) return 'golden-pipe'
+  if (canBuy('steal-item') && rivals.some(p => bagValue(p) >= SHOP_PRICES['steal-item'])) return 'steal-item'
+  if (far && canBuy('triple-dice')) return 'triple-dice'
+  if (rivals.length && canBuy('trap-hex')) return 'trap-hex'
+  return canBuy('double-dice') ? 'double-dice' : 'leave'
+}
+
 /**
  * Next legal action for the active CPU player, or null when the engine waits on something a
  * CPU does not decide here (`minigame` / `duel-result` results, finished `results`).
  * `state` is `game.state`; `rng` is a seeded () => [0,1) used only to break ties.
  */
-export function chooseAction(state, rng = Math.random) {
+export function chooseAction(state, rng = seededRng(1)) {
   const me = state.players.find(player => player.id === state.active)
   const enabled = state.options.filter(option => option.enabled)
+  const rivals = state.players.filter(player => player !== me)
   switch (state.phase) {
     case 'roll': {
       const items = state.usableItems
@@ -25,9 +44,28 @@ export function chooseAction(state, rng = Math.random) {
       if (items.includes('golden-pipe') && me.coins >= STAR_PRICE && state.starDistance !== 1) {
         return {type: 'use-item', item: 'golden-pipe'}
       }
+      const steal = items.includes('steal-item')
+      if (steal && rivals.some(p => bagValue(p) >= SHOP_PRICES['triple-dice'])) {
+        return {type: 'use-item', item: 'steal-item'}
+      }
       const dice = ['triple-dice', 'double-dice'].find(item => items.includes(item))
-      if (dice && (state.starDistance === null || state.starDistance > 10)) return {type: 'use-item', item: dice}
+      if (dice && (state.starDistance === null || state.starDistance > 6 || state.round === state.rounds)) {
+        return {type: 'use-item', item: dice}
+      }
+      if (steal) return {type: 'use-item', item: 'steal-item'}
+      if (items.includes('trap-hex') && rivals.length) return {type: 'use-item', item: 'trap-hex'}
       return {type: 'roll'}
+    }
+    case 'shop':
+      return {type: 'choose', option: shopChoice(state, me, enabled, rivals)}
+    case 'steal-item': {
+      const targets = rivals.filter(p => enabled.some(o => o.id === p.id))
+      targets.sort((a, b) => bagValue(b) - bagValue(a) || byStanding(a, b))
+      return {type: 'choose', option: targets[0].id}
+    }
+    case 'trap-place': {
+      const best = enabled.sort((a, b) => b.rivalsInRange - a.rivalsInRange || b.steps - a.steps)[0]
+      return {type: 'choose', option: best.id}
     }
     case 'branch': {
       const rich = enabled.filter(option => me.coins - option.cost >= STAR_PRICE)
@@ -64,7 +102,7 @@ export function chooseAction(state, rng = Math.random) {
 }
 
 /** Random but legal minigame result for simulations: shuffled ranking, winners per kind/teams. */
-export function randomMinigameResult(pending, playerIds, rng = Math.random) {
+export function randomMinigameResult(pending, playerIds, rng = seededRng(1)) {
   const ranking = [...playerIds]
   for (let i = ranking.length - 1; i > 0; i -= 1) {
     const j = Math.floor(rng() * (i + 1))
