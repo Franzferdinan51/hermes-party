@@ -16,7 +16,61 @@ export class NetClient {
   }
 
   get connected() { return this.socket?.readyState === 1 }
+  get inRoom() { return !!this.room }
   get isHost() { return !!this.room && this.room.hostSeat === this.seat }
+
+  // 보드 생성 전이나 미니게임 중에도 다음 입력이 도착할 수 있다. 화면 시간이 아닌
+  // 결정 번호로 보관한다. 한 결정의 미리보기는 마지막 프레임 하나만 필요하다.
+  orderHits = new Set()
+  orderRows = null
+  boardStep = 0
+  moves = new Map()
+  previews = new Map()
+
+  controls(seat) {
+    return this.inRoom && (seat === this.seat || (this.isHost && this.room.seats[seat]?.cpu))
+  }
+
+  bufferBoard({type, from, seat, step, phase, action, preview}) {
+    if (this.room?.phase !== 'board') return
+    if (type === 'board_action' && action?.type === 'order-hit') {
+      this.orderHits.add(seat)
+      return
+    }
+    if (type === 'board_action' && action?.type === 'order-final') {
+      if (from === this.room.hostSeat && Array.isArray(action.rows)) this.orderRows ??= action.rows
+      return
+    }
+    if (!Number.isSafeInteger(step) || step < this.boardStep || step > this.boardStep + 512 || typeof phase !== 'string') return
+    const key = `${step}:${seat}:${phase}`
+    if (type === 'board_action' && typeof action?.type === 'string' && !this.moves.has(key)) this.moves.set(key, action)
+    if (type === 'event_preview' && preview && from !== this.seat) this.previews.set(key, preview)
+  }
+
+  // 송신자도 서버 에코를 기다린다. 기존 소유자가 보낸 입력은 CPU 인계보다 먼저 처리한다.
+  *boardAction(seat, phase, propose, watch, valid = () => true) {
+    const step = this.boardStep, key = `${step}:${seat}:${phase}`
+    let sent = false
+    const preview = data => this.send('event_preview', {seat, step, phase, preview: data})
+    for (;;) {
+      if (this.previews.has(key)) {
+        watch?.(this.previews.get(key))
+        this.previews.delete(key)
+      }
+      if (this.moves.has(key)) {
+        const action = this.moves.get(key)
+        this.moves.delete(key)
+        if (!valid(action)) continue
+        this.boardStep++
+        return action
+      }
+      if (!sent && this.controls(seat)) {
+        const action = propose(preview)
+        if (action) sent = this.send('board_action', {seat, step, phase, action})
+      }
+      yield 0
+    }
+  }
 
   // 리스너는 수신한 메시지 전체를 받는다. 반환 함수를 호출하면 구독이 해제된다.
   on(type, fn) {
@@ -74,6 +128,7 @@ export class NetClient {
       this.seat = msg.seat
       this.settle()
     } else if (msg?.type === 'error') this.settle(msg.code)
+    else if (msg?.type === 'board_action' || msg?.type === 'event_preview') this.bufferBoard(msg)
     if (typeof msg?.type === 'string') this.emit(msg.type, msg)
   }
 
@@ -87,6 +142,11 @@ export class NetClient {
     this.socket = null
     this.room = null
     this.seat = null
+    this.orderHits.clear()
+    this.orderRows = null
+    this.boardStep = 0
+    this.moves.clear()
+    this.previews.clear()
     this.settle(code)
     this.emit('close', event)
   }

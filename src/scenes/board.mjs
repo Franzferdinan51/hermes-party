@@ -11,7 +11,19 @@ import {createEventGame} from '../ui/event-games.mjs'
 import {Roulette} from '../ui/roulette.mjs'
 import {Camera} from '../ui/camera.mjs'
 import {KEYCAPS} from '../ui/input.mjs'
-import {Co, clamp, lerp, easeOut, easeOutBack, easeInOut, shuffle} from '../ui/util.mjs'
+import {Co, clamp, lerp, easeOut, easeOutBack, easeInOut, rngFrom, shuffle} from '../ui/util.mjs'
+
+// 온라인에서는 어느 키 묶음을 쓰든 이 브라우저의 좌석만 조작한다.
+function roomInput(input) {
+  const space = key => key === 'a' && input.code('Space')
+  return {
+    take: (_, key) => input.anyTake(key) || space(key),
+    pressed: (_, key) => input.anyPressed(key) || space(key),
+    down: (_, key) => [0, 1, 2, 3].some(i => input.down(i, key)),
+    takeTaps: () => input.takeTaps(),
+    code: code => input.code(code),
+  }
+}
 
 export const ITEM_NAME = {'double-dice': 'Double Dice', 'triple-dice': 'Triple Dice', 'golden-pipe': 'Golden Pipe',
   'steal-item': 'Hermes Glove', 'trap-hex': 'Lightning Trap'}
@@ -242,11 +254,21 @@ export class BoardScene {
     this.bakedBoard = null
     const start = this.spaces.get(OLYMPUS.start)
     this.players = players
-    app.input.setHumanSeats?.(app.net ? [] : this.humanSeats())
+    this.net = app.net?.inRoom ? app.net : null
+    app.input.setHumanSeats?.(this.net ? [] : this.humanSeats())
     this.view = new Map(players.map(p => [p.id, {
       ...p, ...this.layoutSpace(start.id, p.seat), space: start.id, coins: 10, stars: 0, items: [],
       walk: 0, flip: false, alpha: 1, hop: 0, jumpT: 0, dice: null, counter: null,
     }]))
+    this.input = this.net ? roomInput(app.input) : app.input
+    if (this.net) {
+      const takeover = ({seat}) => {
+        const p = players.find(p => p.seat === seat)
+        if (p) p.cpu = this.v(p.id).cpu = true
+      }
+      for (const slot of this.net.room.seats) if (slot.cpu) takeover(slot)
+      this.offTakeover = this.net.on('seat_cpu_takeover', takeover)
+    }
     this.order = players.map(p => p.id)
     // B3: one camera owns x, y and zoom; every pan/zoom is an eased shot (>= 0.5 s).
     this.cam = new Camera({worldW: WORLD_W, worldH: WORLD_H, x: start.x, y: start.y - FOCUS_DY})
@@ -333,7 +355,8 @@ export class BoardScene {
   *say(body, {seats, speaker, login} = {}) {
     const f = typeof this.follow === 'function' ? this.follow() : this.follow
     const top = !!f && this.cam.toScreen(f.x, f.y).y > 220
-    yield* this.ui(new Speech(this.app, {text: body, seats: seats ?? [], speaker, login, top}))
+    // 원격 화면에서 로컬 확인 키를 기다리면 다음 입력을 재생할 수 없다.
+    yield* this.ui(new Speech(this.app, {text: body, seats: this.net ? [] : seats ?? [], speaker, login, top}))
     this.lastSpeech = this.t
   }
 
@@ -346,13 +369,37 @@ export class BoardScene {
     yield* this.ui(new Banner(title, {y, ...opts}))
   }
 
-  *choose(title, options, v, cpuIndex = 0, cancel = -1) {
+  // 관전자도 같은 메뉴와 닫힘 애니메이션을 보되 키·탭·CPU 타이머는 소유자만 읽는다.
+  // 중간 화면 전환과 엔진 명령을 구분한다. 예: action-menu → use-item → choose.
+  *menu(w, v, phase, actionAt) {
+    if (!this.net) return actionAt(yield* this.ui(w))
+    w.app = {input: this.input, audio: this.app.audio, assets: this.app.assets}
+    const think = w.think
+    w.seat = null; w.tapRows = false; w.think = Infinity
+    this.widgets.push(w)
+    const candidates = w.options.map((o, i) => o.enabled ? actionAt(i) : null)
+    const indexOf = action => candidates.findIndex(c => c && Object.keys(c).every(k => c[k] === action[k]))
+    let last = w.index
+    const action = yield* this.net.boardAction(v.seat, phase, preview => {
+      w.seat = this.seatOf(v); w.tapRows = !v.cpu; w.think = think
+      if (w.index !== last) preview({index: last = w.index})
+      return candidates[w.chosen]
+    }, ({index}) => {
+      if (Number.isInteger(index) && candidates[index]) w.index = index
+    }, a => indexOf(a) >= 0)
+    if (w.chosen === null) {
+      w.index = indexOf(action)
+      w.confirm()
+    }
+    while (!w.done) yield 0
+    return action
+  }
+
+  *choose(title, options, v, cpuIndex, phase, actionAt, cancel = -1) {
     const m = new Menu(this.app, {title, options, seat: this.seatOf(v), cpuPick: Math.max(0, cpuIndex), color: SEAT[v.seat]})
-    // Only optional choices have a safe Back action. Keep the shared Menu's close animation,
-    // but bypass its affirmative confirm sound when backing out.
     m.cancel = cancel
     m.tapRows = !v.cpu
-    return yield* this.ui(m)
+    return yield* this.menu(m, v, phase, actionAt)
   }
 
   /** Wait until any active jingle finishes so dice rolls never cut over opening fanfare (skipped at fast speed). */
@@ -396,7 +443,8 @@ export class BoardScene {
     const spin = this.app.audio.loop('dice_spin')
     const delays = this.players.map((p, i) => 0.6 + this.app.rng() * 0.6 + i * 0.3)
     for (const p of this.players) this.v(p.id).dice = {spin: true, faces: [1], shown: null, t: this.app.rng() * 10}
-    const human = this.players.filter(p => !p.cpu)
+    const net = this.net, sent = new Set()
+    const human = this.players.filter(p => !p.cpu && (!net || p.seat === net.seat))
     this.prompt = human.length ? `${human.map(p => `P${p.seat + 1} · ${KEYCAPS[p.seat].a}`).join(' / ')}   Hit your block!` : null
     const t0 = this.t
     while (this.players.some(p => this.v(p.id).dice.spin)) {
@@ -404,16 +452,31 @@ export class BoardScene {
         const v = this.v(p.id)
         const d = v.dice
         if (!d.spin) return
-        const hit = p.cpu ? this.t - t0 > delays[i] : this.app.input.take(p.seat, 'a')
-        if (hit) { d.spin = false; d.shown = [values[i]]; d.hitT = this.t; v.jumpT = 0.45; this.app.audio.sfx('dice_hit') }
+        const pressed = () => p.cpu ? this.t - t0 > delays[i] : this.input.take(p.seat, 'a')
+        if (net) {
+          if (!net.orderHits.has(p.seat)) {
+            if (!sent.has(p.seat) && net.controls(p.seat) && pressed() &&
+                net.send('board_action', {seat: p.seat, action: {type: 'order-hit'}})) sent.add(p.seat)
+            return
+          }
+        } else if (!pressed()) return
+        d.spin = false; d.shown = [values[i]]; d.hitT = this.t; v.jumpT = 0.45; this.app.audio.sfx('dice_hit')
       })
-      if (!this.players.some(p => !p.cpu && this.v(p.id).dice.spin)) this.prompt = null
+      if (!human.some(p => this.v(p.id).dice.spin)) this.prompt = null
       yield 0
     }
     this.prompt = null
     spin.stop()
     yield 0.78
-    const rows = this.players.map((p, i) => ({id: p.id, value: values[i]})).sort((a, b) => b.value - a.value)
+    let rows = this.players.map((p, i) => ({id: p.id, value: values[i]})).sort((a, b) => b.value - a.value)
+    if (net) {
+      let published = false
+      while (!net.orderRows) {
+        if (net.isHost && !published) published = net.send('board_action', {seat: net.seat, action: {type: 'order-final', rows}})
+        yield 0
+      }
+      rows = net.orderRows
+    }
     for (const v of this.view.values()) v.dice = null
     this.orderRanks = {start: this.t, rows}
     this.app.audio.sfx('turn_banner')
@@ -457,7 +520,8 @@ export class BoardScene {
       const s = this.game.state
       if (s.phase === 'end') {
         yield* this.waitHold()
-        yield* this.play(this.dispatch({type: 'end'}))
+        const end = yield* this.confirm(v, {type: 'end'})
+        yield* this.play(this.dispatch(end))
         return
       }
       if (s.phase === 'minigame' || s.phase === 'results') return
@@ -466,16 +530,20 @@ export class BoardScene {
         yield* this.play(this.dispatch(action))
         continue
       }
-      if (v.cpu || this.app.params.auto) {
+      // LAN에서는 이탈 시점이나 화면 배속에 관계없이 모두 같은 결정 단계를 지난다.
+      if (!this.net && (v.cpu || this.app.params.auto)) {
         const action = chooseAction(s, this.app.rng)
         if (action.type === 'use-item') { yield* this.play(this.dispatch(action)); continue }
-      } else if ((this.app.params.speed ?? 1) <= 1) {
-        const choice = yield* this.actionMenu(s, v)
-        if (choice === 2) { yield* this.viewBoard(s, v); continue }
-        if (choice === 1) {
+      } else if (this.net || (this.app.params.speed ?? 1) <= 1) {
+        const cpuItem = this.net && this.cpuChoice(s).item
+        const {index} = yield* this.actionMenu(s, v, cpuItem ? 1 : 0)
+        if (index === 2) { yield* this.viewBoard(s, v); continue }
+        if (index === 1) {
           const opts = s.usableItems.map(item => ({label: ITEM_NAME[item] ?? item}))
-          const idx = yield* this.turnMenu(v, 'Use Item', [...opts, {label: 'Back'}], opts.length)
-          if (idx < opts.length) yield* this.play(this.dispatch({type: 'use-item', item: s.usableItems[idx]}))
+          const action = yield* this.turnMenu(v, 'Use Item', [...opts, {label: 'Back'}], 'item-menu',
+            i => i === opts.length ? {type: 'back'} : {type: 'use-item', item: s.usableItems[i]},
+            Math.max(0, s.usableItems.indexOf(cpuItem)), opts.length)
+          if (action.type === 'use-item') yield* this.play(this.dispatch(action))
           continue
         }
       }
@@ -483,15 +551,27 @@ export class BoardScene {
     }
   }
 
-  *turnMenu(v, title, options, cancel = -1) {
-    const x = this.screenOf(v.id).x < 320 ? 530 : 110
-    const menu = new Menu(this.app, {title, options, seat: v.seat, x, y: 169, w: 184, color: SEAT[v.seat]})
-    menu.cancel = cancel
-    menu.tapRows = true
-    return yield* this.ui(menu)
+  // 온라인 CPU의 동률 추첨은 공용 룰렛 난수를 소비하지 않는다.
+  cpuChoice(s) {
+    return chooseAction(s, this.net ? rngFrom(this.app.params.seed + this.net.boardStep) : this.app.rng)
   }
 
-  *actionMenu(s, v) {
+  *confirm(v, action, ready = () => true) {
+    if (this.net) return yield* this.net.boardAction(v.seat, action.type, () => ready() && action,
+      null, received => Object.keys(action).every(k => action[k] === received[k]))
+    while (!ready()) yield 0
+    return action
+  }
+
+  *turnMenu(v, title, options, phase, actionAt, cpuPick, cancel = -1) {
+    const x = this.screenOf(v.id).x < 320 ? 530 : 110
+    const menu = new Menu(this.app, {title, options, seat: v.seat, x, y: 169, w: 184, color: SEAT[v.seat], cpuPick, think: 0.25})
+    menu.cancel = cancel
+    menu.tapRows = true
+    return yield* this.menu(menu, v, phase, actionAt)
+  }
+
+  *actionMenu(s, v, cpuPick) {
     const icon = type => (g, x, y) => {
       const img = this.app.assets.img(`assets/ui/spaces/${type}.png`)
       if (img) g.drawImage(img, x, y, 16, 16)
@@ -501,11 +581,11 @@ export class BoardScene {
         sub: s.armedItem === 'triple-dice' ? '×3' : s.armedItem ? '×2' : ''},
       {label: 'Use Item', icon: icon('item'), enabled: s.usableItems.length > 0},
       {label: 'View Board', icon: (g, x, y) => starIcon(g, this.app.assets, x, y), sub: `${s.starDistance} steps`},
-    ])
+    ], 'action-menu', index => ({type: 'action-menu', index}), cpuPick)
   }
 
   *viewBoard(s, v) {
-    const input = this.app.input
+    const input = this.input
     const target = {x: WORLD_W / 2, y: WORLD_H / 2}
     const map = this.mapView = {distance: s.starDistance, seat: v.seat, zoom: OVERVIEW}
     const zoomTo = zoom => {
@@ -515,9 +595,9 @@ export class BoardScene {
     zoomTo(OVERVIEW)
     const seats = [...new Set([v.seat, 0, 1])]
     const held = dir => Number(seats.some(i => input.down(i, dir) || input.pressed(i, dir)))
-    for (;;) {
+    const move = () => {
       const tap = input.takeTaps()[0]
-      if (input.take(v.seat, 'back') || input.code('Escape') || input.code('KeyB') || (tap?.y < 36 && tap.x >= 544)) break
+      if (v.cpu || input.take(v.seat, 'back') || input.code('Escape') || input.code('KeyB') || (tap?.y < 36 && tap.x >= 544)) return {type: 'map-close'}
       const dx = held('right') - held('left'), dy = held('down') - held('up')
       if (tap || input.take(v.seat, 'a') || input.code('KeyZ')) {
         if (tap && tap.y >= 36 && map.zoom === OVERVIEW) {
@@ -532,8 +612,21 @@ export class BoardScene {
         target.x = clamp(target.x + dx * step, 320 / REGIONAL, WORLD_W - 320 / REGIONAL)
         target.y = clamp(target.y + dy * step, 180 / REGIONAL, WORLD_H - 180 / REGIONAL)
       }
-      yield 0
     }
+    if (this.net) {
+      let last = -1, previous = ''
+      yield* this.net.boardAction(v.seat, 'map', preview => {
+        const action = move(), key = `${map.zoom}:${target.x}:${target.y}`
+        if (key !== previous && this.t - last >= 1 / 15) {
+          preview({...target, zoom: map.zoom}); last = this.t; previous = key
+        }
+        return action
+      }, ({x, y, zoom}) => {
+        if (![OVERVIEW, REGIONAL].includes(zoom) || !Number.isFinite(x) || !Number.isFinite(y)) return
+        target.x = x; target.y = y
+        if (zoom !== map.zoom) zoomTo(zoom)
+      }, a => a.type === 'map-close')
+    } else while (!move()) yield 0
     this.app.audio.sfx('menu_back')
     this.mapView = null
     yield* this.shot(this.focusOf(v.id), {zoom: 1, dur: 0.62})
@@ -548,13 +641,11 @@ export class BoardScene {
     const delay = 0.6 + this.app.rng() * 0.6
     const t0 = this.t
     this.prompt = v.cpu ? null : `P${v.seat + 1} · ${KEYCAPS[v.seat].a}   Hit the block!`
-    while (v.dice.spin) {
-      if (v.cpu ? this.t - t0 >= delay : this.app.input.take(v.seat, 'a')) v.dice.spin = false
-      yield 0
-    }
+    const action = yield* this.confirm(v, {type: 'roll'}, () => v.cpu ? this.t - t0 >= delay : this.input.take(v.seat, 'a'))
+    v.dice.spin = false
     this.prompt = null
     spin.stop()
-    const events = this.dispatch({type: 'roll'})
+    const events = this.dispatch(action)
     const roll = events.find(e => e.type === 'roll')
     v.dice.shown = roll.values
     v.dice.hitT = this.t
@@ -567,30 +658,57 @@ export class BoardScene {
     yield* this.play(events.filter(e => e !== roll))
   }
 
+  // 관전자 쪽 시계가 먼저 끝나 잘못된 보상을 보여 주지 않도록, 변하는 값만 15Hz로 보낸다.
+  // 특히 휠의 감속과 슬롯 정지 직후 이탈하면 방장이 마지막 화면에서 그대로 이어 간다.
+  *roomEvent(v, game) {
+    const fields = ['tick', 'index', 'angle', 'target', 'hits', 'lastHit', 'brakeAt', 'brakeAngle', 'bet', 'autoAt', 'resolved']
+    this.widgets.push(game)
+    let last = -1
+    const result = yield* this.net.boardAction(v.seat, 'event', preview => {
+      game.cpu = v.cpu
+      game.update(this.dt)
+      if (game.t - last >= 1 / 15 - 1e-9 || game.done) {
+        const frame = {stops: game.stops, result: game.result}
+        for (const k of fields) if (game[k] !== undefined) frame[k] = game[k]
+        preview(frame)
+        last = game.t
+      }
+      if (game.done) return {type: 'event-result', ...game.result}
+    }, frame => {
+      const prev = game.result
+      for (const k of fields) if (Number.isFinite(frame[k])) game[k] = frame[k]
+      if (Array.isArray(frame.stops)) game.stops = frame.stops.slice(0, 3)
+      if (frame.result && !prev) game.finish(frame.result.item ?? frame.result.coinsDelta, frame.result.label)
+      if (Number.isFinite(frame.resolved)) game.resolved = frame.resolved
+    }, a => a.type === 'event-result' && Number.isInteger(a.coinsDelta) &&
+      (a.item == null || a.item === 'random') && a.warpTo == null && typeof a.label === 'string')
+    game.done = true
+    return result
+  }
+
   *decide(s, v) {
-    const {audio, assets, input, hp} = this.app
+    const {audio, assets, hp} = this.app
     if (s.phase === 'event') {
       const {game, gameSeed} = s.encounter
       hp.stage = 'event-game'
-      this.eventGame = createEventGame(game, {seed: gameSeed, seat: v.seat, cpu: v.cpu, coins: v.coins, input, audio, assets})
-      const result = yield* this.ui(this.eventGame)
+      this.eventGame = createEventGame(game, {seed: gameSeed, seat: v.seat, cpu: v.cpu, coins: v.coins, input: this.input, audio, assets})
+      const result = this.net ? yield* this.roomEvent(v, this.eventGame) : yield* this.ui(this.eventGame)
       this.eventGame = null
       hp.stage = null
       return {type: 'event-result', ...result}
     }
-    const cpu = v.cpu ? chooseAction(s, this.app.rng) : null
+    const cpu = v.cpu || this.net ? this.cpuChoice(s) : null
     const pick = Math.max(0, s.options.findIndex(o => o.id === cpu?.option))
+    const choose = i => ({type: 'choose', option: s.options[i].id})
     switch (s.phase) {
       case 'shop': {
-        const index = yield* this.ui(new ShopMenu(this.app, v, s.options, pick))
-        const {item} = s.options[index]
-        return item ? {type: 'shop-buy', item} : {type: 'choose', option: 'leave'}
+        const shop = new ShopMenu(this.app, v, s.options, pick)
+        return yield* this.menu(shop, v, s.phase, i => s.options[i].item ? {type: 'shop-buy', item: s.options[i].item} : choose(i))
       }
       case 'steal-item': {
         const rows = s.options.map(({id}) => ({label: this.nameOf(id), sub: `${this.v(id).items.length} in bag`,
           icon: (g,x,y) => this.app.sprites.head(g,id,x,y,16)}))
-        const index = yield* this.choose('Hermes Glove · Pick a rival', rows, v, pick)
-        return {type: 'choose', option: s.options[index].id}
+        return yield* this.choose('Hermes Glove · Pick a rival', rows, v, pick, s.phase, choose)
       }
       case 'trap-place': {
         const rows = s.options.map(o => {
@@ -608,9 +726,9 @@ export class BoardScene {
           x: west ? 519 : 121, y: 170, w: 214, color: SEAT[v.seat], cpuPick: pick, think: 0.4})
         menu.tapRows = !v.cpu
         this.trapAim = {menu, options: s.options}
-        const index = yield* this.ui(menu)
+        const action = yield* this.menu(menu, v, s.phase, choose)
         this.trapAim = null
-        return {type: 'choose', option: s.options[index].id}
+        return action
       }
       case 'branch': return yield* this.pickBranch(s, v, cpu)
       case 'star': {
@@ -618,25 +736,23 @@ export class BoardScene {
         yield* this.say(can ? `A Star for 20 coins, ${v.name}? Want it?` : `You need 20 coins for a Star, ${v.name}. Come back richer!`,
           {seats: this.turnSeats(v.id)})
         const opts = [{label: 'Buy a Star', sub: '20', enabled: !!can, icon: (g, x, y) => starIcon(g, this.app.assets, x, y)}, {label: "Don't buy"}]
-        const idx = yield* this.choose('Star', opts, v, cpu?.option === 'buy' ? 0 : 1, 1)
-        return {type: 'choose', option: idx === 0 ? 'buy' : 'skip'}
+        return yield* this.choose('Star', opts, v, pick, s.phase, choose, 1)
       }
       case 'friend': {
-        const opts = s.options
-        const idx = yield* this.choose('Pick a friend (+5 each)', opts.map(o => ({label: this.nameOf(o.id)})), v,
-          Math.max(0, opts.findIndex(o => o.id === cpu?.option)))
-        return {type: 'choose', option: opts[idx].id}
+        const opts = s.options.map(o => ({label: this.nameOf(o.id)}))
+        return yield* this.choose('Pick a friend (+5 each)', opts, v, pick, s.phase, choose)
       }
       case 'duel': {
-        const opts = s.options
-        const r = yield* this.choose('Duel! Pick a rival', opts.map(o => ({label: this.nameOf(o.id), sub: `${this.v(o.id).coins}`})), v,
-          Math.max(0, opts.findIndex(o => o.id === cpu?.option)))
-        const stakes = opts[r].stakes ?? [5, 10]
-        const k = yield* this.choose('Stake', stakes.map(n => ({label: `${n} coins`})), v,
-          Math.max(0, stakes.indexOf(cpu?.stake ?? stakes[0])))
-        return {type: 'choose', option: opts[r].id, stake: stakes[k]}
+        const opts = s.options.map(o => ({label: this.nameOf(o.id), sub: `${this.v(o.id).coins}`}))
+        const {index} = yield* this.choose('Duel! Pick a rival', opts, v, pick, 'rival', i => ({type: 'rival', index: i}))
+        const stakes = s.options[index].stakes ?? [5, 10]
+        return yield* this.choose('Stake', stakes.map(n => ({label: `${n} coins`})), v,
+          stakes.indexOf(cpu?.stake ?? stakes[0]), s.phase, i => ({...choose(index), stake: stakes[i]}))
       }
-      case 'duel-result': return yield* this.duel(s)
+      case 'duel-result': {
+        const result = yield* this.duel(s)
+        return yield* this.confirm(v, result)
+      }
       default: throw new Error(`No decision for phase ${s.phase}`)
     }
   }
@@ -648,11 +764,13 @@ export class BoardScene {
     this.branch = {from: s.players.find(p => p.id === v.id).space, options: opts, index}
     this.prompt = v.cpu ? null : `P${v.seat + 1}: pick a path with your arrows, A to go`
     const t0 = this.t
-    const inp = this.app.input
-    for (;;) {
+    const inp = this.input
+    const select = preview => {
+      const before = index
+      let confirmed
       if (v.cpu) {
-        if (this.t - t0 > 0.5 && index !== target) { index = target; this.app.audio.sfx('menu_move') }
-        if (this.t - t0 > 1.0) break
+        if (this.t - t0 > 0.5) index = target
+        confirmed = this.t - t0 > 1
       } else {
         const step = inp.take(v.seat, 'left') || inp.take(v.seat, 'up') ? -1 : inp.take(v.seat, 'right') || inp.take(v.seat, 'down') ? 1 : 0
         if (step) {
@@ -660,17 +778,23 @@ export class BoardScene {
             const j = ((index + step * k) % opts.length + opts.length) % opts.length
             if (opts[j].enabled) { index = j; break }
           }
-          this.app.audio.sfx('menu_move')
         }
-        if (inp.take(v.seat, 'a') && opts[index].enabled) break
+        confirmed = inp.take(v.seat, 'a') && opts[index].enabled
       }
+      if (index !== before) { this.app.audio.sfx('menu_move'); preview?.({index}) }
       this.branch.index = index
-      yield 0
+      if (confirmed) return {type: 'choose', option: opts[index].id}
     }
+    let action
+    if (this.net) {
+      action = yield* this.net.boardAction(v.seat, 'branch', select, frame => {
+        if (Number.isInteger(frame.index) && opts[frame.index]?.enabled) this.branch.index = index = frame.index
+      }, a => a.type === 'choose' && opts.some(o => o.enabled && o.id === a.option))
+    } else while (!(action = select())) yield 0
     this.prompt = null
     this.app.audio.sfx('menu_ok')
     this.branch = null
-    return {type: 'choose', option: opts[index].id}
+    return action
   }
 
   /**
@@ -733,6 +857,7 @@ export class BoardScene {
     if (rest.some(e => e.type === 'results')) {
       yield* this.say("That was the last minigame! Let's head to the awards stage.")
       this.app.input.setHumanSeats?.([]) // 다음 좌석 선택에서 Enter는 다시 P2의 키다.
+      this.offTakeover?.()
       this.app.toResults({board: this, events: rest})
       return
     }
@@ -977,12 +1102,13 @@ export class BoardScene {
 
   // ---------------- per-frame ----------------
   update(dt) {
-    const input = this.app.input
+    const input = this.input
     if (this.v(this.active)?.cpu && ['ShiftLeft','ShiftRight','Space'].some(c => input.codeDown?.(c))) dt *= 2
     this.dt = dt
     this.t += dt
     this.co.update(dt)
     for (const w of this.widgets) {
+      if (this.net && w === this.eventGame) continue // roomEvent에서 소유자만 갱신한다.
       if (w instanceof Menu && w.seat !== null && w.chosen === null && w.anim.v >= 1 &&
           w.cancel >= 0 && input.take(w.seat, 'back')) {
         w.chosen = w.index = w.cancel
