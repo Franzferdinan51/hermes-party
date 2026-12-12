@@ -74,7 +74,8 @@ test('countdown: the beat and hint clear centre seats at every player count', as
           tags.push([x + dx - half, y + dy - 7, 2 * half, 12]);
         }
         if (g.fillStyle === '#0D0D24') return; // skip HUD drop shadows
-        if (s === '3' && Number(g.font.match(/(\d+)px/)[1]) > 24) labels.push([dx - 26, dy - 27, 52, 52]);
+        // 52픽셀 배지에 양쪽 날개가 각각 최대 16픽셀 더 펼쳐진다.
+        if (s === '3' && Number(g.font.match(/(\d+)px/)[1]) > 24) labels.push([dx - 42, dy - 27, 84, 52]);
         if (/^(Alternate LEFT|Press the shown|Stay off RED)/.test(s)) labels.push([dx - max / 2, dy - 12, max, 24]);
       };
       game.draw(g);
@@ -84,6 +85,56 @@ test('countdown: the beat and hint clear centre seats at every player count', as
       }
       game.dispose();
     }
+  }
+});
+
+test('Olympus timer: inset urgency ring, last five warning and seat faces stay inside the score strip', () => {
+  const ctx = makeCtx(), g = makeG(), rings = [], labels = [], faces = [];
+  ctx.drawHead = (g, id, x, y, size) => faces.push({ id, x, y, size });
+  g.beginPath = () => {}; g.stroke = () => {};
+  g.arc = (x, y, r) => rings.push([x, y, r]);
+  g.fillText = s => labels.push(s);
+  const fx = createJuice(ctx);
+  fx.last5(5); fx.update(0.075); fx.drawTimer(g, 320, 14, 4.925);
+  assert.ok(rings.length > 0 && rings.every(([, y, r]) => y >= r && y + r <= 28));
+  assert.ok(labels.includes('LAST 5!') && labels.includes('5'));
+  assert.deepEqual(new Set(faces.map(f => f.id)), new Set(ctx.players.map(p => p.id)));
+  for (const f of faces) assert.ok(f.y >= 0 && f.y + f.size <= 28 && (f.x + f.size < 278 || f.x > 362));
+  labels.length = 0; fx.update(1); fx.drawTimer(g, 320, 14, 3.925);
+  assert.ok(!labels.includes('LAST 5!') && labels.includes('4'));
+});
+
+test('timer portraits flank the clock even when a pair of local seats is off', () => {
+  const ctx = makeCtx(), g = makeG(), faces = [];
+  ctx.players = [ctx.players[0], ctx.players[3]];
+  ctx.drawHead = (g, id, x) => faces.push({id, x});
+  createJuice(ctx).drawTimer(g, 320, 14, 20);
+  assert.ok(faces[0].x < 320 && faces[1].x > 320);
+  assert.deepEqual(faces.map(f => f.id), ['p0', 'p3']);
+});
+
+test('countdown: winged ribbon keeps the supplied beat anchor for 3, 2, 1 and GO!', async () => {
+  const { countdown } = await import('../src/minigames/lib-fx/olympus.mjs');
+  for (const [i, beat] of ['3', '2', '1', 'GO!'].entries()) {
+    const g = makeG(), points = [], labels = [];
+    g.moveTo = g.lineTo = (x, y) => points.push([x, y]);
+    g.fill = () => {}; g.roundRect = () => {};
+    g.fillText = (s, x, y) => labels.push([s, x, y]);
+    countdown(g, i + 0.1, 3, '', { numX: 84, numY: 143, numSize: 38 });
+    assert.ok(labels.some(([s, x, y]) => s === beat && x === 84 && y === 144));
+    assert.ok(points.some(([x]) => x < 63) && points.some(([x]) => x > 105), beat);
+    assert.ok(points.every(([x, y]) => Math.abs(x - 84) <= 48 && Math.abs(y - 143) <= 21));
+  }
+});
+
+test('finish: award ranked medals without inventing a tiebreaker for co-winners', () => {
+  const ctx = makeCtx(), g = makeG(), fx = createJuice(ctx);
+  const ranking = ctx.players.map(p => p.id), ranks = [];
+  g.fillText = s => { if (/^\d(st|nd|rd|th)$/.test(s)) ranks.push(s); };
+  for (const winners of [ranking.slice(0, 1), ranking.slice(0, 2)]) {
+    const result = {ranking, winners}; ranks.length = 0;
+    fx.finish(result); fx.update(0.5); fx.drawFinishCard(g, result);
+    assert.deepEqual(ranks, ['1st', winners.length === 2 ? '1st' : '2nd', '3rd', '4th']);
   }
 });
 

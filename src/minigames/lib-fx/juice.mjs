@@ -35,8 +35,8 @@
 // Randomness: exactly ONE ctx.rng() call, at create (enabled or not), seeds the kit's private generator, so juice never
 // shifts the game's rng stream after create. Nothing reads any rng in draw.
 
-import { clock, finishStage, finishBanner, shadow, strip } from './olympus.mjs';
-import { pill, text as label, wings } from '../../ui/draw.mjs';
+import { finishStage, finishBanner, shadow, strip } from './olympus.mjs';
+import { pill, text as label, wings, polygon, gradient, rankMedal, drawSparkles, sweep } from '../../ui/draw.mjs';
 
 export const JUICE = Object.freeze({
   SPRITE: 50,
@@ -135,6 +135,51 @@ function rect(g, x, y, w, h, color) { g.fillStyle = color; g.fillRect(Math.round
 function easeOutBack(u) { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * (u - 1) ** 3 + c1 * (u - 1) ** 2; }
 const NUM = /^[+-]?\d+$/;
 
+// 타이머 외곽은 항상 80 × 26 안에 둔다. 점수판이 붙는 마지막 5초도 숫자와 안쪽 테두리만 뛴다.
+function medallion(g, x, y, left, t, scale, message) {
+  const hot = left <= JUICE.LAST5.at, pulse = 0.5 + 0.5 * Math.cos(t * 12);
+  const rim = hot ? '#FFCF5B' : '#CBCBFF', ink = hot ? '#8C1D39' : '#272566';
+  const cx = message ? x + 24 : x;
+  g.save();
+  if (message) {
+    pill(g, x - 40, y - 10, 76, 20, { border: rim, top: ink, bottom: C.deep });
+    label(g, message, x - 16, y + 1, { size: 10, weight: 900, base: 'middle', align: 'center', color: C.white, maxWidth: 41 });
+  }
+  if (!message) for (const s of [-1, 1]) {
+    // 맞물린 월계수 잎과 가지. 시간을 강조해도 외곽 크기는 고정한다.
+    const point = (u, v) => [x + s * u, y + v];
+    polygon(g, [point(11, 9), point(25, 5), point(35, -4), point(27, 6), point(12, 11)], rim);
+    for (let i = 0; i < 3; i++) {
+      const u = 16 + 6 * i, v = 9 - i * i * 1.8;
+      polygon(g, [point(u, v), point(u - 1, v - 5), point(u + 2, v - 9), point(u + 3, v - 4)], rim);
+      polygon(g, [point(u, v), point(u + 5, v - 1), point(u + 9, v), point(u + 4, v + 2)], C.white);
+    }
+    polygon(g, [point(31, -1), point(33, -7), point(39, -11), point(37, -5)], rim);
+  }
+  pill(g, cx - 16, y - 12, 32, 24, { border: rim, lineWidth: 2, top: hot ? '#C02B3F' : '#5554B5', bottom: C.deep });
+  if (hot && g.arc && g.beginPath && g.stroke) {
+    const start = -Math.PI / 2;
+    g.beginPath(); g.arc(cx, y, 10.5, start, start + Math.PI * 2 * Math.max(0, left) / JUICE.LAST5.at);
+    g.strokeStyle = pulse > 0.5 ? '#FFF1A0' : '#FF684E';
+    g.lineWidth = 1.5 + pulse; g.stroke();
+  }
+  label(g, String(Math.max(0, Math.ceil(left - 1e-9))), cx, y + 1, { size: Math.round((hot ? 14 : 16) * scale),
+    weight: 900, align: 'center', base: 'middle', color: hot ? '#FFF4BA' : C.white, shadow: null, maxWidth: 21 });
+  g.restore();
+}
+
+function winnerCrest(g, x, y, t) {
+  g.save(); g.translate(x, y);
+  wings(g, 0, 1, 19, 38, C.gold);
+  polygon(g, [[-17, 8], [-21, -10], [-9, -3], [0, -16], [9, -3], [21, -10], [17, 8]],
+    gradient(g, 0, -14, 0, 9, '#FFFFCC', C.gold, '#E17915'));
+  g.lineWidth = 2; g.strokeStyle = '#FFF6A9'; g.stroke?.();
+  if (g.clip) { g.save(); g.clip(); sweep(g, -22, -16, 44, 25, t, 1.1); g.restore(); }
+  polygon(g, [[0, -7], [5, 0], [0, 6], [-5, 0]], '#CB2655');
+  rect(g, -17, 8, 34, 3, '#FFF7BA');
+  g.restore();
+}
+
 export function createJuice(ctx, opts = {}) {
   const enabled = opts.enabled !== false;
   const W = ctx.width || 640, H = ctx.height || 360;
@@ -155,7 +200,7 @@ export function createJuice(ctx, opts = {}) {
   const lastSfx = new Map(), coin = new Map();
   const l5 = { on: false, bannerT: -1, sec: 0, pulseT: -1 };
   let leader = null, lastLeader = null, crownPopT = -1;
-  let finishT = -1;
+  let finishT = -1, playing = false;
 
   const noise = (a, b) => 0.5 * (Math.sin(TAU * JUICE.SHAKE.hz[0] * t + a) + Math.sin(TAU * JUICE.SHAKE.hz[1] * t + b));
   const sfxOut = (name, o) => { if (ctx.sfx) { if (o) ctx.sfx(name, o); else ctx.sfx(name); } };
@@ -277,6 +322,7 @@ export function createJuice(ctx, opts = {}) {
     },
 
     last5(timeLeft) {
+      playing = true;
       const L = JUICE.LAST5;
       const on = timeLeft <= L.at;
       if (enabled && on && timeLeft > 0) {
@@ -409,7 +455,24 @@ export function createJuice(ctx, opts = {}) {
 
     drawTimer(g, x, y, timeLeft) {
       const last = l5.on && t - l5.bannerT < JUICE.LAST5.banner;
-      clock(g, x, y, timeLeft, t, fx.timerScale, last);
+      // 공용 4인전 상단 띠의 중앙 여백만 사용한다. 각 팀전은 양옆에 고유 게이지가 있다.
+      const header = x === W / 2 && y === 14 && ctx.drawHead;
+      if (header) {
+        g.save(); g.imageSmoothingEnabled = false;
+        const leftCount = Math.ceil(ctx.players.length / 2);
+        ctx.players.forEach((p, i) => {
+          const side = i < leftCount ? -1 : 1;
+          const slot = side < 0 ? leftCount - 1 - i : i - leftCount;
+          const u = x + side * (62 + slot * 41);
+          const color = seatColor(p);
+          pill(g, u - 18, y - 10, 36, 20, { border: color, fill: C.deep, gloss: false });
+          ctx.drawHead(g, p.id, u - 15, y - 8, 16);
+          label(g, String(seatOf(p) + 1), u + 9, y + 1, { size: 12, color, weight: 900, align: 'center', base: 'middle' });
+          if (leader === p.id) fx.drawCrown(g, u + 10, y - 5);
+        });
+        g.restore();
+      }
+      medallion(g, x, y, timeLeft, t, fx.timerScale, last ? 'LAST 5!' : header && !playing ? 'READY' : '');
     },
 
     drawOverlay(g) {
@@ -468,23 +531,35 @@ export function createJuice(ctx, opts = {}) {
       const order = ((result && result.ranking) || players.map((p) => p.id)).filter((id) => !win.has(id) && pid.has(id));
       const big = JUICE.SPRITE * JUICE.CARD.scale;
       finishStage(g, W / 2, H / 2, ct, ws.length);
-      const ps = JUICE.PART.size;
-      for (const p of particles) if (p.confetti) rect(g, p.x - 1, p.y - 1, ps + 1, ps + 1, p.color);
+      for (const p of particles) if (p.confetti) {
+        const side = p.vx < 0 ? -1 : 1;
+        const x = p.x + side * (32 + ws.length * 53), y = p.y - 74;
+        rect(g, x, y, 2 + 3 * Math.abs(Math.cos(ct * 14 + p.vx)), 3, p.color);
+      }
+      const crestY = 99 - Math.round(2 * Math.sin(ct * 6));
+      if (ws.length && ct >= JUICE.CARD.bannerSec) {
+        winnerCrest(g, W / 2, crestY, ct);
+        drawSparkles(g, ct, { x: W / 2 - 76, y: 78, w: 152, h: 42 }, { count: 15, speed: 14 });
+      }
       ws.forEach((p, i) => {
         const x = W / 2 + (i - (ws.length - 1) / 2) * 118;
         shadow(g, x, 233, 60);
         fx.drawSprite(g, p, x, 233, { size: big });
-        pill(g, x - 55, 241, 110, 23, { border: seatColor(p), lineWidth: 1.5 });
-        label(g, String(p.name || p.id), x, 253, { align: 'center', base: 'middle', size: 13, color: C.white, maxWidth: 98 });
+        pill(g, x - 56, 241, 112, 25, { border: seatColor(p), lineWidth: 2 });
+        rankMedal(g, 1, x - 36, 253, 29);
+        label(g, String(p.name || p.id), x + 15, 254, { align: 'center', base: 'middle', size: 13, color: C.white, maxWidth: 68 });
       });
       if (ws.length) {
         wings(g, W / 2, 281, 36, 25);
         text(g, ws.length === 1 ? 'WINS!' : 'WIN!', W / 2, 281, 18, C.white);
       }
       order.forEach((id, i) => {
-        const x = W / 2 + (i - (order.length - 1) / 2) * 90;
-        shadow(g, x, 350, 30);
-        fx.drawSprite(g, pid.get(id), x, 350, { size: JUICE.SPRITE });
+        const p = pid.get(id), x = W / 2 + (i - (order.length - 1) / 2) * 118;
+        shadow(g, x, 335, 36);
+        fx.drawSprite(g, p, x, 335, { size: JUICE.SPRITE });
+        pill(g, x - 55, 336, 110, 21, { border: seatColor(p) });
+        rankMedal(g, ws.length + i + 1, x - 36, 346, 25);
+        label(g, String(p.name || id), x + 15, 347, { align: 'center', base: 'middle', size: 11, color: C.white, maxWidth: 67 });
       });
       const k = Math.min(1, ct / JUICE.CARD.bannerSec);
       finishBanner(g, W / 2, k);

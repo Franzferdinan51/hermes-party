@@ -100,7 +100,7 @@ export function sweep(g, x, y, w, h, t, period = 3.6) {
   g.fillRect(x, y, w, h)
 }
 
-/** A deep bevel, marble glint and optional inlaid corner gems (no slow shadowBlur — crisp fast offset shadow). */
+/** 대리석 광택과 모서리 보석. 그림자는 아래로 옮긴 실루엣 한 번으로 그린다. */
 export function card(g, x, y, w, h, opts = {}) {
   const {r = 12, reward = false, color = C.peri, border = color,
     top = C.indigo, bottom = C.deep, glow = reward ? 0.5 : 0, shadow = true, rivets = false, lineWidth = 1.5} = opts
@@ -135,6 +135,18 @@ export function card(g, x, y, w, h, opts = {}) {
 
 export function pill(g, x, y, w, h, opts = {}) {
   const {pulse = false, t = 0, gloss = true} = opts
+  // olympus.countdown이 넘기는 굵은 투톤 배지. 원래 박자·위치를 그대로 두고
+  // 높이 안쪽에서만 리본을 펼친다. GO 때 배지가 넓어지면 날개도 따라 열린다.
+  if (opts.lineWidth === 2 && opts.top === C.peri2 && opts.bottom === C.navy && h >= 24 && w <= h * 1.6) {
+    const cx = x + w / 2, cy = y + h / 2, rim = opts.border
+    const half = Math.min(w / 2 + 16, cx - 1, 639 - cx)
+    for (const s of [-1, 1]) {
+      const edge = cx + s * half
+      polygon(g, [[cx, cy - 10], [edge, cy - 8], [edge - 5 * s, cy + 1], [edge, cy + 10], [cx, cy + 8]], C.deep)
+      polygon(g, [[cx, cy], [edge - 6 * s, cy + 1], [edge - 2 * s, cy + 8], [cx, cy + 6]], rim)
+    }
+    wings(g, cx, cy - 2, w / 2 - 5, half - w / 2 + 5, rim)
+  }
   const glow = pulse ? 0.5 + 0.35 * Math.sin(t * 4) : 0
   card(g, x, y, w, h, {glow, shadow: false, lineWidth: 1, ...opts, r: h / 2})
   if (!gloss || h < 10) return
@@ -144,10 +156,83 @@ export function pill(g, x, y, w, h, opts = {}) {
   g.fill?.(); g.restore()
 }
 
-export function keyCap(g, label, x, y, color = C.lilac, {w = 18, h = 18, size = 11} = {}) {
-  card(g, x, y + 2, w, h - 2, {r: 4, fill: C.dim, border: C.deep, shadow: false})
-  card(g, x, y, w, h - 3, {r: 4, top: C.white, bottom: color, border: C.white, lineWidth: 1, shadow: false})
-  text(g, label, x + w / 2, y + (h - 3) / 2, {size, color: C.deep, align: 'center', base: 'middle', shadow: null, maxWidth: w - 3})
+/** 아이콘은 좌상단 기준 16칸 격자. 슬롯과 큰 상점 그림이 같은 실루엣을 쓴다. */
+export function itemIcon(g, item, x, y, size = 16) {
+  if (!item || size <= 0) return
+  g.save()
+  g.translate?.(Math.round(x), Math.round(y)); g.scale?.(size / 16, size / 16)
+  const box = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(x, y, w, h) }
+  const die = (x, y, c, pips) => {
+    box(x - 1, y - 1, 9, 9, C.deep); box(x, y, 7, 7, c); box(x, y, 7, 1, C.white)
+    box(x + 1, y + 1, 2, 2, C.navy); box(x + 4, y + 4, 2, 2, C.navy)
+    if (pips === 4) { box(x + 4, y + 1, 2, 2, C.navy); box(x + 1, y + 4, 2, 2, C.navy) }
+  }
+  switch (item) {
+    case 'double-dice':
+      die(1, 2, '#71DFFF', 4); die(8, 7, C.white, 2); break
+    case 'triple-dice':
+      die(5, 1, '#FF9498', 4); die(1, 8, '#FF9498', 2); die(8, 8, C.white, 4); break
+    case 'steal-item':
+      // 펼친 장갑의 엄지와 네 손가락, 보라색 소맷단.
+      polygon(g, [[5,12],[1,7],[1,5],[3,5],[5,7],[4,2],[6,2],[7,6],[7,0],[9,0],[9,6],
+        [10,1],[12,1],[11,7],[13,3],[15,4],[13,10],[11,12]], C.white)
+      box(4, 12, 8, 3, C.peri); box(5, 12, 6, 1, C.lilac); box(9, 13, 2, 2, C.white); break
+    case 'trap-hex':
+      polygon(g, [[4,1],[12,1],[16,8],[12,15],[4,15],[0,8]], '#FF7088')
+      polygon(g, [[5,2],[11,2],[14,8],[11,14],[5,14],[2,8]], '#682052')
+      polygon(g, [[8,2],[12,2],[9,7],[12,7],[5,15],[7,9],[4,9]], '#FFF479'); break
+    case 'golden-pipe':
+      box(3, 6, 10, 9, '#D9801A'); box(4, 7, 7, 8, C.gold); box(5, 8, 2, 7, '#FFF6AC')
+      box(1, 1, 14, 6, C.gold); box(1, 6, 14, 1, '#A7551A'); box(2, 1, 12, 1, '#FFF9CF')
+      box(3, 2, 10, 2, '#63371E'); box(3, 4, 2, 2, C.white); break
+  }
+  g.restore()
+}
+
+export function meterBar(g, x, y, w, h, frac, {color = C.green, track = C.deep, t = 0} = {}) {
+  if (w <= 2 || h <= 2) return
+  const fill = Math.round((w - 2) * Math.max(0, Math.min(1, Number(frac) || 0)))
+  g.save()
+  roundRectPath(g, x, y, w, h, h / 2)
+  g.fillStyle = track; g.fill?.(); g.strokeStyle = '#FFFFFF66'; g.lineWidth = 1; g.stroke?.()
+  if (fill) {
+    roundRectPath(g, x + 1, y + 1, fill, h - 2, h / 2)
+    g.fillStyle = gradient(g, x, y, x, y + h, C.white, color, color, C.indigo)
+    g.fill?.()
+    if (g.clip) {
+      g.clip(); rect(g, x + 2, y + 1, fill - 1, Math.max(1, h / 4), '#FFFFFF55')
+      sweep(g, x, y, fill + 1, h, t, 2.4)
+    }
+  }
+  g.restore()
+}
+
+export function keyCap(g, label, x, y, color = C.lilac,
+  {w = 18, h = 18, size = 11, t = 0, pulse = false, pressed = false} = {}) {
+  const depth = pressed ? 2 : pulse ? Math.round(2 * Math.max(0, Math.sin(5 * t)) ** 4) : 0
+  const face = h - 4, top = y + depth
+  g.save()
+  roundRectPath(g, x - 1, y + 1, w + 2, h - 1, 4)
+  g.fillStyle = C.deep; g.fill?.()
+  roundRectPath(g, x, y + 3, w, face, 4)
+  g.fillStyle = C.dim; g.fill?.()
+  roundRectPath(g, x, top, w, face, 4)
+  g.fillStyle = gradient(g, x, top, x, top + face, C.white, color); g.fill?.()
+  g.strokeStyle = depth ? color : C.white; g.lineWidth = 1; g.stroke?.()
+  rect(g, x + 3, top + 1, w - 6, 1, '#FFFFFFBB')
+  text(g, label, x + w / 2, top + face / 2 + 1, {size, weight: 900, color: C.deep,
+    align: 'center', base: 'middle', shadow: null, maxWidth: w - 3})
+  g.restore()
+}
+
+/** 같은 등수는 같은 훈장을 단다. 중심점 기준이며 보드와 시상대에서 함께 쓴다. */
+export function rankMedal(g, rank, x, y, w = 28) {
+  const metal = ['#FFD258', '#B8E5FF', '#FFAB77', '#C1B4FA'][rank - 1] ?? C.lilac
+  const h = Math.round(w * 0.64)
+  card(g, x - w / 2, y - h / 2, w, h, {r: h / 2, top: C.white, bottom: metal,
+    border: metal, lineWidth: 1, shadow: false})
+  text(g, ordinal(rank), x, y + 1, {size: Math.round(w * 0.4), color: C.deep, weight: 900,
+    align: 'center', base: 'middle', shadow: null, maxWidth: w - 4})
 }
 
 export function button(g, x, y, w, h, label, opts = {}) {
@@ -392,11 +477,13 @@ export class Sprites {
     // draw() anchors every pose at the idle heel, but a raised jump frame can extend above idle hair.
     return (this.box(login).y1 - this.box(login, frame).y0 + 1) * scale
   }
-  /** Square head crop of the idle frame into a size x size box at (x, y). */
-  head(g, login, x, y, size) {
-    const img = this.assets.img(spritePaths(login)[0])
+  /** 현재 자세의 머리만 자른다. 프레임이 누락되면 정지 자세로 대체한다. */
+  head(g, login, x, y, size, frame = 0) {
+    const paths = spritePaths(login)
+    if (frame && !this.assets.img(paths[frame])) frame = 0
+    const img = this.assets.img(paths[frame])
     if (!img) return
-    const b = this.box(login)
+    const b = this.box(login, frame)
     const bw = b.x1 - b.x0 + 1
     const side = Math.max(16, Math.min(bw, Math.round((b.y1 - b.y0 + 1) * 0.52)))
     const cx = (b.x0 + b.x1) / 2

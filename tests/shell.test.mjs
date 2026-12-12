@@ -9,6 +9,7 @@ import {Co, rngFrom} from '../src/ui/util.mjs'
 import {Speech, Menu, Banner, Float, Anim} from '../src/ui/widgets.mjs'
 import {Input} from '../src/ui/input.mjs'
 import {TitleScene} from '../src/scenes/title.mjs'
+import {MinigameScene, howtoTap} from '../src/scenes/minigame.mjs'
 import {SelectScene} from '../src/scenes/select.mjs'
 import {ResultsScene} from '../src/scenes/results.mjs'
 import {BoardScene, OVERVIEW} from '../src/scenes/board.mjs'
@@ -143,6 +144,31 @@ test('Olympus: cards, controls and deterministic light render without extended C
   assert.notDeepEqual(draw(1), draw(2))
 })
 
+test('Olympus: all five item silhouettes differ; the meter clamps and a pressed key sinks', () => {
+  const icons = ['double-dice', 'triple-dice', 'steal-item', 'trap-hex', 'golden-pipe']
+  assert.equal(typeof ui.itemIcon, 'function')
+  const shapes = icons.map(item => {
+    const g = canvasRig()
+    ui.itemIcon(g, item, 6, 6, 16)
+    assert.ok(g.calls.some(([op]) => op === 'fill' || op === 'fillRect'), item)
+    return JSON.stringify(g.calls)
+  })
+  assert.equal(new Set(shapes).size, 5)
+  const meter = frac => {
+    const g = canvasRig()
+    ui.meterBar(g, 0, 0, 80, 10, frac, {color: ui.C.green, t: 1})
+    return g.calls
+  }
+  assert.deepEqual(meter(-1), meter(0)); assert.deepEqual(meter(2), meter(1))
+  assert.notDeepEqual(meter(0), meter(0.5)); assert.notDeepEqual(meter(0.5), meter(1))
+  const keyY = pressed => {
+    const g = canvasRig()
+    ui.keyCap(g, 'F', 6, 20, ui.C.green, {pressed})
+    return g.calls.find(([op]) => op === 'fillText')[3]
+  }
+  assert.ok(keyY(true) > keyY(false))
+})
+
 test('Olympus: widgets and both wipes tolerate a path-only canvas, speech keeps its two presses', () => {
   const input = new Input(), sounds = [], g = canvasRig()
   const app = {input, audio: {sfx: name => sounds.push(name), blip() {}}, assets: new ui.Assets(), sprites: {draw() {}}}
@@ -192,6 +218,45 @@ function boardRig({cpu = true, count = 4, speed = 1, auto = false} = {}) {
   }
   return {b, app, step, until}
 }
+
+test('How-to-Play: wide preview, separate objective and controls, four key sets and exact action hit areas', () => {
+  const {app, b} = boardRig({cpu: false})
+  for (const mg of MINIGAMES) {
+    const scene = new MinigameScene(app, {mg, board: b, pending: {kind: mg.kind}})
+    scene.showHowTo(); scene.anim.update(1)
+    const g = canvasRig(), preview = {width: 640, height: 360}
+    app.assets.images.set(`assets/bg/mg/${mg.id}.png`, preview)
+    g.drawImage = (...args) => g.calls.push(['image', ...args])
+    scene.draw(g)
+    const [, , , , , , x, y, w, h] = g.calls.find(([op, im]) => op === 'image' && im === preview)
+    const labels = g.calls.filter(([op]) => op === 'fillText')
+    const at = name => labels.find(([, s]) => s === name)
+    assert.ok(at('OBJECTIVE'), mg.id)
+    assert.ok(w > 272 && w * 9 === h * 16 && y + h < 232)
+    assert.ok(at('OBJECTIVE')[2] > x + w && at('CONTROLS')[3] > at('OBJECTIVE')[3])
+    for (const key of ['F', 'Q', '↵', '⌫', 'H', 'U', '0', '.']) {
+      assert.ok(labels.some(([, s, , y]) => s === key && y > 230 && y < 305), `${mg.id} ${key}`)
+    }
+    for (const [label, choice] of [['START', 'start'], ['PRACTICE', 'practice']]) {
+      const [, , x, y] = at(label)
+      assert.equal(howtoTap({x, y}), choice)
+    }
+    assert.equal(howtoTap({x: 320, y: 330}), null)
+  }
+})
+
+test('How-to-Play: practice timer clears the opening hint in Hot Potato Bomb', () => {
+  const {app, b} = boardRig({cpu: false})
+  const scene = new MinigameScene(app, {mg: BY_ID['merge-conflict'], board: b, pending: {kind: '4way'}})
+  const g = canvasRig(); app.logError = msg => assert.fail(msg)
+  for (const op of ['setTransform', 'arc', 'clip', 'rotate', 'drawImage', 'rect']) g[op] = () => {}
+  scene.stage = 'practice'; scene.practiceInst = scene.mg.create(scene.makeCtx(rngFrom(3)))
+  scene.drawPractice(g)
+  const hint = g.calls.find(([op, s]) => op === 'fillText' && /^Press the shown/.test(s))
+  const timer = g.calls.find(([op, s]) => op === 'fillText' && /^PRACTICE/.test(s))
+  assert.ok(timer[2] - timer[4] / 2 > hint[2] + hint[4] / 2, 'practice tag stays beyond hint text')
+  scene.practiceInst.dispose()
+})
 
 test('input: solo aliases are edges and holds, never shared with P2 or carried into multiplayer', () => {
   const input = new Input(), target = new EventTarget()
@@ -326,6 +391,53 @@ function startTurn(options, items = []) {
   b.co = new Co(b.turn())
   return rig
 }
+
+test('board HUD: framed face crops follow each player and all three bag slots update independently', () => {
+  const {b, app} = startTurn({cpu: false})
+  const imgs = b.order.map(id => {
+    const poses = ui.spritePaths(id).map(path => ({path, width: 100, height: 100}))
+    for (const img of poses) app.assets.images.set(img.path, img)
+    return poses
+  })
+  const draw = () => {
+    const g = canvasRig()
+    g.drawImage = (...args) => g.calls.push(['image', ...args])
+    b.drawHUD(g)
+    return g.calls
+  }
+  const v = b.v(b.order[0]); v.jumpT = 0.3
+  const empty = draw(), faces = empty.filter(([op]) => op === 'image')
+  assert.deepEqual(faces.map(c => c[1]), imgs.map((poses, i) => poses[i ? 0 : 3]))
+  for (const [, , , , sw, sh, , , w, h] of faces) {
+    assert.ok(sw < 70 && sw === sh && w >= 32 && w === h, 'crop the face, not the entire sprite')
+  }
+  const centers = new Set()
+  for (let slot = 0; slot < 3; slot++) {
+    v.items = []; v.items[slot] = 'golden-pipe'
+    const full = draw(), change = full.findIndex((c, i) => JSON.stringify(c) !== JSON.stringify(empty[i]))
+    assert.ok(change >= 0, `missing item in slot ${slot}`)
+    centers.add(full.slice(change).find(([op]) => op === 'translate')[1])
+  }
+  assert.equal(centers.size, 3)
+  v.items = []
+  b.apply({type: 'coins', player: v.id, balance: 28, amount: 18})
+  const coinY = () => draw().find(([op, s]) => op === 'fillText' && s === '28')[3]
+  const rest = coinY(); b.t += 0.18; assert.ok(coinY() < rest)
+})
+
+test('board: action menu tap targets follow the visible rows and skip disabled choices', () => {
+  const {b, app, step, until} = startTurn({cpu: false})
+  const menu = () => b.widgets.find(w => w instanceof Menu && w.anim.v === 1)
+  until(menu)
+  const g = canvasRig(); menu().draw(g)
+  const tap = label => {
+    const [, , x, y] = g.calls.find(([op, s]) => op === 'fillText' && s === label)
+    app.input.pointer({x, y: y - 5}); step()
+  }
+  assert.ok(g.calls.some(([op, s]) => op === 'fillText' && s === 'F'), 'show the seat confirm key')
+  tap('Use Item'); assert.equal(menu().chosen, null)
+  tap('View Board'); until(() => b.mapView)
+})
 
 test('board: inspect the map with arrows and WASD, return without rolling, then use a real item', () => {
   const {b, app, step, until} = startTurn({cpu: false}, ['double-dice'])
