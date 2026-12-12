@@ -35,6 +35,7 @@ export class AudioDirector {
     this.request = 0
     this.bgmCache = new Map() // key -> Promise<AudioBuffer|null>
     this.small = new Map()    // url -> Promise<AudioBuffer|null>
+    this.lastSfx = new Map()  // slot -> last audible start (AudioContext seconds)
     this.duckUntil = 0
     this.minigameIndex = 0
   }
@@ -259,50 +260,73 @@ export class AudioDirector {
     })
   }
 
-  sfx(name, {gain = 1, rate = 1} = {}) {
+  sfx(name, {gain = 1, rate = 1, cooldownMs = name === 'menu_move' || name === 'tick' ? 20 : 35} = {}) {
     const file = this.manifest.sfx?.[name]
     if (name !== 'step') this.log('sfx', {name})
-    if (this.muted || !this.ctx || !file) return
+    if (this.muted || !this.ctx || typeof file !== 'string' || !file) return
+    if (!Number.isFinite(rate) || rate <= 0) return
     const level = (this.manifest.sfxGain?.[name] ?? 1) * gain
     this.loadSmall(this.url(file)).then(buffer => {
       if (!buffer || !this.ctx) return
+      // Check *after* decode: queued calls can resolve at the same audio time.
+      const now = this.ctx.currentTime
+      const last = this.lastSfx.get(name)
+      if (last !== undefined && now + 1e-9 < last + cooldownMs / 1000) return
+      this.lastSfx.set(name, now)
       const src = this.ctx.createBufferSource()
       src.buffer = buffer
       src.playbackRate.value = rate
       const g = this.ctx.createGain()
-      g.gain.value = level
+      const end = now + buffer.duration / rate
+      g.gain.setValueAtTime(level, now)
+      g.gain.setValueAtTime(level, Math.max(now, end - 0.006))
+      g.gain.linearRampToValueAtTime(0, end)
       src.connect(g)
       g.connect(this.sfxBus)
-      src.start()
+      src.start(now)
     })
   }
 
-  /** Looping sfx (dice spin). Returns {stop()} with a short fade. */
+  /** Loop points exclude the WAV's one-shot release. stop() also works while loading or fading in. */
   loop(name) {
     const file = this.manifest.sfx?.[name]
+    const points = this.manifest.sfxLoops?.[name]
+    const level = (this.manifest.sfxGain?.[name] ?? 1) * 0.8
+    const attack = 0.015, release = 0.080
     this.log('sfx-loop', {name})
     const handle = {stopped: false, node: null, gain: null, stop: () => {
+      if (handle.stopped) return
       handle.stopped = true
-      if (handle.node && this.ctx) {
-        const now = this.ctx.currentTime
-        handle.gain.gain.setValueAtTime(handle.gain.gain.value, now)
-        handle.gain.gain.linearRampToValueAtTime(0, now + 0.08)
-        try { handle.node.stop(now + 0.1) } catch {}
-      }
+      if (!handle.node || !this.ctx) return
+      const now = this.ctx.currentTime
+      const param = handle.gain.gain
+      // Anchor the release here, not at the last event (the end of attack,
+      // possibly seconds ago). Also handle a stop halfway through the attack.
+      param.cancelScheduledValues(now)
+      param.setValueAtTime(level * Math.min(1, (now - handle.start) / attack), now)
+      param.linearRampToValueAtTime(0, now + release)
+      handle.node.stop(now + release)
     }}
-    if (this.muted || !this.ctx || !file) return handle
+    if (this.muted || !this.ctx || typeof file !== 'string' || !file) return handle
     this.loadSmall(this.url(file)).then(buffer => {
       if (!buffer || !this.ctx || handle.stopped) return
       const src = this.ctx.createBufferSource()
       src.buffer = buffer
       src.loop = true
+      if (points && points.loopStart >= 0 && points.loopStart < points.loopEnd && points.loopEnd <= buffer.duration) {
+        src.loopStart = points.loopStart
+        src.loopEnd = points.loopEnd
+      }
+      const now = this.ctx.currentTime
       const g = this.ctx.createGain()
-      g.gain.value = (this.manifest.sfxGain?.[name] ?? 1) * 0.8
+      g.gain.setValueAtTime(0, now)
+      g.gain.linearRampToValueAtTime(level, now + attack)
       src.connect(g)
       g.connect(this.sfxBus)
-      src.start()
+      src.start(now)
       handle.node = src
       handle.gain = g
+      handle.start = now
     })
     return handle
   }

@@ -12,8 +12,9 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BGM = ["title", "select", "board", "frenzy", "minigame_intro", "minigame", "results"]
 JINGLES = ["minigame_win", "minigame_lose", "star_get", "turn_start", "game_end"]
-SFX = ["menu_move", "menu_ok", "menu_back", "dice_spin", "dice_hit", "step", "coin_gain", "coin_lose", "star",
-       "roulette", "turn_banner", "item", "start", "finish", "whoosh"]
+SFX = ["menu_move", "menu_ok", "menu_back", "dialog_ok", "dice_spin", "dice_hit", "step", "coin_one",
+       "coin_gain", "coin_big", "coin_lose", "star", "roulette", "turn_banner", "item", "start", "finish",
+       "whoosh", "throw", "power_shot", "hit", "wrong", "jump", "bonus", "tick"]
 
 
 def sha256(p):
@@ -25,7 +26,7 @@ def main():
     errs = []
     m = json.load(open(os.path.join(REPO, "assets", "audio-manifest.json")))
     prov = json.load(open(os.path.join(REPO, "assets", "bgm", "PROVENANCE.json")))["files"]
-    for top in ("bgm", "jingles", "sfx"):
+    for top in ("bgm", "jingles", "sfx", "sfxGain", "sfxLoops"):
         if not isinstance(m.get(top), dict):
             errs.append("missing object %s" % top)
     if errs:
@@ -63,13 +64,21 @@ def main():
         else:
             entry("jingles.%s" % k, m["jingles"][k], False)
     for k in SFX:
-        v = m["sfx"].get(k, "MISSING")
-        if v == "MISSING":
+        if k not in m["sfx"]:
             errs.append("sfx.%s missing" % k)
-        elif v is None:
-            print("note: sfx.%s is null" % k)
+    for k, rel in m["sfx"].items():
+        if not isinstance(rel, str) or not rel.endswith(".wav") or rel.endswith("/mpds-start.wav"):
+            errs.append("sfx.%s needs a playable WAV, got %r" % (k, rel))
         else:
-            files.append(("sfx.%s" % k, v, False))
+            files.append(("sfx.%s" % k, rel, False))
+        gain = m["sfxGain"].get(k)
+        if not isinstance(gain, (float, int)) or not 0 < gain <= 1:
+            errs.append("sfxGain.%s missing or out of range" % k)
+    spin = m["sfxLoops"].get("dice_spin")
+    if not isinstance(spin, dict) or not all(isinstance(spin.get(k), (float, int)) for k in ("loopStart", "loopEnd")):
+        errs.append("sfxLoops.dice_spin needs loop points")
+    elif not 0 < spin["loopStart"] < spin["loopEnd"]:
+        errs.append("sfxLoops.dice_spin loop points out of order")
     for where, rel, needs_prov in files:
         p = os.path.join(REPO, rel or "")
         if not rel or not os.path.isfile(p):
