@@ -195,6 +195,7 @@ export class BoardScene {
     yield* this.shot(this.focusOf(this.order[0]), {zoom: 1, dur: 1.0, max: 4})
     yield* this.banner(`TURN 1/${this.rounds}`, {sub: 'Let the games begin!'})
     this.app.audio.jingle('turn_start')
+    this.skipNextTurnBanner = true
     yield* this.loop()
   }
 
@@ -256,7 +257,8 @@ export class BoardScene {
     yield* this.shot(this.focusOf(id), {zoom: 1, dur: 0.8})
     this.cam.punchZoom(PUNCH, 0.9)
     v.jumpT = 0.45
-    this.app.audio.sfx('turn_banner')
+    if (this.skipNextTurnBanner) this.skipNextTurnBanner = false
+    else this.app.audio.sfx('turn_banner')
     yield* this.banner(`${v.name}'s Turn!`, {sub: v.cpu ? `CPU · P${v.seat + 1}` : `P${v.seat + 1} · ${KEYS_SHORT[v.seat]}`, color: SEAT[v.seat], hold: 0.7})
     // Roll phase (items first).
     while (this.game.state.phase === 'roll') {
@@ -611,6 +613,7 @@ export class BoardScene {
         yield* this.shot(this.focusOf(e.active), {zoom: 1, dur: 0.8})
         yield* this.banner(`TURN ${e.round}/${this.rounds}`, {sub: e.round === this.rounds ? 'Final turn!' : ''})
         this.app.audio.jingle('turn_start')
+        this.skipNextTurnBanner = true
         return
       }
       case 'frenzy': {

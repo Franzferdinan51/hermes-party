@@ -55,10 +55,7 @@ export class Speech {
     if (!this.anim.open) return false
     const press = this.seats.length > 0 && this.app.input.anyPressed('a', this.seats)
     if (!this.complete) {
-      const before = Math.floor(this.shown)
       this.shown = Math.min(this.text.length, this.shown + 30 * dt)
-      this.blipAcc += Math.floor(this.shown) - before
-      if (this.blipAcc >= 3) { this.blipAcc = 0; this.app.audio.blip(1 + (this.shown % 5) * 0.03) }
       if (press) this.shown = this.text.length
       return false
     }

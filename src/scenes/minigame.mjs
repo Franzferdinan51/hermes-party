@@ -153,7 +153,6 @@ export class MinigameScene {
     while (!this.anim.closed) yield 0
     this.showHowTo()
     this.anim = new Anim(0.25)
-    this.app.audio.sfx('item')
     const trackIndex = this.app.audio.nextMinigameTrack()
     this.app.audio.prefetch('minigame', trackIndex)
     for (;;) {

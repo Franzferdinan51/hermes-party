@@ -12,11 +12,11 @@ const originals = {
   dice_spin: 'dice-spin', dice_hit: 'die-hit', step: 'board-step',
   coin_one: 'coin-contact', coin_gain: 'coin-blue', coin_big: 'coin',
   roulette: 'roulette', turn_banner: 'turn-banner', item: 'item-confirm',
-  start: 'native-start', finish: 'native-finish', whoosh: 'x-whoosh',
+  start: 'native-start', finish: 'native-finish',
 }
 const dedicated = {
   menu_back: .14, coin_lose: .26, throw: .13, power_shot: .24, hit: .15,
-  wrong: .22, jump: .13, bonus: .36, tick: .06,
+  wrong: .22, jump: .13, bonus: .36, tick: .06, whoosh: .28,
 }
 
 test('SFX: confirmation, dialogue, board, pickups and actions use their own cues', () => {

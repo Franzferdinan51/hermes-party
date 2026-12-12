@@ -93,7 +93,7 @@ export class SelectScene {
   lock(s, login) {
     s.locked = login
     s.lockT = 0
-    this.app.audio.sfx('menu_ok')
+    this.app.audio.sfx('menu_ok', s.mode === 'cpu' ? {gain: 0.45} : undefined)
   }
 
   moveCursor(s, dx, dy) {
@@ -224,7 +224,6 @@ export class SelectScene {
       if (th.hop <= 0) {
         th.hop = 0.09 + th.t * 0.05
         s.cell = Math.floor(rng() * this.roster.length)
-        this.app.audio.sfx('menu_move')
       }
       if (th.t >= th.dur) {
         const options = this.free()

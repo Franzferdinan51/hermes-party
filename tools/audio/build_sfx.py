@@ -39,8 +39,8 @@ SLOTS = {
     'item': ('mpds-item-confirm', .72),
     'start': ('mpds-native-start', .41),
     'finish': ('mpds-native-finish', .41),
-    'whoosh': ('mpds-x-whoosh', .50),
-    'throw': ('sfx-throw', .74),
+    'whoosh': ('sfx-whoosh', .28),
+    'throw': ('sfx-throw', .56),
     'power_shot': ('sfx-power-shot', .61),
     'hit': ('sfx-hit', .70),
     'wrong': ('sfx-wrong', .58),
@@ -170,6 +170,12 @@ def synthesize():
     t = clock(.06)
     tick = voice(t, 1360 + 860 * np.exp(-t / .004)) + .32 * air(t, 3400, 900, 6)
     yield 'tick', tick * env(t, .06, .006, .001, .019)
+
+    # Soft iris/wipe air sweep for scene transitions: zero chime/melody so it never clashes or sounds cut off.
+    t = clock(.28)
+    sweep_a = air(t, 650, 320, 7) * rise(t / .09) * rise((.28 - t) / .13)
+    sweep_b = air(t, 1400, 520, 8) * rise((t - .03) / .08) * rise((.28 - t) / .11)
+    yield 'whoosh', (.68 * sweep_a + .36 * sweep_b) * env(t, .28, .12, .025, .090)
 
 
 def main():
