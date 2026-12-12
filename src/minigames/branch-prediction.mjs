@@ -1,220 +1,297 @@
+// The camera and all runners share the same courtyard coordinates. No screen-space hit proxies.
 import { clamp, splitSolo, drawBg, drawActor, makeJuice, makeJuiceFlow, drawJuiceFlow,
   shadow, text, seatOf, tagColor } from './lib-b/common.mjs';
 import { gradient, halo, polygon, pill, wings, card } from '../ui/draw.mjs';
 import { tagSlots } from './lib-fx/olympus.mjs';
 
-const PLAY = 17, START = 50, END = 508, WARNING = 0.56, FLIGHT = 0.43;
-const laneY = lane => 122 + 94*lane;
-const stone = '#4A3F47', gold = '#FFCF65', cream = '#FFF9D8';
+const PLAY = 19, RELOAD = 0.9, FOCUS = 26, HIDE = 2.35;
+const gold = '#FFCC58', ivory = '#FFF9DA', ink = '#20203E', aqua = '#66FFEE';
+const TAU = 2 * Math.PI;
+const covers = [
+  {x:92, y:149, type:'pillar'}, {x:320, y:149, type:'bush'}, {x:548, y:149, type:'pillar'},
+  {x:57, y:269, type:'bush'}, {x:206, y:291, type:'owl'}, {x:434, y:291, type:'owl'}, {x:583, y:269, type:'bush'},
+];
+const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
+const axis = key => [Number(key.right)-Number(key.left), Number(key.down)-Number(key.up)];
+function move(a,dx,dy,d) {
+  const len = Math.hypot(dx,dy) || 1;
+  a.x = clamp(a.x + dx*d/len,30,610);
+  a.y = clamp(a.y + dy*d/len,117,312);
+}
 
-function badge(g, p, x, y) {
-  pill(g, x - 12, y - 7, 24, 14, { border: tagColor(p), gloss: false });
-  text(g, `P${seatOf(p) + 1}`, x, y, { color: tagColor(p), size: 10, shadow: false });
+function disc(g,x,y,r,c) {
+  g.beginPath(); g.arc(x,y,r,0,TAU); g.fillStyle=c; g.fill();
 }
-function disc(g, x, y, r, color) {
-  g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fillStyle = color; g.fill();
+function ring(g,x,y,r,w,c,start=0,end=TAU) {
+  g.beginPath(); g.arc(x,y,r,start,end); g.strokeStyle=c; g.lineWidth=w; g.stroke();
 }
-function line(g, x, y, u, v, color, width) {
-  g.beginPath(); g.moveTo(x, y); g.lineTo(u, v);
-  g.lineWidth = width; g.strokeStyle = color; g.stroke();
+function badge(g,p,x,y) {
+  pill(g,x-12,y-7,24,14,{border:tagColor(p),gloss:false});
+  text(g,`P${seatOf(p)+1}`,x,y,{size:10,color:tagColor(p),shadow:false});
 }
 
-function corridor(g,lane,t,warning) {
-  const y = laneY(lane);
-  card(g,12,y-50,534,78,{r:14,top:'#D1C6AD',bottom:'#796355',border:'#433038',lineWidth:2});
-  for (let j=0;j<8;j++) {
-    const x = 16+j*66;
-    const marble = gradient(g,x,y-47,x+50,y+25,'#C5BFA9',cream,j%2?'#D6C8AE':'#E5D9BF');
-    card(g,x,y-46,65,68,{r:6,fill:marble,border:'#BAA785',shadow:false,lineWidth:1});
-    polygon(g,[[x+7,y-45],[x+22,y-33],[x+31,y-35],[x+53,y-9],[x+30,y-33],[x+21,y-31]],'#A67F5944');
-    if (j && j<7) polygon(g,[[x+21,y-22],[x+36,y-12],[x+21,y-2],[x+30,y-2],[x+45,y-12],[x+30,y-22]],'#976C4547');
-  }
-  if (warning) {
-    const blink = Math.cos(t*30)>0;
-    pill(g,17,y-43,512,63,{border:'#F43721',fill:blink?'#FA393147':'#FF793218',lineWidth:2,gloss:false});
-    for (let j=0;j<3;j++) {
-      const x = 471 - 24*j - t*150%24;
-      polygon(g, [[x,y-11],[x+14,y-28],[x+22,y-28],[x+9,y-11],[x+22,y+6],[x+14,y+6]], blink?'#E92A11':'#FFA438');
+// Carved marble, leafy roses and a pair of owl guardians mark the seven shelters.
+function shelter(g,c) {
+  g.save(); g.translate(c.x,c.y);
+  shadow(g,6,29,58);
+  if (c.type==='bush') {
+    for (let i=0;i<9;i++) {
+      const x = (i-4)*10, y = 7+Math.abs(i-4)*3;
+      disc(g,x,y-5,14,'#154942');
+      disc(g,x-1,y-10,12,gradient(g,x,y-22,x,y+3,'#BFEC6B','#489F52','#1D5C43'));
     }
-  }
-}
-
-function arch(g) {
-  const stoneLight = gradient(g,498,0,536,0,'#7D5633',cream,gold,'#A56B38');
-  for (let i=0;i<32;i++) for (let j=0;j<2;j++) {
-    const x=499+j*8, y=74+i*8;
-    polygon(g,[[x,y],[x+8,y],[x+8,y+8],[x,y+8]],(i+j)%2?'#251D38':'#FFFFFF');
-  }
-  for (const y of [57,151,245,339]) {
-    card(g,493,y-10,36,19,{fill:stoneLight,border:stone,r:4});
-    pill(g,488,y-12,46,7,{fill:cream,border:'#83562D'});
-    pill(g,488,y+6,46,7,{fill:gold,border:'#83562D'});
-    disc(g,510,y,6,stone); disc(g,510,y,4,'#27E9FF');
-  }
-  wings(g,510,39,8,37,gold);
-  polygon(g,[[495,49],[499,32],[521,32],[525,49]],gold);
-  text(g,'FINISH',510,19,{size:14,color:cream});
-}
-
-function trap(g,h,t) {
-  const x=h.x, y=laneY(h.lane)-12;
-  shadow(g,x,y+27,52);
-  g.save(); g.translate(x,y);
-  if (h.spikes) {
-    card(g,-31,7,62,17,{r:4,top:'#ED5333',bottom:'#641835',border:stone,lineWidth:2});
-    for (let j=-1;j<=1;j++) {
-      const u=j*19;
-      polygon(g,[[u-10,12],[u,-31],[u+10,12]],'#2E243D');
-      polygon(g,[[u-7,9],[u,-24],[u,9]],'#FFFFF1');
-      polygon(g,[[u,9],[u,-24],[u+7,9]],'#8EA5CC');
-      disc(g,u,17,3,gold);
+    for (let i=0;i<32;i++) {
+      const x = (37*i)%91-45, y = 19-(i*17)%36+Math.abs(x)*0.14;
+      const s=i%2 ? 1:-1;
+      polygon(g,[[x,y+4],[x-7*s,y-4],[x-8*s,y-10],[x+s,y-6],[x+2*s,y]],i%3?'#388346':'#8AC73F');
+      polygon(g,[[x,y+4],[x-8*s,y-10],[x+s,y-6],[x+2*s,y]],i%3?'#73C448':'#CFEF64');
+      if (i%4===1) {
+        disc(g,x,y,5,'#AF3953'); disc(g,x-1,y-2,4,'#FF86A1'); disc(g,x,y-3,2,ivory);
+      }
     }
   } else {
-    g.rotate(x/30);
-    disc(g,0,0,31,'#342636'); disc(g,0,0,28,'#746666');
-    for (let i=0;i<8;i++) {
-      g.rotate(Math.PI/4);
-      polygon(g,[[-10,-22],[0,-28],[11,-23],[6,-14],[-6,-15]],i%2 ? '#90847F' : '#BAA894');
-      polygon(g,[[0,-29],[10,-23],[4,-23],[-6,-25]],'#E2CFB0');
+    const marble=gradient(g,-26,0,27,0,'#9B8169','#FFF8D7','#F6E9CC','#C8B9A6','#7E7887');
+    const trim=gradient(g,0,-6,0,12,'#996134',gold,ivory,'#865732');
+    const slab=(x,y,w,h,fill) => card(g,x,y,w,h,{fill,border:'#715A48',r:3,shadow:false,lineWidth:1});
+    slab(-36,18,72,11,marble); slab(-31,11,62,10,marble); slab(-29,5,58,8,trim);
+    if (c.type==='pillar') {
+      slab(-23,-57,46,63,marble);
+      for (let x=-19;x<22;x+=8) {
+        pill(g,x,-51,5,51,{fill:'#74666347',border:'#FDF2DA88',gloss:false});
+      }
+      slab(-27,-61,54,9,trim); slab(-33,-71,66,12,marble);
+      for (const x of [-24,24]) {
+        disc(g,x,-59,9,'#8D7968'); disc(g,x,-60,8,ivory); ring(g,x,-60,4,2,'#A99479',0,5);
+      }
+      polygon(g,[[-10,-58],[0,-68],[10,-58],[0,-48]],'#9D5920');
+      polygon(g,[[-7,-58],[0,-65],[7,-58],[0,-51]],gold);
+    } else {
+      slab(-28,-3,56,11,marble);
+      disc(g,0,-24,24,'#706571'); disc(g,-1,-25,23,marble);
+      for (const side of [-1,1]) {
+        g.save(); g.scale(side,1);
+        polygon(g,[[5,-29],[24,-35],[30,-23],[26,0],[10,-12]],'#837B80');
+        for (let j=0;j<3;j++) polygon(g,[[7+j*6,-27],[15+j*6,-31],[24+j*2,-5],[14+j*4,-11]],marble);
+        polygon(g,[[0,-46],[28,-64],[24,-31],[5,-17]],'#6C5B5B');
+        polygon(g,[[0,-43],[26,-60],[21,-32],[3,-21]],marble);
+        disc(g,11,-37,11,'#8D785F'); disc(g,11,-38,9,ivory); disc(g,11,-38,6,'#534C57');
+        disc(g,10,-39,3,gold); disc(g,9,-40,1.5,ivory);
+        g.restore();
+      }
+      polygon(g,[[-6,-32],[0,-37],[6,-32],[0,-21]],'#83542E');
+      polygon(g,[[-5,-32],[0,-37],[5,-32],[0,-25]],gold);
     }
-    disc(g,0,0,17,stone); disc(g,0,0,14,'#867572');
-    polygon(g,[[-19,-15],[-4,-6],[-7,3],[4,6],[9,19],[0,8],[-11,4],[-8,-5]],'#443235');
-    polygon(g,[[1,6],[8,-5],[15,-3],[24,-12],[16,0],[9,-2]],'#443235');
-    g.rotate(-x/30); halo(g,-10,-13,21,cream,0.55);
   }
-  for(let j=0;j<4;j++) disc(g,31+7*j,22+Math.sin(t*22+j)*3,6-j,'#FFFBE0AA');
+  g.restore();
+}
+
+function courtyard(g) {
+  // Warm the existing twilight plate without obscuring its statues and avenue.
+  g.save(); g.globalCompositeOperation='screen';
+  const sun=gradient(g,0,0,0,345,'#FFEDBA9C','#FFE09970','#FFDEA329');
+  polygon(g,[[0,0],[640,0],[640,360],[0,360]],sun);
+  halo(g,192,0,230,'#FFF1A7',0.88);
+  for (const x of [30,46,129,217]) polygon(g,[[x,0],[x+18,0],[x+230,314],[x+163,298]],'#FFF8CD38');
+  g.restore();
+  for (const c of covers) shelter(g,c);
+}
+
+function scope(g,lens,focused,t) {
+  const {x,y,reload}=lens;
+  const bright=focused ? '#FF6047' : aqua;
+  g.save(); g.translate(x,y);
+  const rim=gradient(g,-58,-65,52,72,'#8F4820',ivory,gold,'#905129','#FFE48D',ivory,'#BA6B27');
+  const glass=gradient(g,-50,-60,44,59,'#98FBFF58','#FFFFFF0A','#4EB2FF28');
+  disc(g,0,0,72,glass);
+  ring(g,0,0,76,12,ink); ring(g,0,0,76,8,rim); ring(g,0,0,69,1.5,ivory);
+  ring(g,0,0,62,3,'#FAFFFF99',3.55,4.41); ring(g,0,0,59,1,'#FAFFFFDD',3.76,4.47);
+  ring(g,0,0,64,2,'#FFFFFF88',0.47,1.25);
+  for (let i=0;i<40;i++) {
+    g.rotate(TAU/40);
+    const major = i%10===9;
+    polygon(g,[[-1,-69],[1,-69],[1,major?-41:-63],[-1,major?-41:-63]],ink);
+    if (major) {
+      polygon(g,[[-9,-77],[0,-88],[9,-77],[0,-64]],ink);
+      polygon(g,[[-7,-77],[0,-85],[7,-77],[0,-68]],gold);
+      polygon(g,[[-4,-77],[0,-82],[4,-77],[0,-72]],bright);
+      polygon(g,[[-5,-38],[5,-38],[0,-30]],ivory);
+    }
+  }
+  if (reload>0) ring(g,0,0,72,3,aqua,-TAU/4,TAU*(0.75-reload/RELOAD));
+  else halo(g,53,-54,18,ivory,0.8+0.18*Math.sin(t*7));
+  g.restore();
+}
+
+// 렌즈 외곽은 주자를 가리지 않고 중앙 초점만 캐릭터 위에 표시한다.
+function reticle(g,lens,focused) {
+  const bright=focused ? '#FF6047' : aqua;
+  g.save(); g.translate(lens.x,lens.y);
+  for (let i=0;i<4;i++) {
+    const a=i*TAU/4;
+    ring(g,0,0,FOCUS,4,ink,a+0.22,a+1.35);
+    ring(g,0,0,FOCUS,2.3,bright,a+0.22,a+1.35);
+  }
+  disc(g,0,0,3,ink); disc(g,0,0,1.7,bright);
   g.restore();
 }
 
 export default {
-  id:'branch-prediction',kind:'1v3',title:'Boulder Gauntlet',durationSec:PLAY+5.2,
-  rules:'Get two runners through the checkered arch! Switch lanes or leap over the traps. The boss picks a lane to send boulders and spikes rolling left.',
-  controls:'↑ ↓ lanes. Runners: hold → to sprint, A dash-jump. Boss: A release.',
+  id:'branch-prediction', kind:'1v3', title:'Temple Sniper', durationSec:PLAY+5.2,
+  rules:'Snap all runners before time runs out! Hide until the shield fades, then reach new cover. One survivor saves the team.',
+  controls:'Move in any direction. Hunter: A snap. Runners: A dash.',
   create(ctx) {
     const fx = makeJuice(ctx), flow = makeJuiceFlow(ctx,fx,PLAY);
     const {solo,team} = splitSolo(ctx.players);
-    const need = Math.min(2,team.length);
-    const runners = team.map((p,i) => ({p, x:START, y:laneY(i), lane:i, speed:27 + 5*ctx.rng(),
-      air:0, rest:0, stun:0, inv:0, think:0, moving:false, done:0, switchTime:0}));
-    let lane=1, cool=0, count=0, traps=[], aiDelay=0.32;
+    const runners = team.map((p,i) => ({p, x:140+i*180, y:221, dx:0, dy:-1, moving:false,
+      dash:0, rest:0, cover:null, shield:0, goal:null, wait:0, caught:0}));
+    const lens = {x:320,y:166,reload:0};
+    let focus = null, nextLook = 0.4, captured = 0;
 
-    function boss(dt) {
-      const key=flow.human(solo);
-      cool-=dt*flow.tempo; aiDelay-=dt;
-      if (key) lane=clamp(lane+Number(key.pDown)-Number(key.pUp),0,2);
-      else if (aiDelay<=0 && cool<=0) {
-        const targets = runners.filter(r => !r.done);
-        targets.sort((a,b)=>b.x-a.x);
-        if (!targets.length) return;
-        const r = targets[Math.floor(ctx.rng()*Math.min(2,targets.length))];
-        lane = ctx.rng()<0.85 ? r.lane : Math.floor(ctx.rng()*3);
+    // Reserve distinct hiding places. A runner commits to the next crossing before dashing.
+    function flee(r) {
+      if (r.goal && distance(r,r.goal)<4) {
+        if (r.wait > flow.sinceGo) return [0,0,false];
+        r.goal = null;
       }
-      if (cool<=0 && (key ? (key.pA || key.a) : aiDelay<=0)) {
-        count++; cool=0.91; aiDelay=0.68+ctx.rng()*0.49;
-        traps.push({lane,x:510,spikes:count%3===0,delay:WARNING,struck:new Set()});
-        fx.sfx('tick');
+      if (!r.goal) {
+        const choices = covers.filter(c => c!==r.cover && !runners.some(o => !o.caught && o.goal===c));
+        choices.sort((a,b) => distance(a,r)-distance(b,r));
+        r.goal = choices[Math.floor(ctx.rng()*Math.min(3,choices.length))];
+        r.wait = flow.sinceGo + distance(r,r.goal)/155 + 0.65 + ctx.rng()*0.85;
       }
+      const dash = r.rest<=0 && distance(r,r.goal)>76 && (distance(lens,r)<120 || ctx.rng()<0.04);
+      return [r.goal.x-r.x,r.goal.y-r.y,dash];
     }
 
     function run(r,dt) {
-      if (r.done) return;
-      r.rest-=dt; r.air-=dt; r.stun-=dt; r.inv-=dt; r.think-=dt; r.switchTime-=dt;
-      const key = flow.human(r.p);
-      let jump=false, change=0;
+      r.rest -= dt; r.dash -= dt;
+      if (r.dash<=0) {
+        const key = flow.human(r.p);
+        const [dx,dy,dash] = key ? [...axis(key),key.pA] : flee(r);
+        r.moving = !!(dx || dy);
+        if (r.moving) { r.dx = dx; r.dy = dy; }
+        if (dash && r.rest<=0 && (r.moving || !(key?.left || key?.right || key?.up || key?.down))) {
+          r.dash = 0.18; r.rest = 1.35;
+          fx.sfx('jump',r.p.id); fx.burst(r.x,r.y+17,ivory,6);
+        }
+      }
+      const speed = r.dash>0 ? 390 : r.moving ? 155 : 0;
+      move(r,r.dx,r.dy,speed*dt*flow.tempo);
+      const cover = covers.find(c => distance(c,r)<(c.type==='bush'?35:29));
+      // Stepping out and back into the same hiding place never refills it.
+      if (cover && cover!==r.cover) { r.cover = cover; r.shield = HIDE; }
+      r.shield = Math.max(0,r.shield-dt);
+      r.hidden = !!cover && r.shield>0;
+    }
+
+    function hunt(dt) {
+      const t = flow.sinceGo, key = flow.human(solo);
+      lens.reload = lens.reload <= dt+1e-9 ? 0 : lens.reload-dt;
+      let snap = false;
       if (key) {
-        r.moving=key.right || key.pRight;
-        change=Number(key.pDown)-Number(key.pUp); jump=key.pA;
-      } else if (r.think<=0) {
-        r.moving=true; r.think=0.14 + ctx.rng()*0.21;
-        const threat=traps.find(h => h.lane===r.lane && !h.struck.has(r) && h.x>=r.x-17 &&
-          h.delay + (h.x-r.x)/250 < 0.39 && h.x-r.x<127);
-        if (threat && ctx.rng()<0.6) {
-          if (r.rest<=0 && threat.delay<=0.14) jump=true;
-          else change=r.lane===0?1:r.lane===2?-1:ctx.rng()<0.5?1:-1;
-        } else if (!threat && r.rest<=0 && ctx.rng()<0.11) jump=true;
-      }
-      if (r.stun<=0) {
-        if (change && r.switchTime<=0) {
-          r.lane=clamp(r.lane+change,0,2); r.switchTime=0.22;
+        const [dx,dy] = axis(key);
+        move(lens,dx,dy,300*dt);
+        snap = key.pA;
+      } else {
+        // Track the last visible position, not an invisible runner or a future movement.
+        if (t>=nextLook) {
+          const seen = runners.filter(r => !r.caught && !r.hidden);
+          seen.sort((a,b) => distance(a,lens)-distance(b,lens));
+          const target = seen[0];
+          focus = target ? {x:target.x, y:target.y} : null;
+          nextLook = t+0.17+ctx.rng()*0.19;
         }
-        if (jump && r.rest<=0) {
-          r.air=FLIGHT; r.rest=1.65; fx.sfx('jump',r.p.id); fx.burst(r.x,r.y,cream,5);
+        if (focus) {
+          const d = distance(focus,lens);
+          move(lens,focus.x-lens.x,focus.y-lens.y,Math.min(d,276*dt*flow.tempo));
+          snap = d<12;
         }
-        r.y+=clamp(laneY(r.lane)-r.y,-dt*515,dt*515);
-        const speed=key ? 34 : r.speed;
-        r.x+=dt*flow.tempo*((r.moving?speed:0)+(r.air>0?51:0));
       }
-      if (r.air<=0 && r.inv<=0) for (const h of traps) {
-        if (h.delay>0 || h.struck.has(r) || Math.abs(r.y-laneY(h.lane))>39 || Math.abs(h.x-r.x)>33) continue;
-        h.struck.add(r); r.inv=0.94; r.stun=0.51; r.x=Math.max(START,r.x-48);
-        fx.burst(r.x+24,r.y-19,[gold,stone,cream],12); fx.hitStop(60); fx.sfx('hit'); fx.shake(0.32); break;
-      }
-      if (r.x>=END) { r.x=END; r.done=flow.sinceGo; fx.burst(END,r.y-21,gold,16); fx.sfx('coin_gain'); }
+      if (!snap || lens.reload>0) return;
+      lens.reload = RELOAD; focus = null; nextLook = t+0.3;
+      fx.sfx('throw'); fx.shake(0.14);
+      const inFrame = runners.filter(r => !r.caught && !r.hidden && distance(r,lens)<=FOCUS);
+      if (!inFrame.length) return;
+      const r = inFrame.sort((a,b) => distance(a,lens)-distance(b,lens))[0];
+      r.caught = t; captured++;
+      fx.burst(r.x,r.y,[ivory,gold,tagColor(r.p)],24); fx.sfx('hit'); fx.shake(0.24);
     }
 
     function step(dt) {
-      boss(dt);
-      for (const h of traps) {
-        if (h.delay>0) {
-          h.delay-=dt;
-          if (h.delay<=0) { fx.sfx('throw'); fx.burst(510,laneY(h.lane)-15,cream,8); }
-        } else h.x-=dt*flow.tempo*(h.spikes?165:223);
-      }
-      traps=traps.filter(h=>h.x>-42);
-      for (const r of runners) run(r,dt);
-      const won=runners.filter(r=>r.done).length>=need;
-      if (flow.timeUp() || won) {
-        const ids=[...runners].sort((a,b)=>b.x-a.x || a.done-b.done).map(r=>r.p.id);
-        flow.finish({winners:won ? ids : [solo.id], ranking:won ? [...ids,solo.id] : [solo.id,...ids]},
-          won ? 'Through the arch!' : 'The boss held the line!');
+      for (const r of runners) if (!r.caught) run(r,dt);
+      hunt(dt);
+      const won = captured===team.length;
+      if (won || flow.timeUp()) {
+        const ids = [...runners].sort((a,b) => (b.caught || PLAY+1)-(a.caught || PLAY+1)).map(r=>r.p.id);
+        flow.finish({winners:won?[solo.id]:ids,ranking:won?[solo.id,...ids]:[...ids,solo.id]},
+          won ? 'Perfect album!' : `Escaped!   ${team.length-captured} / ${team.length}`);
       }
     }
 
+    // Cache the intricate stonework separately so ctx.bg is always the first draw.
+    let scenery = null;
     function draw(g) {
       const t=Math.max(0,flow.sinceGo);
-      drawBg(g,ctx,640,360,()=>disc(g,320,180,390,'#37584B'));
+      drawBg(g,ctx,640,360,()=>disc(g,320,180,390,'#62736F'));
       if (!flow.carding) {
         fx.beginWorld(g);
-        for (let i=0;i<3;i++) corridor(g,i,t,traps.some(h=>h.delay>0 && h.lane===i));
-        arch(g);
-        for (const h of traps) if (h.delay<=0) trap(g,h,t);
-        const sy=laneY(lane);
-        halo(g,582,sy-13,53,'#FF552C',1);
-        card(g,549,sy-3,74,20,{r:8,top:gold,bottom:'#AC4F24',border:stone,rivets:true});
-        polygon(g,[[534,sy-18],[550,sy-31],[550,sy-5]],cool<=0?gold:'#FF4421');
-        drawActor(g,fx,solo,585,sy-5,{h:50,flip:true,air:cool>.8});
-        badge(g,solo,585,sy-69);
-        // Spread crowded lanes in screen space only. World x remains the finish/collision coordinate.
-        const visible = [...runners].sort((a,b)=>a.x-b.x).map(r=>({r,x:r.x,y:r.y,h:43}));
-        for (let i=1;i<visible.length;i++) for(let j=0;j<i;j++) {
-          const a=visible[i], b=visible[j];
-          if (Math.abs(a.y-b.y)<48) a.x=Math.max(a.x,b.x+44);
+        if (!scenery && typeof OffscreenCanvas!=='undefined') {
+          scenery = new OffscreenCanvas(640,360);
+          courtyard(scenery.getContext('2d'));
         }
-        for (let i=visible.length-1;i>=0;i--) {
-          const a=visible[i]; a.x=Math.min(528,a.x);
-          for(let j=i+1;j<visible.length;j++) if(Math.abs(a.y-visible[j].y)<48) a.x=Math.min(a.x,visible[j].x-44);
-          if (a.r.air>0) a.y-=30*Math.sin(Math.PI*a.r.air/FLIGHT);
+        if (scenery) g.drawImage(scenery,0,0); else courtyard(g);
+        const bodies = runners.filter(r=>!r.caught).sort((a,b)=>a.y-b.y).map(r=>({r,x:r.x,y:r.y+21,h:r.hidden?38:48}));
+        const focused = bodies.some(({r})=>!r.hidden && distance(r,lens)<=FOCUS);
+        scope(g,lens,focused,t);
+        const slot = tagSlots(bodies);
+        for (const {r,x,y,h} of bodies) {
+          const dash=r.dash>0;
+          if (!r.hidden) {
+            shadow(g,x,y,32);
+            if (dash || r.moving) {
+              const d=Math.hypot(r.dx,r.dy)||1;
+              for (let i=0;i<3;i++) {
+                const a=(t*4+i/3)%1, len=a*(dash?63:27);
+                const u=x-r.dx/d*len, v=y-r.dy/d*len;
+                disc(g,u,v-4,6*(1-a),'#FFEEC3B3');
+                g.save(); g.translate(u,v); g.scale(1,0.36);
+                ring(g,0,0,3+a*9,1.7,'#FFFDDA80'); g.restore();
+              }
+            }
+          } else {
+            ring(g,x,y-18,23,4,ink);
+            ring(g,x,y-18,23,2.5,r.shield<0.5?'#FF7558':aqua,-TAU/4,TAU*(r.shield/HIDE-0.25));
+          }
+          drawActor(g,fx,r.p,x,y,{h:h-4,t,flip:r.dx<0,alpha:r.hidden?0.56:1,moving:r.moving,air:dash});
         }
-        const slot=tagSlots(visible);
-        for (const {r,x,y} of visible.sort((a,b)=>a.y-b.y)) {
-          shadow(g,x,r.y,32);
-          if (r.air>0) for (let i=1;i<=3;i++) line(g,x-11,y-10*i,x-14-7*i,y-10*i,cream,3);
-          drawActor(g,fx,r.p,x,y,{h:43,t,moving:r.moving && r.stun<=0,air:r.air>0||!!r.done,stars:r.stun>0});
-          const [u,v]=slot(x,y-(r.stun>0?56:47),24); badge(g,r.p,u,v-6);
-          if (r.done) text(g,'✓',x+21,y-35,{color:'#4BFF8C',size:18});
-          else if (r.rest<=0) disc(g,u+10,v-11,2.5,'#70FFE6');
+        reticle(g,lens,focused);
+        for (const {r,x,y,h} of bodies) {
+          const [u,v]=slot(x,y-h-4,26);
+          badge(g,r.p,u,v-6);
+          if (r.rest<=0) disc(g,u+10,v-11,2.5,aqua);
+        }
+        if (lens.reload>RELOAD-0.18) {
+          const u=(RELOAD-lens.reload)/0.18;
+          g.save(); g.globalAlpha *= (1-u)**2;
+          disc(g,lens.x,lens.y,82,'#FFFFFFCA');
+          ring(g,lens.x,lens.y,41+u*87,6,ivory); g.restore();
         }
         fx.endWorld(g); fx.drawOverlay(g);
         if (flow.phase!=='slow') {
-          fx.drawTimer(g,320,16,flow.clockLeft);
-          pill(g,12,5,136,24,{border:gold});
-          text(g,`Finish   ${runners.filter(r=>r.done).length} / ${need}`,80,17,{color:cream,size:14});
+          fx.drawTimer(g,320,18,flow.clockLeft);
+          pill(g,10,6,167,33,{border:gold,lineWidth:1.5});
+          drawActor(g,fx,solo,30,37,{h:30}); badge(g,solo,62,22);
+          text(g,lens.reload>0?'RELOAD':'A   SNAP',124,17,{size:11,color:ivory});
+          pill(g,85,25,76,7,{border:gold,fill:ink});
+          pill(g,87,27,Math.max(3,72*(1-lens.reload/RELOAD)),3,{lineWidth:0,fill:aqua,border:aqua});
+          pill(g,483,6,145,28,{border:gold});
+          text(g,`Photos   ${captured} / ${team.length}`,555,20,{color:ivory,size:15});
         }
       }
-      drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,'↑ ↓ switch     •     → sprint     •     A leap / release',
-        [{s:`Get ${need} through the arch!     Boss: pick a lane and press A!`}],
-        {x:133,y:35,w:348,numY:192,numSize:42,size:12});
+      drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,'Hunter: A snap    •    Runners: A dash to cover',
+        [{s:'Snap every runner!    One survivor saves the team.'}],
+        {x:130,y:44,w:380,numY:flow.playing?64:111,numSize:37});
     }
-    return {update(dt) { flow.update(dt,step); return flow.done ? flow.result : null; }, draw, dispose() { traps.length=0; }};
+    return {update(dt) { flow.update(dt,step); return flow.done ? flow.result : null; }, draw, dispose() { scenery=null; }};
   },
 };

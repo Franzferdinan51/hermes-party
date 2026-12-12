@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
+const GAMEPLAY = new Set(['tick','start','finish','throw','power_shot','hit','wrong','coin_lose','jump','coin_one','coin_gain','coin_big','bonus']);
 const IDS = (process.env.MINI_B_IDS || 'jailbreak-dodge,gpu-heist,pair-programming').split(',');
 const KIND = { 'jailbreak-dodge': '1v3', 'gpu-heist': '1v3', 'pair-programming': '2v2' };
 
@@ -69,6 +70,7 @@ function checkResult(mod, out, players) {
   assert.deepEqual([...r].sort(), [...ids].sort(), `${mod.id}: ranking must be a permutation`);
   assert.ok(Array.isArray(out.res.winners) && out.res.winners.length > 0, `${mod.id}: winners non-empty`);
   for (const w of out.res.winners) assert.ok(ids.includes(w), `${mod.id}: winner ${w} not a player`);
+  for (const sound of new Set(out.sfxLog)) assert.ok(GAMEPLAY.has(sound), `${mod.id}: ${sound}`);
   assert.ok(out.sfxLog.includes('start') && out.sfxLog.includes('finish'), `${mod.id}: start/finish sfx`);
   assert.ok(out.drawCalls > 0, `${mod.id}: draw issued calls`);
 }
@@ -341,7 +343,24 @@ for (const id of IDS) {
   });
 }
 
-const titles = { 'jailbreak-dodge': 'Zeus Cannon', 'gpu-heist': 'Treasure Heist', 'pair-programming': 'Rowboat Rapids' };
+for (const id of ['gpu-heist', 'pair-programming'].filter(id => mods[id])) {
+  test(`${id}: 200 distinct CPU seeds stay within 40–60% and replay at speed 8`, t => {
+    const mod = mods[id];
+    let wins = 0;
+    for (let seed = 1; seed <= 200; seed++) {
+      const players = makePlayers(4, TEAMS[mod.kind]);
+      const a = run(mod, seed, players);
+      checkResult(mod, a, players);
+      const b = run(mod, seed, makePlayers(4, TEAMS[mod.kind]), {dt: 8 / 60});
+      assert.deepEqual(b.res, a.res, `${id}: inconsistent seed ${seed}`);
+      if (a.res.winners.includes('p0')) wins++;
+    }
+    t.diagnostic(`${id}: ${mod.kind === '1v3' ? 'guard' : 'blue'} ${wins}/200`);
+    assert.ok(wins >= 80 && wins <= 120, `${id}: ${wins}/200`);
+  });
+}
+
+const titles = { 'jailbreak-dodge': 'Zeus Cannon', 'gpu-heist': 'Treasure Heist', 'pair-programming': 'Balloon Pump!' };
 
 // Keyboard path through the real step clock. Also inspect what a player can actually see.
 function humanRig(mod, n = 4) {
@@ -350,11 +369,12 @@ function humanRig(mod, n = 4) {
   let keys = [];
   const sfx = [], labels = [], images = [], bg = { width: 640, height: 360 };
   const key = (i, k) => keys.includes(i + k);
+  let fresh = [];
   const game = mod.create({ width: 640, height: 360, players, speed: 1, bg,
-    input: { down: key, pressed: key }, rng: mulberry32(7), sfx: s => sfx.push(s) });
+    input: { down: key, pressed: (i, k) => fresh.includes(i + k) }, rng: mulberry32(7), sfx: s => sfx.push(s) });
   const g = fakeG();
   g.globalAlpha = 1;
-  g.fillText = s => labels.push([s, g.fillStyle]);
+  g.fillText = (s, x, y) => labels.push([s, g.fillStyle, x, y]);
   g.drawImage = (img, x, y) => images.push([img, x, y]);
   function draw() {
     labels.length = images.length = 0;
@@ -364,9 +384,10 @@ function humanRig(mod, n = 4) {
     return labels.map(([s]) => s);
   }
   function step(n, ...buttons) {
+    fresh = buttons.filter(k => !keys.includes(k));
     keys = buttons;
     let result;
-    for (let i = 0; i < n; i++) result = game.update(1 / 60);
+    for (let i = 0; i < n; i++) { result = game.update(1 / 60); fresh = []; }
     return result;
   }
   step(180);
@@ -411,7 +432,39 @@ if (mods['gpu-heist']) {
     for (let i = 0; i < 60; i++) { step(30); draw(); }
     assert.equal(sfx.filter(s => s === 'coin_big').length, 4);
   });
-  test('Treasure: a thief can pick up a core, return it and score at the left arch', () => {
+  test('Treasure: A dodges along the held direction for 0.18 s; cooldown starts on press', () => {
+    const mod = mods['gpu-heist'];
+    const { step, sfx, draw, labels } = humanRig(mod);
+    const x = () => { draw(); return labels.find(([s]) => s === 'P2')[2]; };
+    const start = x();
+    step(1, '1left', '1right', '1a');
+    assert.equal(x(), start);
+    assert.ok(!sfx.includes('jump'));
+    step(1); step(1, '1right', '1a');
+    step(10);
+    assert.ok(x() - start > 55, 'burst travels farther than running');
+    const stop = x();
+    step(59);
+    assert.equal(x(), stop, 'no continued slide after 11 simulation ticks');
+    step(1, '1a');
+    assert.equal(sfx.filter(s => s === 'jump').length, 1, 'not ready after 70 ticks');
+    step(1); step(1, '1a');
+    assert.equal(sfx.filter(s => s === 'jump').length, 2, 'ready after 72 ticks');
+    assert.ok(x() > stop, 'neutral dodge uses the last facing');
+    assert.match(mod.controls, /Thieves:.*A.*dash/i);
+  });
+  test('Treasure: only a well-timed dodge slips through the tackle', () => {
+    const hit = (approach, ...keys) => {
+      const rig = humanRig(mods['gpu-heist']);
+      rig.step(approach,'2right');
+      rig.step(1,'0a',...keys); rig.step(14);
+      return rig.sfx.includes('hit');
+    };
+    assert.ok(hit(58));
+    assert.ok(!hit(58,'2a','2right'));
+    assert.ok(hit(48,'2a','2right'), 'evade wears off before the burst ends');
+  });
+  test('Treasure: a thief can pick up a coin, return it and score at the left arch', () => {
     const { step, sfx, draw } = humanRig(mods['gpu-heist']);
     step(92, '1right'); draw();
     assert.ok(sfx.includes('coin_one'));
@@ -422,17 +475,38 @@ if (mods['gpu-heist']) {
 }
 
 if (mods['pair-programming']) {
-  test('Rapids: synchronized oars surge, separate strokes steer without a sync bonus', () => {
-    const mod = mods['pair-programming'];
-    const crew = humanRig(mod), solo = humanRig(mod);
-    crew.step(1,'0left','1up'); solo.step(1,'0a');
-    crew.step(12); solo.step(12);
-    assert.ok(crew.sfx.includes('coin_one'));
-    assert.ok(!solo.sfx.includes('coin_one'));
-    assert.notDeepEqual(crew.draw(), solo.draw());
-    crew.step(1,'0a','1right');
-    assert.equal(crew.sfx.filter(s => s === 'coin_one').length,1,'oars have a recovery stroke');
-    for (let i=0;i<52;i++) { crew.step(18); crew.step(1,'0a','1a'); }
-    assert.deepEqual(crew.step(1200).winners.sort(),['p0','p1']);
+  const pump = mods['pair-programming'];
+  const gauges = rig => rig.draw().filter(s=>/^\d+(?:\.5)?%$/.test(s)).map(s=>parseFloat(s));
+  const mash = (rig, n, ...buttons) => {
+    for (let i=0; i<n; i++) { rig.step(1,...buttons); rig.step(9); }
+  };
+  test('Pump: A, up or down pump on edges only; idle teammate cannot trigger fever', () => {
+    for (const button of ['a','up','down']) {
+      const rig = humanRig(pump);
+      mash(rig, 12, '0'+button);
+      assert.deepEqual(gauges(rig), [6,0]);
+      assert.ok(!rig.sfx.includes('bonus'));
+      assert.ok(!rig.draw().includes('SYNC FEVER ×2!'));
+      assert.deepEqual(rig.step(1800).winners, ['p0','p1'], 'highest fill wins at timeout');
+    }
+    const rig = humanRig(pump);
+    rig.step(100, '0a', '0up', '0down', '2left');
+    assert.deepEqual(gauges(rig), [0.5,0], 'held inputs cannot auto-pump');
+    rig.step(1); mash(rig, 5, '0a', '0up', '0down', '2left');
+    assert.deepEqual(gauges(rig), [3,0], 'one stroke per player per step');
+  });
+  test('Pump: both partners must keep mashing to double strokes and pop early', () => {
+    const rig = humanRig(pump);
+    mash(rig, 6, '2up', '3down');
+    assert.ok(rig.draw().includes('SYNC FEVER ×2!'));
+    assert.equal(rig.sfx.filter(s => s === 'bonus').length, 1);
+    const initial = gauges(rig)[1];
+    mash(rig, 4, '2a', '3a');
+    assert.equal(gauges(rig)[1] - initial, 8, 'each new stroke counts twice');
+    mash(rig, 6, '2a');
+    assert.ok(!rig.draw().includes('SYNC FEVER ×2!'));
+    mash(rig, 50, '2down', '3a');
+    assert.ok(rig.sfx.includes('hit'), 'balloon popped');
+    assert.deepEqual(rig.step(145).winners, ['p2','p3']);
   });
 }

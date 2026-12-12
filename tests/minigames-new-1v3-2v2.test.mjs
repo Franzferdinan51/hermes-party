@@ -70,6 +70,9 @@ function checkResult(mod, out, players) {
   assert.deepEqual([...out.res.ranking].sort(), [...ids].sort(), `${mod.id}: ranking must be a permutation`);
   assert.ok(Array.isArray(out.res.winners) && out.res.winners.length > 0, `${mod.id}: winners non-empty`);
   for (const w of out.res.winners) assert.ok(ids.includes(w), `${mod.id}: winner ${w} not a player`);
+  if (mod.id === 'branch-prediction') for (const sound of new Set(out.sfxLog)) {
+    assert.ok(['tick','start','finish','throw','hit','jump'].includes(sound), sound);
+  }
   assert.ok(out.sfxLog.includes('start') && out.sfxLog.includes('finish'), `${mod.id}: start/finish sfx`);
 }
 
@@ -85,7 +88,7 @@ for (const id of IDS) {
   test(`${id}: contract fields`, () => {
     assert.equal(mod.id, id);
     assert.equal(mod.kind, KIND[id]);
-    assert.equal(mod.title, id === 'branch-prediction' ? 'Boulder Gauntlet' : 'Marble Paint');
+    assert.equal(mod.title, id === 'branch-prediction' ? 'Temple Sniper' : 'Marble Paint');
     for (const k of ['title', 'rules', 'controls']) assert.equal(typeof mod[k], 'string');
     assert.ok(mod.durationSec > 0 && mod.durationSec <= 35);
     assert.equal(typeof mod.create, 'function');
@@ -149,21 +152,25 @@ for (const id of IDS) {
 
 if (mods['branch-prediction']) {
   const mod = mods['branch-prediction'];
-  test('branch-prediction: 1v3 solo in every seat x 50 seeds, both sides can win', () => {
+  test('branch-prediction: 200 distinct seeds across all solo seats stay within 40–60%', t => {
     let soloWins = 0, teamWins = 0;
     for (const layout of SOLO_LAYOUTS) {
       const soloId = 'p' + layout.indexOf('A');
       const teamIds = layout.map((t, i) => (t === 'B' ? 'p' + i : null)).filter(Boolean).sort();
       for (let seed = 1; seed <= 50; seed++) {
         const ps = makePlayers(4, layout);
-        const out = run(mod, seed, ps, { draw: 47 });
+        const trial = seed + 50 * layout.indexOf('A');
+        const out = run(mod, trial, ps, { draw: 47 });
         checkResult(mod, out, ps);
+        const replay = run(mod, trial, makePlayers(4, layout), {dt:8/60,draw:0});
+        assert.deepEqual(out.res, replay.res, `speed-8 replay: ${layout} / ${seed}`);
         const w = [...out.res.winners].sort();
         if (w.length === 1) { assert.deepEqual(w, [soloId]); assert.equal(out.res.ranking[0], soloId); soloWins++; }
         else { assert.deepEqual(w, teamIds); assert.equal(out.res.ranking[3], soloId); teamWins++; }
       }
     }
-    assert.ok(soloWins >= 40 && teamWins >= 40, `balance soloWins=${soloWins} teamWins=${teamWins}`);
+    t.diagnostic(`Temple Sniper: hunter ${soloWins}, runners ${teamWins}`);
+    assert.ok(soloWins >= 80 && teamWins >= 80, `balance soloWins=${soloWins} teamWins=${teamWins}`);
   });
 
 }
@@ -220,20 +227,36 @@ function controls(mod) {
 }
 
 if (mods['branch-prediction']) {
-  test('Gauntlet: boss warns before release, runners can dash; two sprinters beat an idle boss', () => {
+  test('Temple: camera sweeps both axes; one snap per 0.9 s; a survivor saves everyone', () => {
     const mod = mods['branch-prediction'];
     const {step, draw, sounds} = controls(mod);
-    step(1,'0up','0a','1a');
-    assert.ok(sounds.includes('jump'));
-    assert.ok(!sounds.includes('throw'));
-    step(15); draw();
-    assert.ok(!sounds.includes('throw'));
-    step(35);
+    step(11, '0down'); step(1, '0a');
+    assert.ok(sounds.includes('hit'), 'photograph the exposed centre runner');
+    assert.ok(draw().includes('P2') && !draw().includes('P3'));
+    step(36, '0left');
+    step(16); // next two presses are 53 and 54 ticks after the first snap
+    step(1,'0a');
     assert.equal(sounds.filter(s => s === 'throw').length,1);
-    const race = controls(mod);
-    const out = race.step(2000,'1right','2right');
-    assert.deepEqual([...out.winners].sort(), ['p1','p2','p3']);
-    assert.deepEqual(controls(mod).step(2000).winners,['p0']);
+    step(1,'0a');
+    assert.equal(sounds.filter(s => s === 'throw').length,2);
+    assert.equal(sounds.filter(s => s === 'hit').length,2);
+    assert.deepEqual([...step(2000).winners].sort(), ['p1','p2','p3']);
+    const sweep = controls(mod);
+    sweep.step(11,'0down'); sweep.step(1,'0a');
+    sweep.step(36,'0right'); sweep.step(22); sweep.step(1,'0a');
+    sweep.step(72,'0left'); sweep.step(1,'0a');
+    assert.deepEqual(sweep.step(2000).winners, ['p0']);
+  });
+  test('Temple: A dash into cover shields a visible silhouette, but it expires', () => {
+    const {step, draw, sounds} = controls(mods['branch-prediction']);
+    step(1,'2up','2a','0up'); step(2,'0up'); step(11);
+    assert.ok(sounds.includes('jump'));
+    step(1,'0a');
+    assert.ok(sounds.includes('throw') && !sounds.includes('hit'));
+    assert.ok(draw().includes('P3'));
+    step(180); step(1,'0a');
+    assert.ok(sounds.includes('hit'));
+    assert.ok(!draw().includes('P3'));
   });
 }
 

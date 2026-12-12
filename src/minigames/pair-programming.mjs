@@ -1,253 +1,219 @@
-import { clamp, splitPairs, drawBg, drawActor, makeJuice, makeJuiceFlow, drawJuiceFlow,
+import { splitPairs, drawBg, drawActor, makeJuice, makeJuiceFlow, drawJuiceFlow,
   shadow, text, seatOf, tagColor } from './lib-b/common.mjs';
-import { gradient, halo, polygon, pill, wings } from '../ui/draw.mjs';
+import { gradient, halo, polygon, pill, wings, card } from '../ui/draw.mjs';
 
-const PLAY = 23, FINISH = 1940, SYNC = 0.15, RECOVER = 0.29;
-const colors = ['#258BFF','#FF404B'], foam = '#C5FBFF', gold = '#FFCB46';
-const mid = side => side ? 454 : 186;
-// Two chase cameras. The crew stays centred; river features slide past the hull.
-const SEAT_Y = 242;
-const screenX = (b,x) => mid(b.side) + (x-b.x)*0.87;
+const PLAY = 19, CAPACITY = 200, BEAT = 0.25, GRACE = 0.34;
+const gold = '#FFD159', cream = '#FFF5C7', brass = '#965323', ink = '#191333';
+const paints = [
+  {name:'Blue', sky:'#92F7FF', light:'#40CCFF', mid:'#1D83FF', dark:'#1540AE', shade:'#172569'},
+  {name:'Red', sky:'#FFD5AC', light:'#FF885E', mid:'#FC334D', dark:'#B01445', shade:'#70113D'},
+];
+const TAU = Math.PI * 2;
+const mid = side => side ? 480 : 160;
+const percent = team => 100*team.air/CAPACITY;
 
-function badge(g, p, x, y) {
-  pill(g, x - 12, y - 7, 24, 14, { border: tagColor(p), gloss: false });
-  text(g, `P${seatOf(p) + 1}`, x, y, { color: tagColor(p), size: 10, shadow: false });
+function disc(g,x,y,r,fill) {
+  g.beginPath(); g.arc(x,y,r,0,TAU); g.fillStyle=fill; g.fill();
 }
-function disc(g, x, y, r, color) {
-  g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fillStyle = color; g.fill();
+function oval(g,x,y,w,h,fill) {
+  g.save(); g.translate(x,y); g.scale(w,h); disc(g,0,0,1,fill); g.restore();
 }
-function line(g, x, y, u, v, color, width) {
-  g.beginPath(); g.moveTo(x, y); g.lineTo(u, v);
-  g.lineWidth = width; g.strokeStyle = color; g.stroke();
+function tube(g,x1,y1,x2,y2,bend,color,width) {
+  g.beginPath(); g.moveTo(x1,y1); g.quadraticCurveTo((x1+x2)/2,bend,x2,y2);
+  g.strokeStyle=color; g.lineWidth=width; g.stroke();
+}
+function bolt(g,x,y,k) {
+  g.save(); g.translate(x,y); g.scale(k,k);
+  polygon(g,[[7,-24],[-11,3],[-1,3],[-8,24],[13,-6],[3,-6]],'#FD8B22');
+  polygon(g,[[7,-24],[-8,1],[2,1],[-8,24],[10,-4],[0,-4]],'#FFF58C');
+  g.restore();
 }
 
-function water(g,b,t) {
-  const cx=mid(b.side);
-  const water = gradient(g,cx-132,0,cx+132,0,'#10416D','#137DA2','#2095AD','#14698E','#09365C');
-  polygon(g,[[cx-134,33],[cx+134,33],[cx+134,360],[cx-134,360]],water);
-  for (let i=0;i<57;i++) {
-    const x=cx-123+((i*37+246-b.x*.87)%246)+Math.sin(t*3+i)*4;
-    const y=33+(i*63 + t*(32+i%3*17) + b.dist)%334;
-    line(g,x,y,x+3,y+6+i%8,i%3?'#CAFFFF44':'#133C644F',1+i%3);
+function bellows(g,a,fx,c,t,hot) {
+  const age=t-a.last, down=age<0.175?Math.sin(Math.PI*age/0.175):0;
+  const y=235+down*22;
+  g.save(); g.translate(a.x,0);
+  shadow(g,0,300,66);
+  const metal=gradient(g,-32,0,32,0,'#8B461A',gold,cream,'#EA913C','#86421D');
+  card(g,-35,284,70,15,{r:6,fill:metal,border:ink,lineWidth:2});
+  for (let i=0;i<4;i++) {
+    const h=(286-y-7)/4, v=y+7+i*h, w=28+down*4;
+    polygon(g,[[-24,v],[24,v],[w,v+h/2],[24,v+h],[-24,v+h],[-w,v+h/2]],ink);
+    polygon(g,[[-22,v],[22,v],[w-2,v+h/2],[22,v+h-1],[-22,v+h-1],[2-w,v+h/2]],
+      gradient(g,0,v,0,v+h,c.shade,c.light,c.dark));
   }
-  for (let i=0;i<9;i++) {
-    const x=cx-120+(i*43+198-b.x*.87)%198, y=40+(b.dist+35*t+97*i)%330;
-    polygon(g,[[x,y],[x+12,y+3],[x+26,y-2],[x+44,y+2],[x+25,y+1],[x+11,y+5]],'#B7FDFF6B');
+  for (const x of [-26,26]) pill(g,x-3,y,6,287-y,{fill:metal,border:brass});
+  card(g,-35,y,70,11,{r:5,fill:metal,border:ink,lineWidth:2});
+  pill(g,-32,y-4,64,7,{fill:hot?gold:c.mid,border:cream});
+  for (let j=-1;j<=1;j++) {
+    disc(g,j*12,291,5,ink); disc(g,j*12,291,3,a.streak>=j+2 ? gold : c.dark);
   }
-  const edge=cx+(b.side ? 134 : -134);
-  for(let i=0;i<13;i++) {
-    const y=14+i*30+b.dist%30;
-    disc(g,edge,y,19+(i%2)*4,'#183654'); disc(g,edge-3,y-4,16,'#47718B');
-    polygon(g,[[edge-12,y-9],[edge-1,y-17],[edge+12,y-11],[edge+7,y-8],[edge-10,y-5]],'#779FAE');
-    disc(g,edge+(b.side?-19:19),y,3,foam);
+  const feet=y-5;
+  drawActor(g,fx,a.p,0,feet,{h:49,frame:down>0.45?1:age<0.17?3:0,flip:a.x%320>160});
+  pill(g,-14,feet-70,28,16,{border:tagColor(a.p),lineWidth:1.5,gloss:false});
+  text(g,`P${seatOf(a.p)+1}`,0,feet-62,{size:11,color:tagColor(a.p),shadow:false});
+  if (hot) for (const side of [-1,1]) bolt(g,side*35,y-18+Math.sin(t*29+side)*4,0.6);
+  g.restore();
+}
+
+function envelope(g,c,r,hot,t) {
+  g.save(); g.scale(r/100,r/100);
+  // 금박 심과 두 가지 색의 천을 겹쳐 볼록한 열기구를 그린다.
+  const metal=gradient(g,-75,-35,56,65,brass,cream,gold,'#BC6D25',cream);
+  oval(g,0,0,96,101,ink);
+  oval(g,0,0,93,98,gradient(g,0,-95,0,98,c.light,c.mid,c.shade));
+  for (const w of [76,44]) {
+    oval(g,0,0,w+2,97,metal);
+    oval(g,0,0,w,97,gradient(g,0,-95,0,98,...(w===76?[c.sky,c.light,c.dark]:[c.light,c.mid,c.shade])));
   }
-  const y=SEAT_Y-FINISH+b.dist;
-  if(y>20) for(let i=0;i<22;i++) {
-    const x=cx-132+12*i;
-    for(let j=0;j<2;j++) {
-      const u=y+12*j;
-      polygon(g,[[x,u],[x+12,u],[x+12,u+12],[x,u+12]],(i+j)%2?foam:'#0B1838');
+  for (const sign of [-1,1]) {
+    g.save(); g.scale(sign,1);
+    for (const [x,y,u,v,h] of [[0,35,42,22,64],[42,22,72,10,49],[72,10,91,-6,29]]) {
+      tube(g,x,y,u,v,h,ink,5); tube(g,x,y,u,v,h,metal,3);
+      disc(g,u,v,5,brass); disc(g,u-1,v-1,3,cream);
+      polygon(g,[[u,v+4],[u-4,v+13],[u,v+21],[u+4,v+13]],gold);
     }
+    g.restore();
   }
+  g.save(); g.translate(-46,-60); g.rotate(-0.7);
+  oval(g,0,0,24,9,'#FFFFFFB8'); oval(g,26,7,6,4,'#FFFFFBDD'); g.restore();
+  wings(g,0,-6,24,48,hot?gold:c.sky);
+  disc(g,0,-8,32,ink); disc(g,0,-8,29,metal); disc(g,0,-8,23,c.shade);
+  if (hot) { halo(g,0,-8,41,gold,0.8); bolt(g,0,-8,1.13); }
+  else {
+    const star=Array.from({length:10},(_,i)=>{
+      const d=i%2?10:21; return [d*Math.sin(i*TAU/10),-8-d*Math.cos(i*TAU/10)];
+    });
+    polygon(g,star,metal);
+  }
+  pill(g,-15,-103,30,8,{fill:metal,border:ink});
+  if (hot) for (let i=0;i<12;i++) {
+    const a=i*TAU/12, d=105+6*Math.sin(t*26+i);
+    disc(g,Math.sin(a)*d*0.93,Math.cos(a)*d,1.7+Math.sin(t*32+i),cream);
+  }
+  g.restore();
 }
 
-function obstacle(g,h,x,y,t) {
-  g.save(); g.translate(x,y);
-  if (h.type==='rock') {
-    halo(g,0,3,44,foam,1,25);
-    polygon(g,[[-24,7],[-21,-13],[-8,-25],[15,-20],[26,2],[17,14],[-9,17]],'#252D4B');
-    polygon(g,[[-21,4],[-18,-11],[-6,-22],[13,-17],[21,2],[10,5]],'#73849A');
-    polygon(g,[[-18,-10],[-7,-22],[13,-17],[7,-9]],'#CFDADD');
-    polygon(g,[[-18,-9],[-1,-4],[-7,8],[-22,4]],'#4D5674');
-    for(let i=0;i<9;i++) disc(g,22*Math.sin(0.44*i),11*Math.cos(0.44*i)+6,2+Math.abs(Math.sin(t*6+i))*2,foam);
-  } else if (h.type==='eddy') {
-    halo(g,0,0,45,'#111137',1);
-    disc(g,0,0,25,'#17426A'); disc(g,0,0,15,'#081B39');
-    g.rotate(-t*3.5);
-    for (let j=0;j<3;j++) {
-      g.rotate(Math.PI*2/3);
-      for (let i=1;i<16;i++) {
-        const r=6+i*1.7, a=i*0.18;
-        line(g,(r-2)*Math.sin(a-.21),(r-2)*Math.cos(a-.21),r*Math.sin(a),r*Math.cos(a),i>9?foam:'#39B3E2',i/4);
-      }
+function airship(g,b,t,endT,fx) {
+  const x=mid(b.side), c=paints[b.side], f=b.air/CAPACITY;
+  const pressure=b.pumps.reduce((sum,a)=>sum+Math.max(0,1-(t-a.last)/0.16),0);
+  const wobble=Math.sin(t*(b.fever?25:9))*(b.fever?0.035:0.012)+pressure*0.019;
+  const r=39+55*Math.sqrt(f), y=194-54*Math.sqrt(f)+Math.sin(t*3+b.side)*3;
+  const metal=gradient(g,x-30,0,x+30,0,brass,gold,cream,'#D08028',brass);
+  shadow(g,x,297,54);
+  for (const a of b.pumps) {
+    const s=Math.sign(a.x-x);
+    for (const [w,color] of [[12,ink],[8,brass],[5,gold],[2,cream]]) tube(g,a.x-s*26,282,x+s*14,259,316,color,w);
+    if (b.fever) bolt(g,x+s*50,288+Math.sin(t*30)*3,0.63);
+    bellows(g,a,fx,c,t,b.fever);
+  }
+  if (!b.popped) {
+    for (const s of [-1,1]) {
+      for (const [w,color] of [[5,ink],[2,gold]]) tube(g,x+s*20,253,x+s*0.52*r,y+0.72*r,248,color,w);
     }
+    halo(g,x,y,r*1.6,b.fever?gold:c.mid,0.7);
+    g.save(); g.translate(x,y); g.scale(1+wobble,1-wobble);
+    envelope(g,c,r,b.fever,t); g.restore();
   } else {
-    halo(g,0,0,43,gold,0.88); g.scale(1,.77);
-    for (const [width,c] of [[10,'#A66317'],[7,gold],[3,'#FFF8B8']]) {
-      g.beginPath(); g.arc(0,0,25+Math.cos(t*6),0,Math.PI*2); g.strokeStyle=c; g.lineWidth=width; g.stroke();
+    // 폭발 직후 팽창하는 섬광과 찢어진 색종이가 슬로 모션 동안 남는다.
+    halo(g,x,y,150,gold,0.98);
+    for (let i=0;i<20;i++) {
+      const a=i*TAU/20, d=50+endT*(82+i%3*49);
+      g.save(); g.translate(x+Math.sin(a)*d,y+Math.cos(a)*d+90*endT*endT); g.rotate(a+endT*9);
+      polygon(g,[[-6,-10],[9,-3],[5,11],[0,5],[-9,8]],i%3?c.mid:gold); g.restore();
     }
-    for (const dy of [-7,5]) polygon(g,[[-12,dy+8],[0,dy-2],[12,dy+8],[12,dy],[0,dy-10],[-12,dy]],'#FFFFA1');
+    text(g,'POP!',x,y,{size:34,color:cream});
   }
-  g.restore();
-}
-
-function oar(g,side,age) {
-  const swing = age<RECOVER ? Math.sin(age/RECOVER*Math.PI) : 0;
-  g.save(); g.scale(side,1); g.translate(25,0); g.rotate(-.28+swing*.88);
-  line(g,-9,0,48,0,'#52283A',7); line(g,-9,0,48,0,'#E89D48',4); line(g,-9,-1,49,-1,'#FFE7AC',1);
-  polygon(g,[[42,-4],[66,-10],[72,-6],[72,6],[66,10],[42,4]],'#723422');
-  polygon(g,[[43,-2],[66,-7],[69,-4],[69,4],[66,7],[43,2]],'#FFC66C');
-  line(g,51,1,67,1,'#D17E34',2);
-  if(swing>0) for(let i=0;i<5;i++) disc(g,58+i*5,-8-(i%2)*swing*9,3-i*.4,foam);
-  g.restore();
-}
-
-function boat(g,b,fx,t) {
-  const x=mid(b.side), y=SEAT_Y+2*Math.sin(t*7+b.side), paint=colors[b.side];
-  g.save(); g.translate(x,y);
-  shadow(g,0,24,105);
-  // A split wake and spray lengthen with the power of each stroke.
-  for (const s of [-1,1]) {
-    const trail=52+b.speed*.28;
-    polygon(g,[[s*26,-41],[s*57,17],[s*69,trail],[s*36,33]],'#9BFFFF67');
-    for(let i=0;i<13;i++) {
-      const k=(t*1.45+i*.077)%1;
-      disc(g,s*(34+23*k+4*Math.cos(i*6+t*11)),k*trail-21,1+4*(1-k),i%2?foam:'#FFFFFFA8');
-    }
-  }
-  if(b.surge>0) halo(g,0,28,88,b.surge>.35?gold:foam,0.87);
-  const hull = [[0,-76],[34,-45],[47,-6],[42,34],[25,55],[-25,55],[-42,34],[-47,-6],[-34,-45]];
-  for (const [size,c] of [[1.08,'#43213A'],[1.03,gold],[.98,paint],[.82,'#672E28'],[.72,'#C97533']]) {
-    polygon(g,hull.map(([a,d])=>[a*size,d*size]),c);
-  }
-  for(let i=-1;i<2;i++) line(g,i*14,-29,i*14,33,'#924926',2);
-  for(let i=0;i<2;i++) {
-    const age = t-b.last[i];
-    oar(g,i?1:-1,age);
-    for(let j=0;j<4;j++) disc(g,(i?1:-1)*(40-j*2),7+j*8,2,gold);
-  }
-  wings(g,0,-54,7,23,gold);
-  disc(g,0,-59,9,gold); disc(g,0,-59,6,paint); disc(g,-2,-61,2,'#FFF7D5');
-  for (const [i,p] of b.people.entries()) {
-    const age=t-b.last[i], rowing=age<RECOVER;
-    const u=b.people.length===1 ? 0 : i ? 21:-21, v=13+(rowing?Math.round(5*Math.sin(age/RECOVER*Math.PI)):0);
-    drawActor(g,fx,p,u,v,{h:39,frame:rowing?1+Math.floor(age*10)%2:0,flip:!!i});
-    badge(g,p,u,v-49);
-  }
-  pill(g,-32,25,64,18,{border:gold,fill:paint,lineWidth:2});
-  for(const s of [-1,1]) {
-    const u=s*14, ready=t-b.last[s===1?1:0]>=RECOVER;
-    disc(g,u,34,6,ready?'#F9FFD7':'#362B53');
-    if (ready) text(g,'A',u,34,{size:9,color:'#16395A',shadow:false});
-  }
-  g.restore();
+  card(g,x-23,249,46,24,{fill:metal,r:8,border:ink,lineWidth:2});
+  pill(g,x-28,246,56,9,{fill:metal,border:ink});
+  wings(g,x,262,7,23,gold); disc(g,x,262,8,ink); disc(g,x,262,5,c.light);
+  const label=b.fever?'SYNC FEVER ×2!':'A   •   ↑   •   ↓';
+  const width=b.fever?168:120;
+  pill(g,x-width/2,310,width,31,{border:b.fever?gold:c.light,top:b.fever?'#B7431A':c.dark,bottom:ink,lineWidth:2});
+  text(g,label,x,326,{color:b.fever?cream:'#FFFFFF',size:15});
+  if (b.fever) for (const s of [-1,1]) bolt(g,x+s*86,325,0.8);
 }
 
 export default {
-  id:'pair-programming', kind:'2v2', title:'Rowboat Rapids', durationSec:PLAY+5.2,
-  rules:'Race upstream! Row together to surge ahead. A left oar turns right and a right oar turns left. Aim for gold rings. Rocks and whirlpools slow you down.',
-  controls:'Tap A, ↑, ← or → for one stroke. Row when the A lights up.',
+  id:'pair-programming', kind:'2v2', title:'Balloon Pump!', durationSec:PLAY+5.2,
+  rules:'Pop your balloon first! Keep both pumps moving fast for SYNC FEVER ×2! The fullest balloon wins at time up.',
+  controls:'Mash A, ↑ or ↓ to pump. Keep up with your partner!',
   create(ctx) {
-    const fx=makeJuice(ctx), flow=makeJuiceFlow(ctx,fx,PLAY);
-    // Both crews see the same seeded course, in their own scrolling channel.
-    const course=Array.from({length:16},(_,i)=>({ at:126+i*118, x:Math.round(ctx.rng()*124-62),
-      type:['ring','rock','eddy','ring','rock'][i%5] }));
-    const crews=splitPairs(ctx.players).map((people,side)=>({people,side,x:0,vx:0,dist:0,speed:0,surge:0,
-      stun:0,last:[-1,-1], pending:null, next:0.23, beats:[0,0], course:course.map(h=>({...h}))}));
+    const fx = makeJuice(ctx), flow = makeJuiceFlow(ctx,fx,PLAY);
+    const teams = splitPairs(ctx.players).map((people,side) => ({side,air:0,fever:false,popped:false,
+      pumps:people.map((p,i) => ({p, x:mid(side)+(i?111:-111), last:-1, streak:0, next:0.1+ctx.rng()*0.18}))}));
 
-    function plan(b,t) {
-      const upcoming=b.course.find(h=>!h.passed && h.at>b.dist);
-      let steer=0;
-      if(upcoming && upcoming.at-b.dist<115) {
-        const dx=upcoming.x-b.x;
-        if(upcoming.type==='ring' && Math.abs(dx)>18) steer=Math.sign(dx);
-        if(upcoming.type!=='ring' && Math.abs(dx)<39) steer=b.x>50?-1:b.x<-50?1:dx>0?-1:1;
-      }
-      // Crews intentionally miss an occasional beat; solo crews control both oars.
-      b.next=t+0.38+ctx.rng()*0.14;
-      for(let i=0;i<2;i++) {
-        const skip=(steer===(i?1:-1) && ctx.rng()<.82) || ctx.rng()<.08;
-        b.beats[i]=skip ? Infinity : t+ctx.rng()*0.14;
-      }
-    }
-
-    function stroke(b,side,t) {
-      if (t-b.last[side]<RECOVER) return;
-      b.last[side]=t;
-      if (b.people.length===1 || (b.pending && b.pending.side!==side && t-b.pending.t<=SYNC)) {
-        b.pending=null; b.vx=0; b.speed=Math.min(218,b.speed+116); b.surge=0.29;
-        if (b.people.length===1) b.last[1]=t;
-        fx.burst(mid(b.side),SEAT_Y+39,foam,8); fx.sfx('coin_one',b.side);
-      } else b.pending={side,t};
-    }
-
-    function row(b,dt) {
+    let soundAt=0;
+    function pump(team) {
       const t=flow.sinceGo;
-      b.stun-=dt; b.surge-=dt;
-      if (t>=b.next) plan(b,t);
-      if (b.pending && t-b.pending.t>SYNC) {
-        b.vx=b.pending.side ? -150 : 150;
-        b.speed=Math.min(170,b.speed+33); b.pending=null;
-      }
-      b.people.forEach((p,i)=>{
-        const key=flow.human(p);
-        const partner=b.people[1-i];
-        const follow=partner && !partner.cpu && b.pending && b.pending.side!==i && t-b.pending.t>=0.065;
-        if (b.stun>0 || !(key ? key.pA||key.pUp||key.pLeft||key.pRight : follow || t>=b.beats[i])) return;
-        b.beats[i]=Infinity;
-        stroke(b,i,t);
-      });
-      b.speed*=Math.exp(-dt*2.05); b.vx*=Math.exp(-dt*3.6);
-      b.x=clamp(b.x+b.vx*dt,-59,59);
-      b.dist+=b.speed*dt*flow.tempo;
-      for(const h of b.course) {
-        if(h.passed || b.dist<h.at) continue;
-        h.passed=true;
-        if(Math.abs(b.x-h.x)>(h.type==='ring'?32:37)) continue;
-        const x=mid(b.side),y=SEAT_Y;
-        if(h.type==='ring') {
-          b.speed=295; b.surge=.63; fx.burst(x,y,[gold,foam],15); fx.sfx('coin_gain',b.side);
-        } else {
-          b.stun=h.type==='eddy' ? .44 : .28; b.speed*=.21; b.pending=null;
-          b.vx=h.type==='eddy'?(h.x-b.x)*6:(b.x>h.x?112:-112);
-          fx.burst(x,y,foam,12); fx.hitStop(45); fx.sfx('hit',b.side); fx.shake(.19);
+      let strokes=0;
+      for (const a of team.pumps) {
+        const k=flow.human(a.p);
+        if (t-a.last>GRACE) a.streak=0;
+        if (!(k ? k.pA || k.pUp || k.pDown : t>=a.next)) continue;
+        if (!k) {
+          // Individuals lose their rhythm independently; neither team reads the rival's score.
+          const pause=ctx.rng()<0.095 ? 0.21 : 0;
+          a.next=t+(0.135+ctx.rng()*0.11+pause)/flow.tempo;
         }
+        a.streak=t-a.last<=BEAT ? a.streak+1 : 1;
+        a.last=t; strokes++;
+        fx.squash(a.p.id,'land');
+        fx.burst(a.x,263,[cream,paints[team.side].light],3);
       }
+      // Resolve BOTH strokes after sampling both partners, including the beat that triggers fever.
+      const hot=team.pumps.length===2 && team.pumps.every(a=>a.streak>=3);
+      if (hot && !team.fever) {
+        fx.burst(mid(team.side),204,[gold,cream],16); fx.sfx('bonus');
+      }
+      team.fever=hot;
+      if (!strokes) return;
+      // A lone player operates a linked pair of bellows in a short-handed match.
+      const gain=hot || team.pumps.length===1 ? 2 : 1;
+      team.air=Math.min(CAPACITY,team.air+strokes*gain);
+      if (t>=soundAt) { fx.sfx('tick'); soundAt=t+0.16; }
     }
-    function step(dt) {
-      for(const b of crews) row(b,dt);
-      if(flow.timeUp() || crews.some(b=>b.dist>=FINISH)) {
-        const [a,b]=crews;
-        const win = !b.people.length ? 0 : a.dist===b.dist ? Number(ctx.rng()<.5) : Number(b.dist>a.dist);
-        const winners=crews[win].people.map(p=>p.id);
-        flow.finish({winners,ranking:[...winners,...crews[1-win].people.map(p=>p.id)]},`${win?'Red':'Blue'} takes the rapids!`);
+
+    function step() {
+      for (const team of teams) pump(team);
+      if (!flow.timeUp() && teams.every(b=>b.air<CAPACITY)) return;
+      const [blue,red]=teams;
+      const win = !red.pumps.length ? 0 : blue.air===red.air ? Number(ctx.rng()<0.5) : Number(red.air>blue.air);
+      const ids = side => teams[side].pumps.map(a=>a.p.id);
+      const winners=ids(win);
+      for (const b of teams) if (b.air>=CAPACITY) {
+        b.popped=true;
+        fx.burst(mid(b.side),136,[gold,cream,paints[b.side].light],44);
+        fx.sfx('hit'); fx.shake(0.27);
       }
+      flow.finish({winners, ranking:[...winners,...ids(1-win)]},
+        `${paints[win].name} wins!   ${percent(blue)}%  –  ${percent(red)}%`);
     }
 
     function draw(g) {
       const t=Math.max(0,flow.sinceGo);
-      drawBg(g,ctx,640,360,()=>disc(g,320,180,390,'#1C2756'));
+      drawBg(g,ctx,640,360,()=>disc(g,320,180,390,'#161F56'));
       if (!flow.carding) {
         fx.beginWorld(g);
-        for(const b of crews) {
-          g.save(); g.beginPath(); g.rect(mid(b.side)-134,33,268,327); g.clip();
-          water(g,b,t);
-          for(const h of b.course) {
-            const y=SEAT_Y+b.dist-h.at;
-            if(y>=5 && y<=395) obstacle(g,h,screenX(b,h.x),y,t);
-          }
-          g.restore();
-        }
-        for(let i=0;i<15;i++) {
-          const y=25+i*25;
-          line(g,320,y,320,y+25,'#AF8949',3);
-          disc(g,320,y,6,'#632E35'); disc(g,320,y-1,5,i%2?foam:'#FF7A3A');
-        }
-        for(const b of crews) boat(g,b,fx,t);
+        for (const team of teams) airship(g,team,t,flow.endT,fx);
         fx.endWorld(g); fx.drawOverlay(g);
-        if(flow.phase!=='slow') {
-          fx.drawTimer(g,320,17,flow.clockLeft);
-          for(const b of crews) {
-            const cx=mid(b.side)+(b.side?26:-26);
-            pill(g,cx-80,5,160,23,{border:colors[b.side],lineWidth:2});
-            text(g,b.side?'RED':'BLUE',cx-50,17,{size:12,color:b.side?'#FFAEAD':'#89E0FF'});
-            text(g,`${Math.ceil(Math.max(0,FINISH-b.dist)/10)} m`,cx+38,17,{size:13,color:foam});
+        if (flow.phase!=='slow') {
+          fx.drawTimer(g,320,18,flow.clockLeft);
+          for (const b of teams) {
+            const c=paints[b.side], x=mid(b.side)+(b.side?23:-23), f=b.air/CAPACITY;
+            pill(g,x-111,6,222,29,{border:c.light,lineWidth:2});
+            text(g,c.name.toUpperCase(),x-80,21,{size:13,color:c.sky});
+            pill(g,x-51,14,103,13,{fill:ink,border:c.light});
+            if (f) pill(g,x-49,16,Math.max(4,99*f),9,{fill:b.fever?gold:c.mid,border:cream});
+            const pct = percent(b);
+            text(g,`${pct}%`,x+79,21,{size:Number.isInteger(pct)?16:13,color:cream,shadow:false});
           }
         }
       }
-      drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,'A to row    •    Match your partner for a burst!',
-        [{s:'Row together to race!     One oar turns the boat.'}],{x:155,y:51,w:330,numY:158,numSize:40});
+      drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,'Mash A, ↑ or ↓    •    Both pumping fast? Double air!',
+        [{s:'Pop yours first!    Pump together for SYNC FEVER ×2!'}],
+        {x:136,y:48,w:368,numY:133,numSize:43});
     }
-    return {update(dt){ flow.update(dt,step); return flow.done?flow.result:null; },draw,dispose(){ for (const b of crews) b.course.length=0; }};
+    return {update(dt) { flow.update(dt,step); return flow.done ? flow.result : null; }, draw, dispose() {}};
   },
 };

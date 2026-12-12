@@ -2,7 +2,9 @@
 import { clamp, splitSolo, drawBg, drawActor, makeJuice, makeJuiceFlow, drawJuiceFlow,
   shadow, text, seatOf, tagColor } from './lib-b/common.mjs';
 import { gradient, halo, polygon, pill, wings, card } from '../ui/draw.mjs';
+import { tagSlots } from './lib-fx/olympus.mjs';
 
+const DODGE = 0.18, COOLDOWN = 1.2;
 const PLAY = 26, RUN = 157, CARRY = 127, GUARD = 148, DOOR = 108;
 const gold = '#FFBD27', light = '#FFF9C2', brass = '#A65A1F';
 const schedule = [5, 12, 19, 23];
@@ -65,32 +67,25 @@ function vault(g,t,pulse) {
   halo(g,58,252,64,light,0.7 + pulse,18);
 }
 
-// Relax only the render positions of close neighbours, never the collision coordinates.
-function separate(actors, left, right) {
-  const order = actors.map(a => ({ a, x:a.x })).sort((a,b) => a.x-b.x);
-  for (let pass=0;pass<4;pass++) {
-    for (let i=0;i<order.length;i++) for (let j=i+1;j<order.length;j++) {
-      const lo=order[i], hi=order[j];
-      const front=lo.a.y>hi.a.y ? lo.a : hi.a;
-      if (Math.abs(lo.a.y-hi.a.y) >= (front.loot ? 106 : 68)) continue;
-      const gap = 48-(hi.x-lo.x);
-      if (gap<=0) continue;
-      if (!lo.a.moving && hi.a.moving && lo.x+48<=right) { hi.x=lo.x+48; continue; }
-      if (!hi.a.moving && lo.a.moving && hi.x-48>=left) { lo.x=hi.x-48; continue; }
-      lo.x=clamp(lo.x-gap/2,left,right-48); hi.x=clamp(lo.x+48,left+48,right);
-    }
+function dust(g,a) {
+  const age = DODGE - a.dash;
+  for (let i=1; i<=6; i++) {
+    const d = i * 9;
+    if (d > age * 373 + 8) break;
+    const x = a.x - d*a.dx, y = a.y + 17 - d*a.dy;
+    disc(g,x,y-(i%2)*5,8-i*0.8,'#FFF2CFAB');
+    disc(g,x-2,y-4-(i%2)*5,4-i*0.4,'#FFFDF2E6');
   }
-  return new Map(order.map(({a,x})=>[a,x]));
 }
 
 function actor(p,x,y) {
-  return { p,x,y,dx:0,dy:0,think:0,stun:0,safe:0,rest:0,dash:0,loot:null,haul:0 };
+  return { p,x,y,dx:1,dy:0,think:0,stun:0,safe:0,rest:0,dash:0,loot:null,haul:0 };
 }
 
 export default {
   id:'gpu-heist', kind:'1v3', title:'Treasure Heist', durationSec:PLAY+5.2,
   rules:'Thieves: bring gold to the glowing vault on the left. Diamonds count triple! The guard can knock treasure loose with a tackle. Reach the goal before time runs out.',
-  controls:'Move to grab and deliver. Guard: move + A to tackle.',
+  controls:'Move to grab and deliver. Thieves: A dodge-dash. Guard: A tackle.',
   create(ctx) {
     const fx = makeJuice(ctx), flow = makeJuiceFlow(ctx, fx, PLAY);
     const { solo, team } = splitSolo(ctx.players);
@@ -138,6 +133,7 @@ export default {
       if (distance(a,guard) < 101 && a.safe <= 0 && guard.rest < 0.43) {
         const side = a.y < 150 ? 1 : a.y > 287 ? -1 : a.y > guard.y ? 1 : -1;
         dy += side * (Math.abs(dx)*0.92 + 24);
+        if (a.rest <= 0 && distance(a,guard) < 80 && ctx.rng() < 0.08) return [dx,dy,true];
       }
       return [dx,dy,false];
     }
@@ -147,21 +143,30 @@ export default {
       a.stun -= dt; a.safe -= dt; a.dash -= dt; a.rest -= dt; a.think -= dt;
       if (a.stun > 0) return;
       if (a.dash <= 0 && (key || a.think <= 0)) {
-        const [x,y,tackle] = key ? [Number(key.right)-Number(key.left),Number(key.down)-Number(key.up),key.pA] : cpu(a);
+        const [x,y,action] = key ? [Number(key.right)-Number(key.left),Number(key.down)-Number(key.up),key.pA] : cpu(a);
         const d = Math.hypot(x,y);
         if (d) { a.dx = x/d; a.dy = y/d; }
         a.moving = d > 0;
-        if (a === guard && tackle && a.rest <= 0 && (d || !(key?.left || key?.right || key?.down || key?.up))) {
-          a.dash = 0.21; a.rest = 1.15; fx.sfx('jump'); fx.squash(a.p.id,'jump');
+        const neutral = key && !(key.left || key.right || key.down || key.up);
+        if (action && a.rest <= 1e-9 && (d || neutral)) {
+          if (a === guard) {
+            a.dash = 0.21; a.rest = 1.1;
+          } else {
+            a.dash = DODGE; a.rest = COOLDOWN;
+            // Only the opening frames slip past a tackle. A late collision still drops loot.
+            a.safe = Math.max(a.safe, 0.12);
+            fx.burst(a.x,a.y+16,[light,tagColor(a.p)],6);
+          }
+          fx.sfx('jump',a.p.id); fx.squash(a.p.id,'jump');
         }
       }
-      const v = a.dash > 0 ? 449 : !a.moving ? 0 : a === guard ? GUARD : a.loot ? CARRY : RUN;
+      const v = a.dash > 0 ? (a === guard ? 449 : 373) : !a.moving ? 0 : a === guard ? GUARD : a.loot ? CARRY : RUN;
       a.x = clamp(a.x + dt*v*a.dx*flow.tempo, a === guard ? 119 : 72,606);
       a.y = clamp(a.y + dt*v*a.dy*flow.tempo,130,313);
     }
 
     function knockLoose(r) {
-      r.safe = 1.45; r.stun = 0.68;
+      r.safe = 1.45; r.stun = 0.68; r.dash = 0;
       r.x = Math.min(604,r.x + 23); r.think = 0;
       if (r.loot) {
         const q = r.loot; r.loot = null;
@@ -217,15 +222,37 @@ export default {
           shadow(g,q.x,q.y+10,21); treasure(g,q.x,q.y-6-bounce,q.mega,t);
         }
         const actors = [guard,...thieves].sort((a,b) => a.y-b.y);
+        const bodies = actors.map(a => ({x:a.x, y:a.y+22, h:a===guard?58:50}));
+        for (const a of thieves) if (a.loot) bodies.push({x:a.x,y:a.y-43,h:41});
+        const slot = tagSlots(bodies);
         for (const a of actors) {
           const x = a.x, y = a.y, boss = a === guard;
           if (boss) {
             halo(g,x,y+16,50,'#FF2244',1,16);
             for (let i=1;i<=4 && a.dash>0;i++) disc(g,x-i*11*a.dx,y-i*11*a.dy,19-i*3,'#FF8E5E88');
           }
+          if (!boss && a.dash > 0) dust(g,a);
           shadow(g,x,y+20,31);
           drawActor(g,fx,a.p,x,y+20,{h:boss ? 50 : 42,moving:a.moving && a.stun<=0,flip:a.dx<0,t,air:a.dash>0});
-          badge(g,a.p,x,y-(boss ? 42 : a.stun>0 ? 51 : 32));
+          // Fan contested tags to opposite sides; bodies stay on their exact collision positions.
+          const near = actors.find(b => b!==a && Math.abs(b.x-x)<37 && Math.abs(b.y-y)<45);
+          const side = near ? Math.sign(x-near.x) || Math.sign(a.p.index-near.p.index) : 0;
+          const [u,v] = slot(clamp(x+side*42,22,618),y-(boss ? 39 : a.stun>0 ? 46 : 30),28);
+          if (Math.abs(u-x)>20) {
+            const sign = Math.sign(u-x);
+            g.beginPath(); g.moveTo(u-sign*10,v-4); g.lineTo(x+sign*16,y-18);
+            g.strokeStyle = tagColor(a.p); g.lineWidth = 1.5; g.stroke();
+          }
+          badge(g,a.p,u,v-6);
+          if (!boss) {
+            const ready = a.rest <= 1e-9;
+            disc(g,u+11,v-11,4,'#191831');
+            if (ready) disc(g,u+11,v-11,2.7,'#65FFDE');
+            else {
+              g.beginPath(); g.arc(u+11,v-11,2.6,-Math.PI/2,Math.PI*(1.5-2*a.rest/COOLDOWN));
+              g.strokeStyle = '#65FFDE'; g.lineWidth = 1.5; g.stroke();
+            }
+          }
           if (a.loot) treasure(g,x,y-62+Math.sin(t*8)*2,a.loot.mega,t);
           if (boss) {
             // Enamel shield with a golden edge, right beside the guard.
@@ -249,7 +276,7 @@ export default {
           text(g,`Guard P${seatOf(solo)+1}`,583,19,{color:'#FFAD97',size:12});
         }
       }
-      drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,'Move to grab gold   •   Guard: A tackle',
+      drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,'Thieves: A dodge-dash   •   Guard: A tackle',
         [{s:`Thieves: carry ${goal} gold left!     Guard: tackle the carriers!`}],
         {x:125,y:42,w:390,numX:320,numY:flow.playing ? 65 : 218,numSize:36});
     }
