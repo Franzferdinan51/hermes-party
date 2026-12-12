@@ -74,7 +74,7 @@ export default {
       s.block = null;
       s.drop = { x: b.x, w: b.w, u: units, t: 0 };
       s.hop = 0.001;
-      fx.sfx('whoosh', s.p.id); fx.squash(s.p.id, 'jump');
+      fx.sfx('throw', s.p.id); fx.squash(s.p.id, 'jump');
     }
 
     function push(s, b) { s.stack.push(b); s.h += b.u; s.lastUp = time; }
@@ -98,11 +98,11 @@ export default {
           fx.pop(s.p.id, 'STREAK x3', s.cx, head - 16, PAL.white, JUICE.POP.big);
           fx.pop(s.p.id, `+${d.u + 1}`, s.cx, head);
           fx.burst(s.cx, y - BH, seatCol(s.p), 18); s.quake = Math.min(1, s.quake + JUICE.SHAKE.big);
-          fx.sfx('star', s.p.id);
+          fx.sfx('bonus', s.p.id);
         } else {
           fx.pop(s.p.id, 'PERFECT', s.cx, head - 16, PAL.white);
           fx.pop(s.p.id, `+${d.u}`, s.cx, head);
-          fx.sfx('coin_gain', s.p.id);
+          fx.sfx(d.u > 1 ? 'coin_gain' : 'coin_one', s.p.id);
         }
       } else if (r - l >= MIN_W) {
         if (d.x < l) s.cuts.push({ x: d.x, w: l - d.x, u: d.u, y, vy: 0, vx: -40, t: 0 });
@@ -110,11 +110,11 @@ export default {
         push(s, { x: l, w: r - l, u: d.u });
         s.streak = 0;
         fx.pop(s.p.id, `+${d.u}`, s.cx, head);
-        fx.sfx('step', s.p.id);
+        fx.sfx(d.u > 1 ? 'coin_gain' : 'coin_one', s.p.id);
       } else {
         // OVERFLOW -> reboot: the stack is cut to 50 % height, back in after a mashable 2.0 s
         s.cuts.push({ x: d.x, w: d.w, u: d.u, y, vy: 0, vx: d.x < t.x ? -60 : 60, t: 0 });
-        const keep = Math.floor(s.h * REBOOT.keep);
+        const before = s.h, keep = Math.floor(before * REBOOT.keep);
         while (s.h > keep && s.stack.length > 1) {
           const b = s.stack.pop(); s.h -= b.u;
           s.cuts.push({ x: b.x, w: b.w, u: b.u, y: topY(s) - b.u * BH, vy: -60 - s.cuts.length * 8, vx: (s.cuts.length % 2 ? -1 : 1) * 50, t: 0 });
@@ -127,7 +127,7 @@ export default {
         s.quake = Math.min(1, s.quake + JUICE.SHAKE.bust);
         fx.burst(s.cx, y, JUICE.PART.koColor, JUICE.PART.ko);
         fx.pop(s.p.id, 'OVERFLOW!', s.cx, head - 16, PAL.red, JUICE.POP.big);
-        fx.sfx('coin_lose', s.p.id);
+        fx.sfx(before > s.h ? 'coin_lose' : 'wrong', s.p.id);
         return;
       }
       newBlock(s, fast);
@@ -145,12 +145,12 @@ export default {
           if (mash) {
             if (s.p.cpu) s.cpu.mashAt = time + 0.14 + rng() * 0.12;
             const cut = Math.min(REBOOT.mash, s.reboot - Math.max(0, REBOOT.min - (s.rebootLen - s.reboot)));
-            if (cut > 0) { s.reboot -= cut; s.mashes++; fx.sfx('menu_move', s.p.id); fx.squash(s.p.id, 'jump'); }
+            if (cut > 0) { s.reboot -= cut; s.mashes++; fx.sfx('tick', s.p.id); fx.squash(s.p.id, 'jump'); }
           }
           s.reboot = Math.max(0, s.reboot - h);
           if (s.reboot <= 0) {
             fx.reaction(s.p.id, null); fx.pop(s.p.id, 'BACK IN!', s.cx, topY(s) - 86, seatCol(s.p));
-            fx.sfx('menu_ok', s.p.id); newBlock(s, fast);
+            fx.sfx('jump', s.p.id); newBlock(s, fast);
           }
           return;
         }
@@ -279,10 +279,10 @@ export default {
           if (s.streak > 0) for (let k = 0; k < STREAK.n; k++) rect(g, L + 76 + k * 7, 338, 5, 5, k < s.streak ? PAL.white : PAL.stoneHi);
           text(g, String(s.h), L + COL_W - 8, 347, { size: 15, mono: true, align: 'right', color: s.reboot > 0 ? PAL.red : PAL.white });
         });
-        if (dbl) text(g, 'DOUBLE BLOCKS +2!', 320, 50, { size: 14, align: 'center', color: PAL.white, shadowColor: PAL.red });
+
       }
-      drawHud(g, 'Context Overflow', fx, flow);
-      drawCountdown(g, flow, 'Press A to drop on your stack.  Miss = REBOOT (mash A)', 140);
+      drawHud(g, 'Context Overflow', fx, flow, 'DOUBLE BLOCKS +2!');
+      drawCountdown(g, flow, 'Press A to drop on your stack.  Miss = REBOOT (mash A)', 85, 320, 151);
       drawFinish(g, fx, flow, players, S.map((s) => `P${seatOf(s.p) + 1}: ${s.h}`).join('    '));
     }
 

@@ -3,7 +3,7 @@
 // round 3 counts x2; smallest total error wins. Full ranking 1-4.
 // Round 3 retune (qa/fun/plan.md section 5): 1) bust rule: stopping past the TARGET (or never stopping) = OVERFIT,
 // a 50 error for that round, shown as a red X with a bust shake, 2) drum-roll reveal: stops are revealed one by one
-// from worst to best, 0.35 s apart with a tick and a final dice_hit; round 3 counts x2, 3) no memorising: the bar
+// from worst to best, 0.35 s apart with short reveal and outcome cues; round 3 counts x2, 3) no memorising: the bar
 // speed curve changes per round (linear first, then ease-in and accelerating-with-a-0.2 s-stutter in seeded order),
 // other players' stops appear as ghost ticks after the reveal, an error <= 0.5 pops a gold BENCHMAXXED.
 // Juice kit: shake, pops, particles, leader crown, slow-mo, finish card.
@@ -69,7 +69,7 @@ export default {
         if (R.chance(0.1)) err += (R.chance(0.5) ? 1 : -1) * R.range(0.08, 0.18); // fumble
         s.plan = clamp(rd.target + err, 0.02, 1);
       }
-      fx.sfx('turn_banner');
+      if (rd.n > 0) fx.sfx('tick', 'round');
     }
     startRound();
 
@@ -100,14 +100,14 @@ export default {
       const i = S.indexOf(s), by = laneBy(i);
       const x = s.stop == null ? BAR_X + BAR_W - 30 : BAR_X + s.stop * BAR_W;
       if (s.last.over) {
-        fx.shake(JUICE.SHAKE.bust); fx.sfx('coin_lose', s.id); // no sprite flash: reveal order depends on everyone's stops (seat-map)
+        fx.shake(JUICE.SHAKE.bust); fx.sfx('wrong', s.id); // no sprite flash: reveal order depends on everyone's stops (seat-map)
         fx.pop(s.id, s.last.miss ? 'MISS!' : 'OVERFIT!', clamp(x, BAR_X + 30, BAR_X + BAR_W - 30), by - 8, PAL.red, 14);
         fx.burst(x, by + 9, JUICE.PART.koColor, 12);
       } else if (s.last.maxxed) {
         fx.pop(s.id, 'BENCHMAXXED!', clamp(x, BAR_X + 50, BAR_X + BAR_W - 50), by - 8, PAL.gold, 14);
         fx.burst(x, by + 9, PAL.gold, 12); fx.shake(JUICE.SHAKE.big);
-      }
-      fx.sfx(final ? 'dice_hit' : 'menu_move', 'tick' + rd.k);
+        fx.sfx('bonus', s.id);
+      } else fx.sfx(final ? 'coin_gain' : 'tick', s.id);
       if (final) fx.crown(rankBy(S, (o) => o.total, true)[0]);
     }
 
@@ -121,7 +121,7 @@ export default {
     function stepPlay(dt) {
       if (rd.phase === 'intro') {
         rd.t += dt;
-        if (rd.t >= INTRO) { rd.phase = 'run'; rd.t = 0; fx.sfx('dice_spin'); }
+        if (rd.t >= INTRO) { rd.phase = 'run'; rd.t = 0; fx.sfx('tick', 'bar'); }
         return;
       }
       if (rd.phase === 'run') {
@@ -130,7 +130,7 @@ export default {
         for (const s of S) {
           if (s.stop != null) continue;
           const hit = s.p.cpu ? rd.pos >= s.plan : flow.human(s.p).pA;
-          if (hit) { s.stop = rd.pos; s.hop = 0.2; fx.sfx('menu_ok', s.id); fx.squash(s.id, 'jump'); }
+          if (hit) { s.stop = rd.pos; s.hop = 0.2; fx.sfx('jump', s.id); fx.squash(s.id, 'jump'); }
         }
         if (S.every((s) => s.stop != null) || rd.t >= runLen() + OVERRUN) finishRound();
         return;
@@ -227,11 +227,12 @@ export default {
     }
 
     function drawHud(g) {
-      const x2 = rd.n === ROUNDS - 1;
+      const x2 = rd.n >= ROUNDS - 1;
       panel(g, 8, 4, 176, 22, PAL.deep, x2 ? PAL.red : PAL.peri);
       text(g, 'ROUND ' + Math.min(ROUNDS, rd.n + 1) + ' / ' + ROUNDS + (x2 ? '  x2!' : rd.n > 0 ? '  BLIND' : ''), 96, 15, { size: 11, color: PAL.white });
       panel(g, W - 158, 4, 150, 22, PAL.deep, PAL.peri);
       text(g, 'TOTAL ERROR', W - 83, 15, { size: 11, color: PAL.white });
+      if (!flow.playing) return; // countdown and finish carry their own instructions
       const yEnd = top + lanes * laneH;
       if (rd.phase === 'intro' && flow.playing && flow.sinceGo > 0.7) {
         text(g, 'ROUND ' + (rd.n + 1) + ' - ' + CURVE_NAME[rd.curve] + (rd.n > 0 ? ' - BLIND' : '') + (x2 ? ' - x2!' : ''), W / 2, yEnd + 14, { size: 14, color: x2 ? PAL.red : PAL.peri });

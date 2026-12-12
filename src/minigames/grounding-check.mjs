@@ -4,7 +4,7 @@
 // Rules run on the raw sub-step (seeded, juice-independent); the juice kit only changes what is drawn.
 import {
   PAL, JUICE, seatColor, makeJuice, createFlow, rankBy, text, rect, panel, tag, shortName,
-  drawBackdrop, drawBg, drawTopBar, drawCountdown,
+  drawBackdrop, drawBg, drawTopBar, drawCountdown, shadow,
 } from './lib-new-a/common.mjs';
 
 const PLAY = 25;
@@ -56,7 +56,7 @@ export default {
         const [wx, wy] = wellXY(s.w);
         const mates = S.filter((o) => !o.hop && o.w === s.w);
         const k = mates.indexOf(s);
-        x = wx + [SIDE, -SIDE, SIDE - 18, -SIDE + 18][k % 4]; y = wy + (k >= 2 ? 6 : 0);
+        x = wx + [SIDE, -SIDE, SIDE - 26, -SIDE + 26][k % 4]; y = wy + (k >= 2 ? 6 : 0);
       }
       s.vx = Math.round(x); s.vy = Math.round(y); s.vlift = lift;
     }
@@ -82,7 +82,7 @@ export default {
       s.hop = { from: s.w, to: r * COLS + c, t: 0 };
       if (d[0]) s.face = d[0] < 0;
       fx.squash(s.p.id, 'jump');
-      fx.sfx('step', s.p.id);
+      fx.sfx('jump', s.p.id);
       return true;
     }
 
@@ -140,7 +140,7 @@ export default {
         fx.squash(s.p.id, 'land');
         const o = orbAt(s.w);
         if (o && o.state === 'up') { if (!claims.has(o)) claims.set(o, []); claims.get(o).push(s); }
-        else { s.lock = MISS_LOCK; fx.sfx('menu_back', s.p.id); fx.hitStop(JUICE.HITSTOP_MS.wrong); fx.pop(s.p.id, 'MISS', s.vx, s.vy - 58, PAL.marble, 12); }
+        else { s.lock = MISS_LOCK; fx.sfx('wrong', s.p.id); fx.hitStop(JUICE.HITSTOP_MS.wrong); fx.pop(s.p.id, 'MISS', s.vx, s.vy - 58, PAL.marble, 12); }
       }
       for (const [o, who] of claims) {
         orbs.splice(orbs.indexOf(o), 1);
@@ -158,14 +158,14 @@ export default {
             fx.burst(wx, wy - 16, ORB.red, JUICE.PART.ko);
             fx.pop(id, `-${lost}`, s.vx, s.vy - 58, PAL.red);
             fx.pop(id, 'HALVED!', wx, wy - 34, PAL.red, 14);
-            fx.sfx('coin_lose', id);
+            fx.sfx(lost ? 'coin_lose' : 'wrong', id);
           } else {
             const v = VAL[o.kind];
             s.score += v;
             fx.burst(wx, wy - 16, o.kind === 'gold' ? PAL.gold : seatColor(s.p));
             fx.pop(id, `+${v}`, s.vx, s.vy - 58, o.kind === 'gold' ? PAL.gold : undefined);
-            if (o.kind === 'gold') { fx.shake(JUICE.SHAKE.big); fx.sfx('star', id); }
-            else fx.sfx('coin_gain', id);
+            if (o.kind === 'gold') { fx.shake(JUICE.SHAKE.big); fx.sfx('bonus', id); }
+            else fx.sfx('coin_one', id);
           }
         }
         if (S.some((q) => q !== s && (who.includes(q) || (!q.hop && q.w === o.w)))) {
@@ -200,7 +200,7 @@ export default {
         for (let k = orbs.length - 1; k >= 0; k--) {
           const o = orbs[k];
           o.age += h;
-          if (o.state === 'rumble' && o.age >= RUMBLE) { o.state = 'up'; o.age -= RUMBLE; fx.sfx('item', 'orb'); }
+          if (o.state === 'rumble' && o.age >= RUMBLE) { o.state = 'up'; o.age -= RUMBLE; fx.sfx('tick', 'orb'); }
           else if (o.state === 'up' && o.age >= UP) {
             orbs.splice(k, 1);
             const [wx, wy] = wellXY(o.w);
@@ -321,10 +321,17 @@ export default {
         g.imageSmoothingEnabled = false;
         fx.beginWorld(g);
         if (!drawBg(g, ctx.bg, 0.22)) drawBackdrop(g, viewT, 104);
+        if (flow.st.phase === 'card' || flow.st.phase === 'done') {
+          fx.endWorld(g);
+          const scores = S.map(s => `P${(s.p.seat ?? s.p.index) + 1}: ${s.score}`).join('    ');
+          fx.drawFinishCard(g, flow.st.result, players, scores);
+          return;
+        }
         for (let w = 0; w < COLS * ROWS; w++) drawWell(g, w);
         for (const o of orbs) drawOrb(g, o);
         const order = [...S].sort((a, b) => a.vy - b.vy || a.i - b.i);
         for (const s of order) {
+          shadow(g, s.vx, s.vy + 6);
           fx.drawSprite(g, s.p, s.vx, s.vy - s.vlift + 6, { frame: s.hop ? 3 : 0, flip: s.face });
           drawStamp(g, s);
         }
@@ -337,13 +344,10 @@ export default {
         drawTopBar(g, 'Grounding Check', fx, flow);
         drawCards(g);
         if (goldHintT >= 0 && viewT - goldHintT < 2.2 && flow.playing) {
-          panel(g, 210, 64, 220, 22, PAL.deep, PAL.gold);
-          text(g, 'GOLD CITATIONS = +3', 320, 80, { size: 12, align: 'center', color: PAL.gold });
+          text(g, 'GOLD CITATIONS = +3', 628, 18, { size: 12, align: 'right', color: PAL.gold });
         }
         fx.drawOverlay(g);
-        drawCountdown(g, flow, 'Stamp BLUE facts first!  RED = score halved');
-        const ph = flow.st.phase;
-        if (ph === 'card' || ph === 'done') fx.drawFinishCard(g, flow.st.result, players);
+        drawCountdown(g, flow, 'Stamp BLUE facts first!  RED = score halved', 58, 282);
       },
       dispose() { orbs.length = 0; wellPops.clear(); },
     };

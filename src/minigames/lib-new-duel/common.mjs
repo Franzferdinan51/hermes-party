@@ -2,6 +2,8 @@
 // Duel result contract: { ranking, winners }. A tie lists EVERY tied top player in `winners` (both players in a
 // 2-player duel), so the board can map `winners.length !== 1` to duel-result winner `null`.
 import { seatOf, seatColor } from '../lib-fx/juice.mjs';
+import { countdown } from '../lib-fx/olympus.mjs';
+export { drawBg, shadow, panel } from '../lib-fx/olympus.mjs';
 
 export { seatOf, seatColor };
 export const PAL = {
@@ -54,14 +56,9 @@ export function text(g, s, x, y, o = {}) {
   g.textBaseline = 'middle';
   if (o.shadow !== false) {
     const d = Math.max(1, Math.round(size / 10));
-    g.fillStyle = o.shadowColor || PAL.deep; g.fillText(s, Math.round(x) + d, Math.round(y) + d);
+    g.fillStyle = o.shadowColor || PAL.deep; g.fillText(s, Math.round(x) + d, Math.round(y) + d, o.maxWidth);
   }
-  g.fillStyle = o.color || PAL.text; g.fillText(s, Math.round(x), Math.round(y));
-}
-
-export function panel(g, x, y, w, h, fill = PAL.deep, edge = PAL.peri) {
-  rect(g, x, y, w, h, edge);
-  rect(g, x + 2, y + 2, w - 4, h - 4, fill);
+  g.fillStyle = o.color || PAL.text; g.fillText(s, Math.round(x), Math.round(y), o.maxWidth);
 }
 
 export function headTag(g, p, x, y) {
@@ -69,18 +66,6 @@ export function headTag(g, p, x, y) {
   rect(g, x - w / 2, y - 11, w, 10, c);
   rect(g, x - 2, y - 1, 4, 3, c);
   text(g, s, x, y - 6, { size: 8, color: PAL.deep, shadow: false });
-}
-
-/**
- * C1: the HD-2D backdrop (ctx.bg, 640x360) at (0,0), with an optional navy scrim (alpha `dim`) so play elements
- * read on bright art. Returns false when there is no bg (tests, load failure): the caller draws its procedural
- * backdrop instead. Draw-only: never touches state or rng.
- */
-export function drawBg(g, bg, dim = 0) {
-  if (!bg) return false;
-  g.drawImage(bg, 0, 0, 640, 360);
-  if (dim > 0) { const a = g.globalAlpha; g.globalAlpha = a * dim; rect(g, 0, 0, 640, 360, PAL.deep); g.globalAlpha = a; }
-  return true;
 }
 
 /** Night sky, stars and a row of temple columns (Olympus at night). */
@@ -104,14 +89,6 @@ export function drawFloor(g, x, y, w, h, tile = 32) {
 }
 
 /** 3-2-1 overlay during the countdown, GO! right after. t = seconds since create. */
-export function drawCountdown(g, W, H, t, title, hint) {
-  if (t < COUNT_SEC) {
-    const prev = g.globalAlpha;
-    g.globalAlpha = prev * 0.45; rect(g, 0, 0, W, H, PAL.deep); g.globalAlpha = prev;
-    text(g, title, W / 2, H / 2 - 58, { size: 22, color: PAL.peri });
-    if (hint) text(g, hint, W / 2, H / 2 + 48, { size: 11, color: PAL.text });
-    text(g, String(Math.max(1, Math.ceil((COUNT_SEC - t) / (COUNT_SEC / 3)))), W / 2, H / 2, { size: 48, mono: true, color: PAL.white, shadowColor: PAL.blue });
-  } else if (t < COUNT_SEC + 0.6) {
-    text(g, 'GO!', W / 2, H / 2, { size: 52, color: PAL.white, shadowColor: PAL.blue });
-  }
+export function drawCountdown(g, W, H, t, title, hint, lay = {}) {
+  if (t < COUNT_SEC + 0.6) countdown(g, t, COUNT_SEC, hint, { title, titleX: W / 2, numX: W / 2, numY: H / 2, ...lay });
 }

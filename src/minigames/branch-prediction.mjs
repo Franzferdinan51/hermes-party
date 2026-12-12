@@ -7,7 +7,7 @@
 // x1.25 (a rule: shorter escape window in round 4). draw() reads state only and never touches ctx.rng.
 import {
   createJuice, JUICE, seatColor, PAL, tools, splitSolo, makeFlow, text, rect, panel, shadow, tag, keycap,
-  drawBackdrop, drawBg, drawFlow, seatLabel,
+  drawBackdrop, drawBg, drawFlow, seatLabel, hudBar,
 } from './lib-new-b/common.mjs';
 
 const PLAY = 20, ROUNDS = 4, ROUND = 5;
@@ -83,22 +83,22 @@ export default {
       if (stage === 'pick') {
         for (const r of alive()) {
           if (r.p.cpu) {
-            if (!r.locked && r.lockAt <= t1) { r.locked = true; r.pick = cpuRunnerPick(r); fx.sfx('menu_move', r.p.id); }
+            if (!r.locked && r.lockAt <= t1) { r.locked = true; r.pick = cpuRunnerPick(r); fx.sfx('tick', r.p.id); }
           } else if (!r.locked) { // R-B1: the first press locks the pick for this round
             const k = pickKey(r.p.index);
-            if (k) { r.pick = KEY_BR[k]; r.locked = true; humanKeys.delete(r.p.index); fx.sfx('menu_move', r.p.id); fx.squash(r.p.id, 'jump'); }
+            if (k) { r.pick = KEY_BR[k]; r.locked = true; humanKeys.delete(r.p.index); fx.sfx('tick', r.p.id); fx.squash(r.p.id, 'jump'); }
           }
         }
         if (solo.p.cpu) {
-          if (!solo.locked && solo.lockAt <= t1) { solo.locked = true; fx.sfx('menu_move', solo.p.id); }
+          if (!solo.locked && solo.lockAt <= t1) { solo.locked = true; fx.sfx('tick', solo.p.id); }
         } else if (!solo.locked) {
           const k = pickKey(solo.p.index);
-          if (k) { solo.pick = KEY_BR[k]; solo.locked = true; humanKeys.delete(solo.p.index); fx.sfx('menu_move', solo.p.id); }
+          if (k) { solo.pick = KEY_BR[k]; solo.locked = true; humanKeys.delete(solo.p.index); fx.sfx('tick', solo.p.id); }
         }
       } else if (stage === 'reveal') {
         if (!trainShown && t1 >= TRAIN_SHOW - 1e-9) {
           trainShown = true;
-          fx.shake(JUICE.SHAKE.big); fx.sfx('dice_hit');
+          fx.shake(JUICE.SHAKE.big); fx.sfx('throw');
           fx.pop(solo.p.id, 'CI -> ' + BR_NAME[trainBr], 214, BR_Y[trainBr] - 22, PAL.red, 14);
         }
       } else if (stage === 'escape') {
@@ -112,13 +112,13 @@ export default {
             if (k) { r.mash++; r.lastKey = k; }
             humanKeys.delete(r.p.index);
           }
-          if (r.mash > before) fx.sfx('step', r.p.id);
+          if (r.mash > before) fx.sfx('tick', r.p.id);
           if (r.mash >= MASH) {
             r.escaped = true; r.escapes++;
             fx.reaction(r.p.id, null); fx.squash(r.p.id, 'jump');
             fx.pop(r.p.id, 'ESCAPED!', r.x, BR_Y[r.pick] - SIDE - 52, PAL.green, 14);
             fx.burst(r.x, BR_Y[r.pick] - SIDE, PAL.green);
-            fx.sfx('whoosh', r.p.id);
+            fx.sfx('jump', r.p.id);
           }
         }
       }
@@ -130,7 +130,7 @@ export default {
         trainBr = solo.p.cpu ? cpuSoloPick() : solo.pick;
         solo.pick = trainBr;
         stage = 'reveal'; st = 0;
-        fx.sfx('menu_ok');
+        fx.sfx('tick', 'reveal');
         for (const r of alive()) fx.squash(r.p.id, 'land');
       } else if (stage === 'reveal') {
         stage = 'escape'; st = 0;
@@ -151,7 +151,7 @@ export default {
             fx.pop(r.p.id, 'SAFE', r.x, BR_Y[r.pick] - 54, PAL.green, 14);
           }
         }
-        fx.sfx(caught ? 'whoosh' : 'menu_back');
+        fx.sfx(caught ? 'hit' : 'wrong');
         if (!caught) fx.pop(solo.p.id, 'MISS!', 150, TRUNK_Y - 70, PAL.white, 18);
         else fx.shake(JUICE.SHAKE.hit);
       } else if (stage === 'escape') {
@@ -167,7 +167,7 @@ export default {
           fx.pop(r.p.id, 'REVERTED!', r.x, BR_Y[r.pick] - 60, PAL.red, 18);
         }
         if (ko) {
-          fx.hitStop(JUICE.HITSTOP_MS.ko); fx.shake(JUICE.SHAKE.ko); fx.sfx('coin_lose');
+          fx.hitStop(JUICE.HITSTOP_MS.ko); fx.shake(JUICE.SHAKE.ko); fx.sfx('hit');
           if (!alive().length) decide();
         }
       } else if (stage === 'after') {
@@ -345,12 +345,10 @@ export default {
     }
 
     function drawHud(g) {
-      const a = g.globalAlpha;
-      g.globalAlpha = a * 0.75; rect(g, 0, 0, W, 30, PAL.deep); g.globalAlpha = a;
-      text(g, 'ROUND ' + Math.min(ROUNDS, round + 1) + '/' + ROUNDS, 12, 15, { size: 12, align: 'left', color: PAL.white });
+      hudBar(g, 'ROUND ' + Math.min(ROUNDS, round + 1) + '/' + ROUNDS, fx.t);
       // round pips
       for (let i = 0; i < ROUNDS; i++) rect(g, 100 + i * 12, 11, 8, 8, i < round ? PAL.peri : i === round ? PAL.white : PAL.dim);
-      fx.drawTimer(g, W / 2, 15, flow.phase === 'count' ? PLAY : flow.left);
+      if (flow.phase !== 'slow') fx.drawTimer(g, W / 2, 15, flow.phase === 'count' ? PLAY : flow.left);
       text(g, 'RUNNERS', W - 120, 15, { size: 10, align: 'right', color: PAL.text });
       runners.forEach((r, i) => {
         const x = W - 110 + i * 34;
@@ -363,13 +361,14 @@ export default {
       if (stage === 'pick') { s = 'PICK A BRANCH!  UP / A / DOWN'; c = PAL.peri; }
       else if (stage === 'reveal') { s = trainShown ? 'CI TAKES ' + BR_NAME[trainBr] : 'REVEAL...'; c = trainShown ? PAL.red : PAL.white; }
       else if (stage === 'escape') { s = runners.some((r) => r.trapped && !r.escaped) ? 'MASH LEFT / RIGHT!' : 'ALL CLEAR'; c = PAL.red; }
-      if (s) text(g, s, W / 2, 48, { size: 16, color: c, shadowColor: PAL.deep });
+      // The train, escaping runners and mash gauges can all reach the upper lane.
+      if (s) text(g, s, W / 2, 326, { size: 16, color: c, shadowColor: PAL.deep });
       if (stage === 'pick') {
         const u = Math.max(0, 1 - st / PICK);
-        rect(g, W / 2 - 80, 60, 160, 4, PAL.dim); rect(g, W / 2 - 80, 60, 160 * u, 4, PAL.peri);
+        rect(g, W / 2 - 80, 341, 160, 4, PAL.dim); rect(g, W / 2 - 80, 341, 160 * u, 4, PAL.peri);
       } else if (stage === 'escape') {
         const u = Math.max(0, 1 - st / escWin);
-        rect(g, W / 2 - 80, 60, 160, 4, PAL.dim); rect(g, W / 2 - 80, 60, 160 * u, 4, PAL.red);
+        rect(g, W / 2 - 80, 341, 160, 4, PAL.dim); rect(g, W / 2 - 80, 341, 160 * u, 4, PAL.red);
       }
     }
 
@@ -397,6 +396,10 @@ export default {
       draw(g) {
         g.imageSmoothingEnabled = false;
         if (!drawBg(g, ctx.bg, 0.2)) drawBackdrop(g, W, H);
+        if (flow.phase === 'card' || flow.phase === 'done') {
+          fx.drawFinishCard(g, flow.result, ctx.players, flow.banner);
+          return;
+        }
         fx.beginWorld(g);
         if (ctx.bg) g.globalAlpha = 0.6;
         rect(g, 0, 300, W, H - 300, PAL.stone);
@@ -409,13 +412,13 @@ export default {
         drawHud(g);
         fx.drawOverlay(g);
         drawFlow(g, W, H, flow, 'BRANCH PREDICTION', 'Pick a branch in secret. Dodge the CI train. Mash to escape!', {
-          sec: 1.5,
+          sec: 1.5, titleY: 65, y: 222,
           lines: [
             { s: seatLabel(solo.p) + ' = CI TRAIN \u00B7 catch a runner', color: PAL.red },
             { s: 'RUNNERS: pick a branch, then MASH \u2190 \u2192 to escape', color: PAL.green },
           ],
         });
-        if (flow.phase === 'card' || flow.phase === 'done') fx.drawFinishCard(g, flow.result, ctx.players);
+
       },
       dispose() { humanKeys.clear(); },
     };

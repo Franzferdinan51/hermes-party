@@ -1,5 +1,7 @@
 // Shared helpers for the mini-a 4way minigames (token-rush, context-overflow, rate-limit-dash, merge-conflict).
 import { createJuice, JUICE, outlineSprite } from '../lib-fx/juice.mjs';
+import { countdown, hudBar, shadow } from '../lib-fx/olympus.mjs';
+export { drawBg, panel } from '../lib-fx/olympus.mjs';
 // Pure: no timers, no globals, no Audio. All time comes from update(dt); all randomness from ctx.rng.
 //
 // Clocks (juice kit, qa/fun/plan.md section 4):
@@ -104,7 +106,7 @@ export function createFlow(ctx, fx, playSec, game) {
       take();
       st.countT += h;
       const beat = Math.floor(st.countT / (COUNTDOWN_SEC / 3));
-      if (beat !== st.beat && beat < 3) { st.beat = beat; sfx('menu_move'); }
+      if (beat !== st.beat && beat < 3) { st.beat = beat; sfx('tick'); }
       if (game.idle) game.idle(sim);
       if (st.countT >= COUNTDOWN_SEC - 1e-9) { st.phase = 'play'; sfx('start'); }
       return;
@@ -173,12 +175,6 @@ export function text(g, str, x, y, o = {}) {
 
 export function rect(g, x, y, w, h, color) { g.fillStyle = color; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); }
 
-// chunky 2px-bordered panel
-export function panel(g, x, y, w, h, fill = PAL.bg, edge = PAL.peri) {
-  rect(g, x, y, w, h, edge);
-  rect(g, x + 2, y + 2, w - 4, h - 4, fill);
-}
-
 function frameReady(img) {
   if (!img) return false;
   if (img.complete === undefined) return true; // non-DOM stand-ins (tests)
@@ -196,7 +192,7 @@ export function drawPlayer(g, p, x, feetY, t, s = {}) {
   const img = frames[fi] || frames[0];
   const X = Math.round(x), Y = Math.round(feetY);
   // shadow
-  if (!s.noShadow) rect(g, X - 12, (s.groundY !== undefined ? Math.round(s.groundY) : Y) - 2, 24, 3, 'rgba(13,13,36,0.55)');
+  if (!s.noShadow) shadow(g, X, s.groundY ?? Y);
   if (s.fx) {
     // juice sprite: seat outline, squash, hit flash, finish reactions; stunned = flip every 0.12 s + stars
     const flip = s.stunned ? !!s.flip !== (Math.floor(t / JUICE.REACT.stunFlip) % 2 === 1) : !!s.flip;
@@ -287,47 +283,26 @@ export function drawCoin(g, x, y, t, r = 7) {
   if (w > 5) rect(g, X - w / 2 + 2, Y - r + 2, 2, 2 * r - 6, '#FFF1B8');
 }
 
-// C1: the HD-2D backdrop (ctx.bg, 640x360) at (0,0), with an optional navy scrim (alpha `dim`). Returns false
-// without a bg (headless tests, load failure): the caller draws its procedural backdrop. Draw-only.
-export function drawBg(g, bg, dim = 0) {
-  if (!bg) return false;
-  g.drawImage(bg, 0, 0, 640, 360);
-  if (dim > 0) { const a = g.globalAlpha; g.globalAlpha = a * dim; rect(g, 0, 0, 640, 360, PAL.deep); g.globalAlpha = a; }
-  return true;
-}
-
 // Top HUD bar (navy) with the juice timer (pulses and turns red in the last 5 s). Hidden while the finish card is up.
-export function drawHud(g, title, fx, flow) {
+export function drawHud(g, title, fx, flow, lastHint, color = PAL.white) {
   if (flow.carding) return;
-  rect(g, 0, 0, 640, 26, PAL.deep);
-  rect(g, 0, 26, 640, 2, PAL.peri);
-  text(g, title.toUpperCase(), 10, 18, { size: 12, color: PAL.peri });
+  hudBar(g, title, fx.t);
   fx.drawTimer(g, 320, 14, flow.st.phase === 'count' ? flow.playSec : flow.clockLeft);
+  if (lastHint && flow.playing && flow.timeLeft <= 5) text(g, lastHint, 628, 18, { size: 12, align: 'right', color });
 }
 
 // 3-2-1-GO plus a one-line goal hint during the countdown (goal readable in 1 s).
 // numX: x of the big 3-2-1/GO! label, for games whose characters stand on the centre line.
-export function drawCountdown(g, flow, hint, hintY = 236, numX = 320) {
+export function drawCountdown(g, flow, hint, hintY = 110, numX = 320, numY = 178) {
   const st = flow.st;
-  let label = null, k = 0;
-  if (st.phase === 'count') {
-    const per = COUNTDOWN_SEC / 3;
-    const beat = Math.min(2, Math.floor(st.countT / per));
-    label = String(3 - beat); k = (st.countT - beat * per) / per;
-  } else if (st.phase === 'play' && st.playT < 0.7) { label = 'GO!'; k = st.playT / 0.7; }
-  if (!label) return;
-  if (st.phase === 'count') {
-    g.globalAlpha = 0.35; rect(g, 0, 28, 640, 332, PAL.deep); g.globalAlpha = 1;
-    if (hint) { panel(g, 90, hintY, 460, 30, PAL.navy, PAL.peri); text(g, hint, 320, hintY + 21, { size: 13, align: 'center' }); }
-  }
-  const size = Math.round(64 - Math.min(1, k * 3) * 16);
-  text(g, label, numX, 200, { size, align: 'center', color: label === 'GO!' ? PAL.white : PAL.peri, shadow: 4, shadowColor: PAL.navy });
+  if (st.phase !== 'count' && !(flow.playing && st.playT < 0.6)) return;
+  const t = flow.playing ? COUNTDOWN_SEC + st.playT : st.countT;
+  countdown(g, t, COUNTDOWN_SEC, hint, { y: hintY, numX, numY });
 }
 
 // Juice finish card (winner 2x jumping, losers slumped, confetti, FINISH! banner sweeping to the top) plus the game's
 // one result line under the banner once it has settled (clear of the winner sprites).
 export function drawFinish(g, fx, flow, players, line) {
   if (!flow.carding) return;
-  fx.drawFinishCard(g, flow.st.result, players);
-  if (line && flow.st.cardT >= JUICE.CARD.bannerSec) text(g, line, 320, 62, { size: 13, align: 'center', color: PAL.text });
+  fx.drawFinishCard(g, flow.st.result, players, line);
 }

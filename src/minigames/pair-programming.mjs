@@ -28,7 +28,7 @@ const CPU_KEY = [0.32, 0.6];  // CPU seconds per key
 const seqLen = (t) => (t < 10 ? 4 : t < 20 ? 5 : 6);
 // layout
 const PANEL = { y: 36, w: 224, h: 150 };
-const RACK = { w: 74, top: 74, ground: 346 };
+const RACK = { w: 74, top: 112, ground: 346 }; // room for both climbers, tags and key prompt below the clock
 const FLOOR_H = (RACK.ground - RACK.top) / FLOORS;
 const SPR = 34;
 
@@ -88,16 +88,15 @@ export default {
       tm.score++; tm.n++; tm.prog = 0; tm.flash = DONE_FLASH; tm.syncFirst = -1;
       for (const m of tm.members) { m.syncAt = -1; m.ai.syncPlan = -1; m.hop = 0.25; fx.squash(m.p.id, 'jump'); }
       seqAt(tm.n);
-      const x = rackX(tm) + RACK.w / 2, y = floorY(tm.score) - SPR - 10;
-      fx.pop(tm.members[0].p.id, 'FLOOR ' + tm.score + '!', x, y - 14, PAL.green, tm.score >= FLOORS - 1 ? 18 : 14);
+      const x = rackX(tm) + RACK.w / 2;
+      fx.pop(tm.members[0].p.id, 'FLOOR ' + tm.score + '!', panelX(tm) + PANEL.w / 2, PANEL.y + PANEL.h + 42, PAL.green, tm.score >= FLOORS - 1 ? 18 : 14);
       fx.burst(x, floorY(tm.score) - 4, PAL.green, 10);
-      fx.sfx('coin_gain', 'team' + tm.ti); fx.shake(JUICE.SHAKE.big);
-      if (tm.score === FLOORS - 1) fx.sfx('turn_banner');
+      fx.sfx('coin_one', 'team' + tm.ti); fx.shake(JUICE.SHAKE.big);
     }
 
     function wrong(tm, m, why) {
       m.wrong++; tm.mistakes++; tm.lock = LOCK; tm.shake = 0.3; tm.err = why;
-      fx.hitStop(JUICE.HITSTOP_MS.wrong); fx.reaction(m.p.id, 'stun'); fx.sfx('coin_lose', m.p.id);
+      fx.hitStop(JUICE.HITSTOP_MS.wrong); fx.reaction(m.p.id, 'stun'); fx.sfx('wrong', m.p.id);
     }
 
     function press(tm, m, key) {
@@ -105,8 +104,8 @@ export default {
       if (inSync(tm)) return;            // arrows do nothing during SYNC
       const seq = seqAt(tm.n);
       if (m === whoseTurn(tm) && key === seq[tm.prog]) {
-        m.correct++; m.hop = 0.18; tm.prog++; fx.sfx('step', m.p.id);
-        if (inSync(tm)) { for (const o of tm.members) o.syncAt = -1; fx.sfx('menu_move', 'team' + tm.ti); }
+        m.correct++; m.hop = 0.18; tm.prog++; fx.sfx('jump', m.p.id);
+        if (inSync(tm)) for (const o of tm.members) o.syncAt = -1;
       } else wrong(tm, m, m === whoseTurn(tm) ? 'SYNTAX ERROR' : 'NOT YOUR TURN');
     }
 
@@ -114,7 +113,7 @@ export default {
       if (tm.lock > 0 || tm.flash > 0 || !inSync(tm) || m.syncAt >= 0) return;
       m.syncAt = clock;
       if (tm.syncFirst < 0) tm.syncFirst = clock;
-      fx.sfx('menu_ok', m.p.id); m.hop = 0.12;
+      fx.sfx('tick', m.p.id); m.hop = 0.12;
       if (tm.members.every((o) => o.syncAt >= 0)) ship(tm);
     }
 
@@ -123,7 +122,7 @@ export default {
       if (clock - tm.syncFirst > SYNC_WIN + 1e-9) {
         tm.syncFirst = -1; tm.lock = SYNC_MISS_LOCK; tm.err = 'OUT OF SYNC'; tm.mistakes++;
         for (const o of tm.members) { o.syncAt = -1; o.ai.syncPlan = -1; }
-        fx.sfx('menu_back', 'team' + tm.ti);
+        fx.sfx('wrong', 'team' + tm.ti);
       }
     }
 
@@ -195,7 +194,8 @@ export default {
         text(g, String(k), x0 + w - 8, y + 10, { size: 8, color: k <= tm.score ? PAL.green : PAL.peri, shadow: false });
       }
       rect(g, x0, RACK.ground, w, 3, PAL.peri);
-      // floor 8 flag
+      // The climbers occupy the flag's space on the final two floors.
+      if (tm.shown > FLOORS - 2.5) return;
       const fy = floorY(FLOORS);
       rect(g, x0 + w / 2 - 1, fy - 14, 2, 14, PAL.white);
       rect(g, x0 + w / 2 + 1, fy - 14, 14, 8, tm.ti ? '#F26D6D' : '#8585F9');
@@ -302,12 +302,12 @@ export default {
         for (const tm of teams) drawClimbers(g, tm);
         fx.endWorld(g);
         for (const tm of teams) drawPanel(g, tm);
-        fx.drawTimer(g, W / 2, 15, flow.clockLeft);
+        if (flow.phase !== 'slow') fx.drawTimer(g, W / 2, 15, flow.clockLeft);
         fx.drawOverlay(g);
         drawJuiceFlow(g, W, H, flow, fx, ctx.players, 'PAIR PROGRAMMING', 'Alternate keys with your partner, then A together. First to floor 8!', [
           { s: 'Alternate the arrows with your partner (lit cap = your key)', color: PAL.white },
           { s: 'Then SYNC: both press A together. First pair to floor 8 wins', color: PAL.green },
-        ]);
+        ], { titleW: 150, titleSize: 15, titleY: 67, y: 207 });
       },
       dispose() { seqs.length = 0; },
     };

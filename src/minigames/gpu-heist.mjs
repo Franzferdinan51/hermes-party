@@ -9,6 +9,7 @@ import {
   PAL, clamp, rng as mkRng, splitSolo, text, rect, panel, shadow, headTag, drawBackdrop, drawFloor,
   drawColumn, names, makeJuice, makeJuiceFlow, drawJuiceFlow, drawBg, hasBg, veil, drawActor, JUICE,
 } from './lib-b/common.mjs';
+import { tagSlots } from './lib-fx/olympus.mjs';
 
 // Seat identity (D2) and seat colours (D3): label and colour by the select-screen seat
 // (p.seat, falling back to p.index); P4 is pink, gold is kept for coins/stars/tokens only (the golden H100 is a token).
@@ -43,7 +44,7 @@ export default {
     const flow = makeJuiceFlow(ctx, fx, PLAY);
     const { solo, team } = splitSolo(ctx.players);
     const TARGET = Math.max(3, Math.round((8 * team.length) / 3));
-    let banked = 0, result = null, stepClock = 0, tempo = 1, anim = 0, bankPulse = 0, goldNext = 0;
+    let banked = 0, result = null, tempo = 1, anim = 0, bankPulse = 0, goldNext = 0;
 
     const G = { p: solo, x: W - 80, y: (AR.y0 + AR.y1) / 2, moving: false, flip: true, tags: 0, cd: 0,
       dash: { phase: 'idle', t: 0, cd: 0, dx: -1, dy: 0 },
@@ -60,7 +61,7 @@ export default {
       const q = reuse || { id: ++gid, holder: null, gold: !!gold, fly: 0, fx0: 0, fy0: 0 };
       q.x = gold ? R.range(500, AR.x1 - 20) : R.range(290, AR.x1 - 30); q.y = R.range(AR.y0 + 14, AR.y1 - 6); q.fly = 0;
       if (!reuse) gpus.push(q);
-      if (gold) { fx.pop(solo.id, 'GOLDEN H100!', q.x, q.y - 26, PAL.gold, 14); fx.sfx('item'); fx.burst(q.x, q.y - 6, PAL.gold, 10); }
+      if (gold) { fx.pop(solo.id, 'GOLDEN H100!', q.x, q.y - 26, PAL.gold, 14); fx.sfx('bonus', 'gold'); fx.burst(q.x, q.y - 6, PAL.gold, 10); }
       return q;
     }
     for (let i = 0; i < GPU_ON_FLOOR; i++) spawnGpu(false);
@@ -149,7 +150,7 @@ export default {
       if (!dx && !dy) dx = G.flip ? -1 : 1;
       const n = Math.hypot(dx, dy);
       D.phase = 'crouch'; D.t = 0; D.dx = dx / n; D.dy = dy / n; D.cd = DASH.cd;
-      fx.squash(solo.id, 'land'); fx.sfx('menu_move', solo.id);
+      fx.squash(solo.id, 'land'); fx.sfx('tick', solo.id);
     }
 
     function guardStep(dt) {
@@ -164,7 +165,7 @@ export default {
       if (dash) startDash(m);
       if (D.phase === 'crouch') {
         D.t += dt; G.moving = false;
-        if (D.t >= DASH.crouch) { D.phase = 'dash'; D.t = 0; fx.squash(solo.id, 'jump'); fx.sfx('whoosh', solo.id); }
+        if (D.t >= DASH.crouch) { D.phase = 'dash'; D.t = 0; fx.squash(solo.id, 'jump'); fx.sfx('throw', solo.id); }
       } else if (D.phase === 'dash') {
         D.t += dt;
         G.x = clamp(G.x + D.dx * GUARD_V * DASH.mult * tempo * dt, AR.x0, AR.x1);
@@ -179,7 +180,7 @@ export default {
     function tag(r) {
       r.stun = STUN; r.safe = STUN + SAFE; G.tags++; G.cd = 0.25;
       fx.reaction(r.p.id, 'stun'); fx.flash(r.p.id); fx.hitStop(JUICE.HITSTOP_MS.hit); fx.shake(JUICE.SHAKE.stun);
-      fx.pop(r.p.id, 'TAG!', r.x, r.y - SPR - 22, PAL.red, 14); fx.sfx('coin_lose', r.p.id);
+      fx.pop(r.p.id, 'TAG!', r.x, r.y - SPR - 22, PAL.red, 14); fx.sfx('hit', r.p.id);
       fx.burst(r.x, r.y - 24, seatCol(r.p));
       if (r.carry) {
         const q = r.carry; q.holder = null; r.carry = null; r.drops++;
@@ -206,7 +207,7 @@ export default {
       if (!r.carry) {
         for (const q of free()) {
           if (Math.abs(q.x - r.x) < GRAB_R && Math.abs(q.y - r.y) < GRAB_R) {
-            q.holder = r; r.carry = q; fx.sfx('item', r.p.id); fx.squash(r.p.id, 'jump');
+            q.holder = r; r.carry = q; fx.sfx('tick', r.p.id); fx.squash(r.p.id, 'jump');
             if (q.gold) fx.pop(r.p.id, 'x3!', r.x, r.y - SPR - 22, PAL.gold, 14);
             break;
           }
@@ -217,8 +218,7 @@ export default {
         gpus.splice(gpus.indexOf(q), 1); r.carry = null; r.banked += v3; banked += v3; bankPulse = 0.4;
         fx.pop(r.p.id, '+' + v3, r.x, r.y - SPR - 22, q.gold ? PAL.gold : PAL.green, 18);
         fx.burst(r.x, r.y - 52, q.gold ? PAL.gold : PAL.green, q.gold ? 20 : 10);
-        fx.sfx('coin_gain', r.p.id); fx.shake(v3 >= 3 ? JUICE.SHAKE.big : 0.08);
-        if (TARGET - banked === 1) fx.sfx('turn_banner');
+        fx.sfx(q.gold ? 'bonus' : 'coin_one', r.p.id); fx.shake(v3 >= 3 ? JUICE.SHAKE.big : 0.08);
         if (!q.gold) spawnGpu(false);
       }
       if (G.cd <= 0 && r.safe <= 0 && !inBank(r) && Math.abs(G.x - r.x) < TAG_R && Math.abs(G.y - r.y) < TAG_R) tag(r);
@@ -237,8 +237,6 @@ export default {
       guardStep(dt);
       for (const r of T) raiderStep(r, dt);
       bankPulse = Math.max(0, bankPulse - dt);
-      stepClock += dt;
-      if (stepClock > 0.5) { stepClock = 0; if (G.moving) fx.sfx('step', solo.id); }
     }
 
     function decide() {
@@ -303,30 +301,33 @@ export default {
           const sh = crouch ? Math.round(Math.sin(fx.t * 80) * 2) : 0;
           if (G.dash.phase === 'dash') { g.save(); g.globalAlpha = 0.3; rect(g, o.vx - G.dash.dx * 26 - 10, o.vy - 34, 20, 30, PAL.red); g.restore(); }
           drawActor(g, fx, solo, o.vx + sh, o.vy + (crouch ? 4 : 0), { moving: o.moving, t: anim, flip: o.flip, h: SPR, frame: crouch ? 0 : undefined });
-          headTag(g, solo, o.vx, o.vy - SPR - 4, ' GUARD');
           if (G.dash.cd > 0) { const u = 1 - G.dash.cd / DASH.cd; rect(g, o.vx - 14, o.vy + 4, 28, 4, PAL.deep); rect(g, o.vx - 13, o.vy + 5, 26 * u, 2, PAL.red); }
         } else {
           drawActor(g, fx, o.p, o.vx, o.vy, { moving: o.moving, t: anim, flip: o.flip, h: SPR, alpha: o.stun <= 0 && o.safe > 0 ? 0.7 : 1 });
           if (o.carry) drawGpu(g, o.vx, o.vy - 52, o.carry.gold);
-          headTag(g, o.p, o.vx, o.vy - (o.carry ? 64 : SPR + 4));
         }
+      }
+      const slot = tagSlots(actors.map(({ o }) => ({ x: o.vx, y: Math.round(o.vy), h: o.carry ? 60 : SPR })));
+      for (const { guard, o } of actors) {
+        const [x, y] = slot(o.vx, o.vy - (o.carry ? 64 : SPR + 4), guard ? 56 : 20);
+        headTag(g, guard ? solo : o.p, x, y, guard ? ' GUARD' : '');
       }
     }
 
     function drawHud(g) {
       // progress bar: banked / target, pulses on every bank
       const pw = 196, px = 8, py = 4;
-      const s = 1 + bankPulse * 0.25;
+      const s = 1 + bankPulse * 0.14;
       g.save(); g.translate(px + pw / 2, py + 13); g.scale(s, s); g.translate(-(px + pw / 2), -(py + 13));
       panel(g, px, py, pw, 26, PAL.deep, bankPulse > 0 ? PAL.white : PAL.peri);
       const u = Math.min(1, banked / TARGET);
       rect(g, px + 4, py + 18, (pw - 8) * u, 4, PAL.green);
-      text(g, 'BANKED ' + banked + ' / ' + TARGET, px + pw / 2, py + 10, { size: 11, color: PAL.white });
+      const close = flow.playing && TARGET - banked === 1 && Math.floor(fx.t * 4) % 2 === 0;
+      text(g, close ? 'ONE MORE!' : 'BANKED ' + banked + ' / ' + TARGET, px + pw / 2, py + 10, { size: 11, color: close ? PAL.green : PAL.white });
       g.restore();
-      if (flow.playing && TARGET - banked === 1 && Math.floor(fx.t * 4) % 2 === 0) text(g, 'ONE MORE!', px + pw / 2, 44, { size: 16, color: PAL.green });
       panel(g, W - 178, 4, 170, 22, PAL.deep, PAL.red);
       text(g, 'GUARD P' + (seatOf(solo) + 1) + '  TAGS ' + G.tags, W - 93, 15, { size: 11, color: PAL.white });
-      fx.drawTimer(g, W / 2, 15, flow.clockLeft);
+      if (flow.phase !== 'slow') fx.drawTimer(g, W / 2, 15, flow.clockLeft);
     }
 
     return {
@@ -356,7 +357,7 @@ export default {
           { s: 'RAIDERS: carry GPUs to the BANK, bank ' + TARGET + ' to win', color: PAL.green },
         ], // R3-3: panel in the empty band under the HUD, between the bank raiders (x <= 125) and the guard (x >= 532);
         // title and count just above the vault floor (GPU cards start at y 118), so no character or name tag is covered
-        { titleY: 100, numX: W / 2 + 150, numY: 98, numSize: 40, x: 132, y: 32, w: 390, lineH: 18, size: 12 });
+        { titleY: 109, numX: W / 2 + 150, numY: 109, numSize: 40, x: 132, y: 35, w: 390, lineH: 18, size: 12 });
       },
       dispose() { gpus.length = 0; },
     };

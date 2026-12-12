@@ -87,7 +87,7 @@ export default {
       fx.pop(s.p.id, why, s.x, FEET - s.climb * STEP_H - 72, PAL.red, why.length > 5 ? JUICE.POP.small : JUICE.POP.big);
       fx.flash(s.p.id); fx.reaction(s.p.id, 'stun');
       fx.hitStop(JUICE.HITSTOP_MS.wrong); fx.shake(JUICE.SHAKE.stun * 0.6);
-      fx.sfx('menu_back', s.p.id);
+      fx.sfx('wrong', s.p.id);
     }
 
     function press(s, i, key, fl) {
@@ -97,14 +97,14 @@ export default {
       if (R.fake) return lockout(s, "DON'T!");
       if (!isLit(i)) return lockout(s, 'NOT LIT');
       if (key !== R.key) return lockout(s, 'WRONG');
-      const pts = fl.tempo > 1 ? 2 : 1;                // last 5 s: each point counts 2 (a rule)
-      s.score = Math.min(TARGET, s.score + pts); s.hop = 0.001; s.last = time;
+      const pts = Math.min(TARGET - s.score, fl.tempo > 1 ? 2 : 1); // credit only the steps left to climb
+      s.score += pts; s.hop = 0.001; s.last = time;
       const head = FEET - s.score * STEP_H - 72;
       fx.pop(s.p.id, `+${pts}`, s.x, head);
       fx.burst(s.x, FEET - s.score * STEP_H, seatCol(s.p), pts > 1 ? 16 : 8);
       fx.squash(s.p.id, 'jump');
       if (pts > 1) fx.shake(JUICE.SHAKE.big);
-      fx.sfx(pts > 1 ? 'star' : 'coin_gain', s.p.id);
+      fx.sfx(pts > 1 ? 'coin_gain' : 'coin_one', s.p.id);
       R.phase = 'won'; R.t = 0; R.winner = i;
       if (s.score >= TARGET) fl.finish();
       else if (s.score === TARGET - 1) fx.pop(s.p.id, 'MATCH POINT', s.x, head - 16, PAL.white);
@@ -114,7 +114,7 @@ export default {
       time += h;
       R.t += h;
       anim(h);
-      if (R.phase === 'wait' && R.t >= R.delay) { R.phase = 'show'; R.t = 0; onShow(); fx.sfx(R.fake ? 'item' : 'menu_ok'); }
+      if (R.phase === 'wait' && R.t >= R.delay) { R.phase = 'show'; R.t = 0; onShow(); fx.sfx('tick', 'prompt'); }
       else if (R.phase === 'won' && R.t >= 0.8) startRound();
       else if (R.phase === 'show' && R.fake && R.t >= FAKE_SEC) { R.phase = 'won'; R.t = 0; R.winner = -1; R.held = true; }
       else if (R.phase === 'show' && R.t >= SHOW_SEC) { R.phase = 'won'; R.t = 0; R.winner = -1; } // nobody answered
@@ -165,17 +165,14 @@ export default {
       if (!hasBg) drawOlympus(g, t, 244);
       // central prompt board (navy HUD-like panel so the prompt reads over the forge)
       const live = R.phase === 'show' && flow.playing;
-      if (!card) panel(g, 220, 34, 200, 92, PAL.deep, live ? (R.fake ? PAL.red : PAL.white) : PAL.marbleDark);
-      if (!card) rect(g, 226, 40, 188, 80, live ? (R.fake ? '#3A0D1A' : PAL.navy) : PAL.bg);
-      if (card) {
-        // finish card: no prompt board
-      } else if (flow.st.phase === 'count') {
-        text(g, 'GET READY', 320, 86, { size: 16, align: 'center', color: PAL.peri });
-      } else if (R.phase === 'wait') {
+      const prompt = !card && flow.st.phase !== 'count' && flow.st.playT >= 0.6;
+      if (prompt) panel(g, 220, 34, 200, 92, live && R.fake ? '#3A0D1A' : PAL.navy,
+        live ? (R.fake ? PAL.red : PAL.white) : PAL.marbleDark);
+      if (prompt && R.phase === 'wait') {
         const dots = '.'.repeat(1 + (Math.floor(t * 3) % 3));
         text(g, `rebasing${dots}`, 320, 82, { size: 14, mono: true, align: 'center', color: PAL.marbleMid });
         text(g, 'wait for it', 320, 102, { size: 9, align: 'center', color: PAL.marbleDark, shadow: 0 });
-      } else if (R.phase === 'show') {
+      } else if (prompt && R.phase === 'show') {
         if (R.fake) {
           drawCross(g, 320, 70, t);
           text(g, "DON'T MERGE!", 320, 112, { size: 13, align: 'center', color: PAL.red });
@@ -184,7 +181,7 @@ export default {
           text(g, R.lit ? `ONLY ${R.lit.map((i) => 'P' + (seatOf(S[i].p) + 1)).join(' + ')}: ${LABEL[R.key]}` : `CONFLICT! press ${LABEL[R.key]}`,
             320, 114, { size: 11, align: 'center', color: PAL.white });
         }
-      } else {
+      } else if (prompt) {
         const w = R.winner >= 0 ? S[R.winner] : null;
         text(g, w ? 'MERGED' : R.held ? 'WELL HELD' : 'NO MERGE', 320, 80, { size: 20, align: 'center', color: w ? seatCol(w.p) : PAL.marbleMid });
         if (w) text(g, `by P${seatOf(w.p) + 1}`, 320, 102, { size: 11, align: 'center', color: PAL.text });
@@ -227,7 +224,7 @@ export default {
           rect(g, s.x - 21, base - 62 - hy - 13, Math.round(42 * (s.lock / LOCK)), 3, PAL.red);
         } else if (s.score === TARGET - 1) {
           const k = Math.floor(t * 4) % 2;
-          text(g, 'MATCH POINT', s.x, base - hy - 66 - k, { size: 9, align: 'center', color: PAL.white, shadowColor: PAL.red });
+          text(g, 'MATCH POINT', s.x, 295 - k, { size: 9, align: 'center', color: PAL.white, shadowColor: PAL.red });
         }
       });
       fx.endWorld(g);
@@ -243,10 +240,10 @@ export default {
             rect(g, px + 1, 341, 7, 7, k < s.score ? seatCol(s.p) : PAL.stoneHi);
           }
         });
-        if (flow.playing && flow.timeLeft <= 5) text(g, 'DOUBLE POINTS!', 320, 142, { size: 14, align: 'center', color: PAL.white, shadowColor: PAL.red });
+
       }
-      drawHud(g, 'Merge Conflict', fx, flow);
-      drawCountdown(g, flow, 'Press the shown key first.  Red X = DON\'T press!', 140);
+      drawHud(g, 'Merge Conflict', fx, flow, 'DOUBLE POINTS!');
+      drawCountdown(g, flow, 'Press the shown key first.  Red X = DON\'T press!', 131, 320, 84);
       drawFinish(g, fx, flow, players, S.map((s) => `P${seatOf(s.p) + 1}: ${s.score}`).join('    '));
     }
 

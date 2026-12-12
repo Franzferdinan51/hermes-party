@@ -7,6 +7,7 @@ import {
   PAL, JUICE, makeJuice, createFlow, flowSec, rankBy, cpuDelay, text, rect, panel, drawPlayer, tag, shortName,
   drawOlympus, drawBg, drawCoin, drawHud, drawCountdown, drawFinish,
 } from './lib-a/common.mjs';
+import { tagSlots } from './lib-fx/olympus.mjs';
 
 // Seat identity (D2) and seat colours (D3): label and colour by the select-screen seat
 // (p.seat, falling back to p.index); P4 is pink, gold is kept for coins/stars/tokens only.
@@ -120,9 +121,9 @@ export default {
       const head = FLOOR - s.y - 70;
       if (t.kind === 'golden') {
         fx.pop(s.p.id, `+${v}`, s.x, head, PAL.gold); fx.burst(t.x, t.y, PAL.gold, 14); fx.shake(JUICE.SHAKE.big);
-        fx.sfx('star', s.p.id);
+        fx.sfx('bonus', s.p.id);
       } else {
-        fx.pop(s.p.id, '+1', s.x, head); fx.burst(t.x, t.y, PAL.gold); fx.sfx('coin_gain', s.p.id);
+        fx.pop(s.p.id, '+1', s.x, head); fx.burst(t.x, t.y, PAL.gold); fx.sfx('coin_one', s.p.id);
       }
     }
 
@@ -152,7 +153,7 @@ export default {
         s.vx = (right ? 1 : 0) - (left ? 1 : 0);
         if (s.vx) s.face = s.vx;
         s.x = Math.max(FIELD_L, Math.min(FIELD_R, s.x + s.vx * RUN * h));
-        if (jump && s.y === 0) { s.vy = JUMP_V; fx.sfx('step', s.p.id); fx.squash(s.p.id, 'jump'); }
+        if (jump && s.y === 0) { s.vy = JUMP_V; fx.sfx('jump', s.p.id); fx.squash(s.p.id, 'jump'); }
         if (s.y > 0 || s.vy > 0) {
           s.y += s.vy * h; s.vy -= GRAV * h;
           if (s.y <= 0) { s.y = 0; s.vy = 0; fx.squash(s.p.id, 'land'); }
@@ -168,7 +169,7 @@ export default {
         if (top.vy < 0 && top.y - low.y > 26 && top.y - low.y < 52 && Math.abs(dx) < 16 && low.stun <= 0) {
           low.stun = STUN; top.vy = JUMP_V * 0.7;
           fx.flash(low.p.id); fx.shake(JUICE.SHAKE.stun); fx.hitStop(JUICE.HITSTOP_MS.hit);
-          fx.pop(low.p.id, 'STOMP!', low.x, FLOOR - low.y - 70, PAL.white, JUICE.POP.big); fx.sfx('dice_hit', top.p.id);
+          fx.pop(low.p.id, 'STOMP!', low.x, FLOOR - top.y - 86, PAL.white, JUICE.POP.big); fx.sfx('hit', top.p.id);
           continue;
         }
         if (Math.abs(A.y - B.y) > 30) continue;
@@ -202,7 +203,7 @@ export default {
             fx.flash(s.p.id); fx.shake(JUICE.SHAKE.hit); fx.hitStop(JUICE.HITSTOP_MS.hit);
             fx.burst(t.x, t.y, JUICE.PART.koColor, 14);
             fx.pop(s.p.id, k ? `SPILL -${k}` : 'GLITCH!', s.x, FLOOR - s.y - 70, PAL.red, JUICE.POP.big);
-            fx.sfx('coin_lose', s.p.id);
+            fx.sfx(k ? 'coin_lose' : 'hit', s.p.id);
           } else collect(s, t);
         } else if (t.kind !== 'loose' && t.y >= FLOOR) { t.alive = false; t.fade = 0; t.y = FLOOR; }
       }
@@ -241,9 +242,11 @@ export default {
         S.forEach((s) => {
           drawPlayer(g, s.p, s.x, FLOOR - s.y, s.anim, { fx, moving: s.vx !== 0 && s.y === 0, air: s.y > 0, flip: s.face < 0, stunned: s.stun > 0, groundY: FLOOR });
         });
+        const slot = tagSlots(S.map(s => ({ x: s.x, y: Math.round(FLOOR - s.y), h: JUICE.SPRITE })));
         S.forEach((s) => {
-          tag(g, s.p, s.x, FLOOR - s.y - 52);
-          if (fx.leader === s.p.id) fx.drawCrown(g, s.x, FLOOR - s.y - 63);
+          const [x, y] = slot(s.x, FLOOR - s.y - 52);
+          tag(g, s.p, x, y);
+          if (fx.leader === s.p.id) fx.drawCrown(g, x, y - 11);
         });
       }
       fx.endWorld(g);
@@ -258,10 +261,10 @@ export default {
           drawCoin(g, bx + bw - 52, 341, 0, 6);
           text(g, String(s.score), bx + bw - 14, 347, { size: 15, mono: true, align: 'right', color: PAL.white });
         });
-        if (flow.playing && flow.timeLeft <= 5) text(g, 'GOLDEN TOKENS +3!', 320, 50, { size: 14, align: 'center', color: PAL.gold });
+
       }
-      drawHud(g, 'Token Rush', fx, flow);
-      drawCountdown(g, flow, 'Catch gold!  Dodge red ?!  Stomp rivals with A', 140);
+      drawHud(g, 'Token Rush', fx, flow, 'GOLDEN TOKENS +3!', PAL.gold);
+      drawCountdown(g, flow, 'Catch gold!  Dodge red ?!  Stomp rivals with A', 82, 320, 146);
       drawFinish(g, fx, flow, players, S.map((s) => `P${seatOf(s.p) + 1}: ${s.score}`).join('    '));
     }
 

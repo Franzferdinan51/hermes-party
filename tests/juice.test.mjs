@@ -31,6 +31,94 @@ function makeG() {
 }
 const DT = 1 / 60;
 
+// Drive the public game loops, including their shared countdown/finish and last-five clocks.
+test('minigames: three ticks, one start/finish, only gameplay cues', async () => {
+  const { MINIGAMES } = await import('../src/minigames/registry.mjs');
+  const allowed = new Set(['tick', 'start', 'finish', 'throw', 'power_shot', 'hit', 'wrong', 'coin_lose', 'jump', 'coin_one', 'coin_gain', 'bonus']);
+  for (const mod of MINIGAMES) {
+    const ctx = makeCtx();
+    if (mod.kind === 'duel') ctx.players.length = 2;
+    if (['1v3', '2v2'].includes(mod.kind)) for (const p of ctx.players) p.team = p.index < (mod.kind === '1v3' ? 1 : 2) ? 'A' : 'B';
+    ctx.input = { down: () => false, pressed: () => false };
+    const game = mod.create(ctx);
+    for (let i = 0; i < mod.durationSec * 60 + 2; i++) if (game.update(DT)) break;
+    const log = ctx.sfxLog.map(([name]) => name);
+    assert.deepEqual(log.slice(0, 4), ['tick', 'tick', 'tick', 'start'], mod.id);
+    assert.deepEqual(log.filter(s => s === 'start' || s === 'finish'), ['start', 'finish'], mod.id);
+    for (const name of log) assert.ok(allowed.has(name), `${mod.id}: ${name}`);
+    game.dispose();
+  }
+});
+
+test('countdown: the beat and hint clear centre seats at every player count', async () => {
+  const { MINIGAMES } = await import('../src/minigames/registry.mjs');
+  for (const id of ['merge-conflict', 'cache-eviction', 'tug-of-weights']) {
+    for (const n of [2, 3, 4]) {
+      const ctx = makeCtx(), g = makeG(), tags = [], bodies = [], labels = [];
+      ctx.players.length = n;
+      for (const p of ctx.players) { p.cpu = false; p.name = 'Dev ' + p.index; }
+      ctx.input = { down: () => false, pressed: () => false };
+      const game = MINIGAMES.find(m => m.id === id).create(ctx);
+      for (const k of ['beginPath', 'moveTo', 'lineTo', 'closePath', 'rect', 'clip', 'fill', 'stroke', 'arc']) g[k] = () => {};
+      let x = 0, y = 0;
+      const stack = [];
+      g.save = () => stack.push([x, y]);
+      g.restore = () => { [x, y] = stack.pop(); };
+      g.translate = (dx, dy) => { x += dx; y += dy; };
+      g.drawImage = (img, dx, dy, w, h) => {
+        if (img === IMG) bodies.push([x + dx, y + dy, w, h]);
+      };
+      g.fillText = (s, dx, dy, max) => {
+        if (/^P\d( YOU)?$/.test(s)) {
+          const half = s.endsWith(' YOU') ? 22 : 11;
+          tags.push([x + dx - half, y + dy - 7, 2 * half, 12]);
+        }
+        if (g.fillStyle === '#0D0D24') return; // skip HUD drop shadows
+        if (s === '3' && Number(g.font.match(/(\d+)px/)[1]) > 24) labels.push([dx - 26, dy - 27, 52, 52]);
+        if (/^(Alternate LEFT|Press the shown|Stay off RED)/.test(s)) labels.push([dx - max / 2, dy - 12, max, 24]);
+      };
+      game.draw(g);
+      assert.equal(tags.length, n); assert.equal(bodies.length, n); assert.equal(labels.length, 2);
+      for (const [l, t, w, h] of labels) for (const [a, b, u, v] of [...tags, ...bodies]) {
+        assert.ok(a + u <= l || a >= l + w || b + v <= t || b >= t + h, `${id} x${n}: overlay at ${l},${t} covers ${a},${b}`);
+      }
+      game.dispose();
+    }
+  }
+});
+
+test('overlapping impact and score popups use separate rows without changing their origins', () => {
+  const fx = createJuice(makeCtx()), g = makeG(), rows = [];
+  g.translate = (x, y) => { if (x > 0) rows.push(y); };
+  fx.pop('p0', 'STOMP!', 478, 198, '#FAFAFF', 18);
+  fx.pop('p1', 'SPILL -5', 501, 198, '#F26D6D', 18);
+  fx.drawOverlay(g);
+  assert.equal(rows.length, 2);
+  assert.ok(Math.abs(rows[0] - rows[1]) >= 18 * JUICE.POP.scaleFrom);
+  fx.drawOverlay(g);
+  assert.deepEqual(rows.slice(2), rows.slice(0, 2), 'draw must not feed offsets back into the simulation');
+});
+
+test('finish: long names in a four-way tie stay in their own seat columns', () => {
+  const ctx = makeCtx(), fx = createJuice(ctx), g = makeG();
+  const ids = ctx.players.map(p => p.id), result = { ranking: ids, winners: ids };
+  const names = new Map();
+  for (const p of ctx.players) p.name = 'Extra Long Display Name ' + p.index;
+  g.fillText = (s, x, y, maxWidth) => {
+    if (s.startsWith('Extra Long')) names.set(s, { x, maxWidth });
+  };
+  fx.finish(result);
+  fx.update(0.5);
+  fx.drawFinishCard(g, result);
+  assert.equal(names.size, 4);
+  let right = 0;
+  for (const { x, maxWidth } of names.values()) {
+    assert.ok(x - maxWidth / 2 > right, `name overlaps previous column at ${x}`);
+    right = x + maxWidth / 2;
+  }
+  assert.ok(right < ctx.width);
+});
+
 test('hit-stop: 60/90/40 ms freezes sim, no stacking, total capped at 0.8 s per game', () => {
   const fx = createJuice(makeCtx());
   assert.equal(fx.hitStop(JUICE.HITSTOP_MS.hit), 60);
@@ -140,24 +228,24 @@ test('R-J1: pop merge window is measured on the raw flow clock, not the hit-stop
   assert.deepEqual(fz.pops.map((p) => p.text), ['+2']);
 });
 
-test('last 5 s: tempo x1.25 at timeLeft <= 5, menu_move tick each whole second', () => {
+test('last 5 s: tempo x1.25 at timeLeft <= 5, one tick each whole second', () => {
   const ctx = makeCtx();
   const fx = createJuice(ctx);
   const tempos = [];
   for (let left = 8; left > 0; left -= DT) { tempos.push(fx.last5(left)); fx.update(DT); }
   assert.equal(tempos[0], 1);
   assert.equal(tempos[tempos.length - 1], 1.25);
-  assert.equal(ctx.sfxLog.filter((e) => e[0] === 'menu_move').length, 5);
+  assert.equal(ctx.sfxLog.filter((e) => e[0] === 'tick').length, 5);
   // the tempo is a rule: it holds even with juice disabled
   const off = createJuice(makeCtx(), { enabled: false });
   assert.equal(off.last5(4.5), 1.25);
 });
 
-test('crown: switching leaders plays item; disabled kit returns raw dt', () => {
+test('crown: switching leaders plays bonus; disabled kit returns raw dt', () => {
   const ctx = makeCtx();
   const fx = createJuice(ctx);
   fx.crown('p0'); fx.crown('p0'); fx.crown('p1');
-  assert.equal(ctx.sfxLog.filter((e) => e[0] === 'item').length, 1);
+  assert.equal(ctx.sfxLog.filter((e) => e[0] === 'bonus').length, 1);
   const off = createJuice(makeCtx(), { enabled: false });
   off.hitStop(90); off.slowmo();
   assert.equal(off.update(DT), DT);

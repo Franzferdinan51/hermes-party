@@ -8,6 +8,7 @@ import {
   PAL, JUICE, makeJuice, createFlow, flowSec, cpuDelay, subRng, text, rect, panel, drawPlayer, tag, shortName,
   drawOlympus, drawBg, drawHud, drawCountdown, drawFinish,
 } from './lib-a/common.mjs';
+import { tagSlots } from './lib-fx/olympus.mjs';
 
 // Seat identity (D2) and seat colours (D3): label and colour by the select-screen seat
 // (p.seat, falling back to p.index); P4 is pink, gold is kept for coins/stars/tokens only.
@@ -132,18 +133,18 @@ export default {
         if (s.sw >= 1 && (up || down)) {
           const to = s.lane + (up ? -1 : 1);
           if (to >= 0 && to < LANES) {
-            s.fromLane = s.lane; s.lane = to; s.sw = 0; fx.sfx('whoosh', s.p.id);
+            s.fromLane = s.lane; s.lane = to; s.sw = 0; fx.sfx('throw', s.p.id);
             // cutting into an occupied lane bumps that runner back
             for (const r of S) {
               if (r === s || r.out || r.lane !== to || r.sw < 1 || Math.abs(r.d - s.d) >= BUMP_R) continue;
               r.d -= BUMP;
               fx.pop(r.p.id, 'BUMP!', headX(r), headY(r), PAL.white, JUICE.POP.small); fx.squash(r.p.id, 'land');
-              fx.shake(JUICE.SHAKE.big); fx.sfx('dice_hit', s.p.id);
+              fx.shake(JUICE.SHAKE.big); fx.sfx('hit', s.p.id);
             }
           }
         }
         if (s.sw < 1) s.sw = Math.min(1, s.sw + h / SWITCH_T);
-        if (jump && s.y === 0) { s.vy = JUMP_V; fx.sfx('step', s.p.id); fx.squash(s.p.id, 'jump'); }
+        if (jump && s.y === 0) { s.vy = JUMP_V; fx.sfx('jump', s.p.id); fx.squash(s.p.id, 'jump'); }
         if (s.y > 0 || s.vy > 0) { s.y += s.vy * h; s.vy -= GRAV * h; if (s.y <= 0) { s.y = 0; s.vy = 0; fx.squash(s.p.id, 'land'); } }
         // changing lane costs a little pace, so routes differ and ties are rare
         if (s.stun <= 0) s.d += v * h * (s.sw < 1 ? 0.8 : 1);
@@ -159,7 +160,7 @@ export default {
             fx.hitStop(JUICE.HITSTOP_MS.hit); fx.shake(JUICE.SHAKE.hit);
             fx.burst(headX(s) + 12, headY(s) + 40, w.tall ? TALL_COL : LOW_COL);
             fx.pop(s.p.id, '429!', headX(s), headY(s), PAL.red, JUICE.POP.big);
-            fx.sfx('coin_lose', s.p.id);
+            fx.sfx('hit', s.p.id);
           }
         }
         // the throttle catches you: out (a spectator that keeps running at its edge)
@@ -169,7 +170,7 @@ export default {
           fx.hitStop(JUICE.HITSTOP_MS.ko); fx.shake(JUICE.SHAKE.ko);
           fx.pop(s.p.id, 'THROTTLED!', headX(s), headY(s), PAL.red, JUICE.POP.big);
           fx.burst(headX(s), headY(s) + 40, JUICE.PART.koColor, JUICE.PART.ko);
-          fx.sfx('menu_back', s.p.id);
+          fx.sfx('hit', s.p.id);
         }
         lead = Math.max(lead, s.d);
       });
@@ -269,10 +270,12 @@ export default {
           });
         }
         // tags after every sprite, so a runner never hides another runner's tag
+        const slot = tagSlots(S.map((s, i) => ({ x: sx[i], y: Math.round(fyOf(s) - s.y), h: JUICE.SPRITE })));
         for (const i of order) {
-          const s = S[i], fy = fyOf(s), x = sx[i];
-          tag(g, s.p, x, fy - s.y - 50);
-          if (fx.leader === s.p.id) fx.drawCrown(g, x, fy - s.y - 61);
+          const s = S[i], fy = fyOf(s);
+          const [x, y] = slot(sx[i], fy - s.y - 52);
+          tag(g, s.p, x, y);
+          if (fx.leader === s.p.id) fx.drawCrown(g, y < 49 ? x + 17 : x, y < 49 ? y - 2 : y - 11);
           if (behind[i] && !s.out) text(g, '<', 8, fy - 20, { size: 14, color: seatCol(s.p) });
         }
       }
@@ -286,11 +289,11 @@ export default {
           text(g, shortName(s.p, 11), bx + 8, 330, { size: 10, color: s.out ? PAL.marbleMid : PAL.text });
           text(g, s.out ? 'CAUGHT' : `${Math.floor(s.d / 10)}m`, bx + bw - 14, 347, { size: 14, mono: true, align: 'right', color: s.out ? PAL.red : PAL.white });
         });
-        if (flow.playing && flow.timeLeft <= 5) text(g, 'THROTTLE SPEEDS UP!', 320, 50, { size: 14, align: 'center', color: PAL.white, shadowColor: THR_COL });
+
       }
-      drawHud(g, 'Rate Limit Dash', fx, flow);
+      drawHud(g, 'Rate Limit Dash', fx, flow, 'THROTTLE SPEEDS UP!');
       // hint right under the HUD (above P1's tag and crown), count on the empty road ahead of the pack
-      drawCountdown(g, flow, 'A = jump orange 429   Up/Down = dodge red   Outrun the THROTTLE', 30, 470);
+      drawCountdown(g, flow, 'A = jump orange 429   Up/Down = dodge red   Outrun the THROTTLE', 34, 490);
       drawFinish(g, fx, flow, players, S.map((s) => `P${seatOf(s.p) + 1}: ${s.out ? 'out' : Math.floor(s.d / 10) + 'm'}`).join('    '));
     }
 

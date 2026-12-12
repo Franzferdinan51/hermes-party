@@ -11,7 +11,7 @@
 // Timing: rules run on RAW dt in fixed steps (hit-stop / slow-mo never change the result); juice is cosmetic.
 import { createJuice, JUICE, seatColor } from './lib-fx/juice.mjs';
 import {
-  PAL, STEP, COUNT_SEC, makeTicker, keys, rect, text, panel, headTag, drawBackdrop, drawBg, drawCountdown, label, clamp,
+  PAL, STEP, COUNT_SEC, makeTicker, keys, rect, text, panel, headTag, drawBackdrop, drawBg, drawCountdown, label, clamp, shadow,
 } from './lib-new-duel/common.mjs';
 
 export const GD = Object.freeze({
@@ -68,13 +68,13 @@ export default {
           s.aim = line() - short + (late ? short + extra : 0);
         }
       }
-      fx.sfx('turn_banner');
+      if (run > 0) fx.sfx('tick', 'run');
     }
 
     function stop(s) {
       s.done = 'stop'; s.v = 0; s.braking = false; s.err = line() - s.x; s.stopT = t;
       fx.squash(s.p.id, 'land');
-      fx.sfx('step', s.p.id);
+      fx.sfx('tick', s.p.id);
     }
 
     function bust(s) {
@@ -84,7 +84,7 @@ export default {
       fx.shake(JUICE.SHAKE.bust); fx.hitStop(JUICE.HITSTOP_MS.ko);
       fx.burst(line() + 6, y - 6, JUICE.PART.koColor, JUICE.PART.ko);
       fx.pop(s.p.id, 'OVERFIT!', line() + 40, y - size - 4, PAL.red, JUICE.POP.big);
-      fx.sfx('coin_lose', s.p.id);
+      fx.sfx('wrong', s.p.id);
     }
 
     function startReveal() {
@@ -104,16 +104,16 @@ export default {
       s.revealed = true;
       const y = curveY(s, Math.min(s.x, line())) - size - 8;
       const x = clamp(s.x, 40, W - 60);
-      if (s.done === 'bust') { fx.pop(s.p.id, 'NO SCORE', x, y, PAL.red); fx.sfx('menu_back', s.p.id); return; }
+      if (s.done === 'bust') { fx.pop(s.p.id, 'NO SCORE', x, y, PAL.red); fx.sfx('tick', s.p.id); return; }
       const gap = Math.round(s.err);
       const win = runWinners.includes(s);
       fx.pop(s.p.id, s.err <= GD.perfect ? 'PERFECT ' + gap + 'px' : gap + 'px short', x, y, win ? PAL.white : seatColor(s.p), win ? JUICE.POP.big : JUICE.POP.small);
       if (win) {
         fx.burst(s.x, curveY(s, s.x) - 10, seatColor(s.p), 14);
-        fx.shake(JUICE.SHAKE.big); fx.sfx('dice_hit');
-        fx.pop(s.p.id + '#run', 'RUN WIN!', 140, lane(s) + 16, seatColor(s.p), JUICE.POP.big);
+        fx.shake(JUICE.SHAKE.big); fx.sfx('coin_gain');
+        fx.pop(s.p.id + '#run', 'RUN WIN!', 140, lane(s) + 32, seatColor(s.p), JUICE.POP.big);
         fx.reaction(s.p.id, 'win');
-      } else fx.sfx('menu_move', s.p.id);
+      } else fx.sfx('tick', s.p.id);
     }
 
     function updateLeader() {
@@ -136,13 +136,13 @@ export default {
       t += h;
       if (phase === 'count') {
         const k = Math.ceil((COUNT_SEC - t) / (COUNT_SEC / 3));
-        if (k < beep && k > 0) { beep = k; fx.sfx('menu_move'); }
+        if (k < beep && k > 0) { beep = k; fx.sfx('tick'); }
         if (t >= COUNT_SEC) { ctx.sfx && ctx.sfx('start'); startRun(); }
         return;
       }
       pt += h;
       if (phase === 'intro') {
-        if (pt >= GD.intro) { phase = 'slide'; pt = 0; for (const s of S) s.v = GD.v0; fx.sfx('whoosh'); }
+        if (pt >= GD.intro) { phase = 'slide'; pt = 0; for (const s of S) s.v = GD.v0; fx.sfx('throw'); }
         return;
       }
       if (phase === 'slide') {
@@ -215,8 +215,9 @@ export default {
       const moving = phase === 'slide' && !s.done;
       const frame = moving && !s.braking ? 1 + (Math.floor(s.x / 18) % 2) : 0;
       if (moving && s.v > 200) for (let k = 0; k < 3; k++) rect(g, x - 34 - k * 10, curveY(s, x) - 14 - k * 9, 8 + k * 2, 2, PAL.peri2);
+      shadow(g, x, curveY(s, x), size * 0.56);
       fx.drawSprite(g, s.p, x, curveY(s, x), { frame, size });
-      if (s.braking && moving) text(g, 'BRAKE', x, curveY(s, x) - size - 16, { size: 8, color: PAL.white });
+      if (s.braking && moving) text(g, 'BRAKE', x - 38, curveY(s, x) - size - 6, { size: 8, color: PAL.white });
       headTag(g, s.p, x, curveY(s, x) - size - 2);
       if (fx.leader === s.p.id) fx.drawCrown(g, x, curveY(s, x) - size - 16);
       if (fog) {
@@ -225,11 +226,13 @@ export default {
         for (let k = 0; k < 6; k++) rect(g, fogX - 6 + Math.round(3 * Math.sin(t * 2 + k + s.lane)), top + 4 + k * (laneH / 6), 8, laneH / 8, PAL.fog);
         text(g, '? ? ?', (fogX + W) / 2, top + laneH / 2, { size: 16, color: PAL.deep, shadow: false });
       }
-      // lane label + run pips
-      text(g, `${label(s.p)} ${s.p.name || ''}`, 12, top + 12, { size: 10, align: 'left', color: seatColor(s.p) });
+      // Beyond even the furthest MIN + overshoot + half-sprite. Never follow a runner.
+      const bx = W - 84;
+      panel(g, bx, top + 5, 80, 32, PAL.deep, seatColor(s.p));
+      text(g, `${label(s.p)} ${s.p.name || ''}`, bx + 6, top + 15, { size: 10, maxWidth: 68, align: 'left', color: seatColor(s.p) });
       for (let k = 0; k < GD.toWin; k++) {
-        rect(g, 14 + k * 12, top + 22, 9, 9, seatColor(s.p));
-        if (k >= s.wins) rect(g, 16 + k * 12, top + 24, 5, 5, PAL.deep);
+        rect(g, bx + 6 + k * 14, top + 23, 10, 8, seatColor(s.p));
+        if (k >= s.wins) rect(g, bx + 8 + k * 14, top + 25, 6, 4, PAL.deep);
       }
     }
 
@@ -247,28 +250,27 @@ export default {
       draw(g) {
         g.imageSmoothingEnabled = false;
         if (!drawBg(g, ctx.bg, 0.1)) drawBackdrop(g, W, H, TOP);
-        fx.beginWorld(g);
-        for (const s of S) drawLane(g, s);
-        fx.endWorld(g);
         const carded = phase === 'card' || phase === 'done';
-        if (!carded) { // on the finish card the FINISH! banner owns the top; the run count moves under the score
+        if (!carded) {
+          fx.beginWorld(g);
+          for (const s of S) drawLane(g, s);
+          fx.endWorld(g);
           panel(g, W / 2 - 64, 6, 128, 26, PAL.deep, fogged() && phase !== 'count' ? PAL.fog : PAL.peri);
           text(g, phase === 'count' ? 'BEST OF 3' : `RUN ${run + 1}/${GD.runs}`, W / 2, 19, { size: 13, color: PAL.white });
         }
-        if (phase === 'intro') {
+        if (phase === 'intro' && run > 0) {
           text(g, `RUN ${run + 1}`, W / 2, H / 2 - 10, { size: 34, color: PAL.white, shadowColor: PAL.blue });
           text(g, fogged() ? 'FOG! Remember where the MIN line is' : 'HOLD A to brake — stop at MIN', W / 2, H / 2 + 22, { size: 12, color: fogged() ? PAL.fog : PAL.text });
         }
         fx.drawOverlay(g);
-        drawCountdown(g, W, H, t, 'GRADIENT DESCENT', 'HOLD A to brake. Stop at MIN — past it you OVERFIT.');
+        drawCountdown(g, W, H, t, 'GRADIENT DESCENT', 'Hold A to brake. Stop at MIN or risk OVERFIT.',
+          { titleX: 270, numX: 270, x: 110, w: 320, y: 216 });
         if (phase === 'card' || phase === 'done') {
-          fx.drawFinishCard(g, result, ctx.players);
-          // the result line appears once the FINISH! banner has settled at the top (y 30), so the moving banner
-          // never crosses it; the score sits in a left column, clear of the winner sprites (centre +-110 px)
-          if (cardT >= JUICE.CARD.bannerSec) text(g, how, W / 2, 64, { size: 14, color: PAL.peri });
-          text(g, score, 110, 170, { size: 28, color: PAL.white, shadowColor: PAL.blue });
-          text(g, 'RUNS', 110, 190, { size: 10, color: PAL.text });
-          text(g, `RUN ${run + 1}/${GD.runs}`, 110, 206, { size: 10, color: PAL.peri });
+          fx.drawFinishCard(g, result, ctx.players, how);
+          if (cardT >= JUICE.CARD.bannerSec) {
+            text(g, score, W / 2, 92, { size: 17, color: PAL.white });
+            text(g, `RUN ${run + 1}/${GD.runs}`, W / 2, 109, { size: 10, color: PAL.peri });
+          }
         }
       },
 

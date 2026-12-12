@@ -83,6 +83,23 @@ function checkResult(mod, r, label) {
   assert.deepEqual(r.res.winners, r.res.ranking.slice(0, r.res.winners.length), `${mod.id} ${label}: winners are not the top of the ranking`);
 }
 
+test('Gradient Descent: every lane name clears the starting sprite and seat tag', async () => {
+  const { default: gradient } = await import('../src/minigames/gradient-descent.mjs');
+  for (const n of [2, 3, 4]) {
+    const { ctx } = makeCtx(7, n, { humans: [0] });
+    const g = fakeG(), labels = [], heads = [];
+    g.fillText = (s, x, y, max) => {
+      if (/^P\d Dev /.test(s)) labels.push([x, y, max ?? g.measureText(s).width]);
+    };
+    g.translate = (x, y) => { if (x === 64) heads.push(y); };
+    gradient.create(ctx).draw(g);
+    assert.ok(labels.length >= n && heads.length >= n);
+    for (const [x, y, w] of labels) for (const cy of heads) {
+      assert.ok(x + w < 36 || x > 92 || y + 6 < cy - 40 || y - 6 > cy + 28, `${n} lanes: label ${x},${y} clips sprite at 64,${cy}`);
+    }
+  }
+});
+
 const mods = {};
 for (const id of IDS) mods[id] = (await import(`../src/minigames/${id}.mjs`)).default;
 

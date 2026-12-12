@@ -2,6 +2,9 @@
 // Pure: no globals, no timers. Game logic runs on the RAW dt (flow clock); the juice kit
 // (../lib-fx/juice.mjs) only drives cosmetics, so results do not depend on juice or draw().
 import { createJuice, JUICE, seatOf, seatColor } from '../lib-fx/juice.mjs';
+import { panel, countdown, finishCue } from '../lib-fx/olympus.mjs';
+export { drawBg, hudBar, shadow } from '../lib-fx/olympus.mjs';
+export { panel };
 
 export { createJuice, JUICE, seatOf, seatColor };
 
@@ -72,7 +75,7 @@ export function makeFlow(ctx, fx, playSec, o = {}) {
         const use = Math.min(rest, countSec - f.t);
         f.t += use; rest -= use;
         const n = Math.ceil(countSec - f.t - 1e-9);
-        if (n < lastBeep && n > 0) { lastBeep = n; fx.sfx('menu_move', 'count'); }
+        if (n < lastBeep && n > 0) { lastBeep = n; fx.sfx('tick', 'count'); }
         if (f.t >= countSec - 1e-9) { f.phase = 'play'; fx.sfx('start'); }
       }
       if (f.phase === 'play' && rest > 0) {
@@ -111,7 +114,7 @@ export function text(g, s, x, y, o = {}) {
   g.fillText(s, Math.round(x), Math.round(y));
 }
 export function rect(g, x, y, w, h, c) { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); }
-export function panel(g, x, y, w, h, fill = PAL.deep, edge = PAL.peri) { rect(g, x, y, w, h, edge); rect(g, x + 2, y + 2, w - 4, h - 4, fill); }
+
 
 // Pixel arrow (7 rows) pointing dir: 'up'|'down'|'left'|'right'; px = cell size.
 export function arrow(g, cx, cy, dir, color, px = 3) {
@@ -133,35 +136,20 @@ export function keycap(g, cx, cy, dir, o = {}) {
   const s = o.size || 22, lit = o.lit !== false;
   const edge = o.edge || (lit ? PAL.white : PAL.dim);
   rect(g, cx - s / 2, cy - s / 2 + 3, s, s, '#000'); // key depth
-  panel(g, cx - s / 2, cy - s / 2, s, s, lit ? (o.fill || PAL.white) : PAL.stone2, edge);
+  // Keep a two-pixel rim on the small pixel keys, independent of the HUD bevel.
+  rect(g, cx - s / 2, cy - s / 2, s, s, edge);
+  rect(g, cx - s / 2 + 2, cy - s / 2 + 2, s - 4, s - 4, lit ? (o.fill || PAL.white) : PAL.stone2);
   arrow(g, cx, cy, dir, o.color || (lit ? PAL.navy : PAL.marbleD), o.px || Math.max(2, Math.floor(s / 10)));
-}
-
-export function shadow(g, x, y, w = 26) {
-  const a = g.globalAlpha;
-  g.globalAlpha = a * 0.35;
-  rect(g, x - w / 2, y - 2, w, 4, '#000');
-  g.globalAlpha = a;
 }
 
 // Seat tag above a head: "P3" (+extra) in the seat colour (or `color`, e.g. a red DESYNC flash).
 export function tag(g, p, x, y, extra, color) {
   const c = color || seatColor(p);
   const lbl = seatLabel(p) + (extra || '');
-  const w = 8 + lbl.length * 6;
+  const w = extra === ' YOU' ? 32 : 8 + lbl.length * 6;
   rect(g, x - w / 2, y - 11, w, 11, c);
   rect(g, x - 2, y, 4, 3, c);
   text(g, lbl, x, y - 5, { size: 8, color: PAL.deep, shadow: false });
-}
-
-// C1: the HD-2D backdrop (ctx.bg, 640x360) at (0,0), with an optional navy scrim (alpha `dim`) so play elements
-// read on bright art. Returns false when there is no bg (tests, load failure): the caller draws its procedural
-// backdrop instead. Draw-only: never touches state or rng.
-export function drawBg(g, bg, dim = 0) {
-  if (!bg) return false;
-  g.drawImage(bg, 0, 0, 640, 360);
-  if (dim > 0) { const a = g.globalAlpha; g.globalAlpha = a * dim; rect(g, 0, 0, 640, 360, PAL.deep); g.globalAlpha = a; }
-  return true;
 }
 
 // Night sky, distant temple columns.
@@ -187,25 +175,11 @@ export function drawFloor(g, x, y, w, h, tile = 32) {
 // banner = { sec, lines: [{ s, color }] }: a big role/goal panel shown instead of the hint for the first
 // `sec` seconds of the countdown (the start screen).
 export function drawFlow(g, W, H, flow, title, hint, banner) {
-  if (flow.phase === 'count') {
-    const a = g.globalAlpha;
-    g.globalAlpha = a * 0.45; rect(g, 0, 0, W, H, PAL.deep); g.globalAlpha = a;
-    const n = Math.max(1, Math.ceil(flow.countSec - flow.t - 1e-9));
-    text(g, title, W / 2, H / 2 - 58, { size: 22, color: PAL.peri });
-    if (banner && flow.t < banner.sec) {
-      // banner.y / banner.lineH (optional): place the panel in a band free of characters and tags
-      const L = banner.lines, lh = banner.lineH || 22, by = banner.y != null ? banner.y : H / 2 + 34, h = 10 + L.length * lh;
-      panel(g, W / 2 - 240, by, 480, h, PAL.navy, PAL.white);
-      L.forEach((ln, i) => text(g, ln.s, W / 2, by + 5 + lh / 2 + i * lh, { size: 15, color: ln.color || PAL.white }));
-    } else text(g, hint, W / 2, H / 2 + 48, { size: 12, color: PAL.white });
-    text(g, String(n), W / 2, H / 2, { size: 52, mono: true, color: PAL.white, shadowColor: PAL.blue });
-  } else if (flow.phase === 'play' && flow.playT < 0.6) {
-    text(g, 'GO!', W / 2, H / 2, { size: 52, color: PAL.white, shadowColor: PAL.blue });
+  if (flow.phase === 'count' || (flow.playing && flow.playT < 0.6)) {
+    const t = flow.playing ? flow.countSec + flow.playT : flow.t;
+    countdown(g, t, flow.countSec, hint, { title, roles: banner?.lines, roleSec: banner?.sec,
+      y: banner?.y, lineH: banner?.lineH, numY: 166, titleY: banner?.titleY, w: 478 });
   } else if (flow.phase === 'slow') {
-    text(g, 'FINISH!', W / 2, H / 2 - 30, { size: 44, color: PAL.white, shadowColor: PAL.blue });
-    if (flow.banner) {
-      panel(g, W / 2 - 170, H / 2 + 2, 340, 26, PAL.navy, PAL.peri);
-      text(g, flow.banner, W / 2, H / 2 + 15, { size: 12, color: PAL.white });
-    }
+    finishCue(g, W / 2);
   }
 }

@@ -71,7 +71,7 @@ export default {
       for (const s of shots) if (s.vxx === undefined) { s.vxx = s.x; s.vyy = s.y; }
       S.fired++;
       S.cd = (power ? POWER_CD : st.cd) / tempo;
-      fx.sfx(power ? 'dice_hit' : 'whoosh', solo.id);
+      fx.sfx(power ? 'power_shot' : 'throw', solo.id);
       if (power) { fx.shake(JUICE.SHAKE.big); fx.pop(solo.id, 'PROMPT INJECTION!', clamp(S.x, 100, W - 100), LEDGE_Y - 58, PAL.red, 14); }
       fx.squash(solo.id, 'jump');
     }
@@ -182,13 +182,13 @@ export default {
       if (d.hp > 0) {
         d.inv = INV;
         fx.flash(d.p.id); fx.hitStop(JUICE.HITSTOP_MS.hit); fx.shake(JUICE.SHAKE.hit);
-        fx.pop(d.p.id, 'OUCH! 1 HP', cx, cy - 36, PAL.red, 14); fx.sfx('coin_lose', d.p.id);
+        fx.pop(d.p.id, 'OUCH! 1 HP', cx, cy - 36, PAL.red, 14); fx.sfx('hit', d.p.id);
         return;
       }
       d.out = true; d.outAt = clock; d.outRank = ++outOrder;
       fx.reaction(d.p.id, 'ko'); fx.hitStop(JUICE.HITSTOP_MS.ko); fx.shake(JUICE.SHAKE.ko);
       fx.burst(cx, cy, JUICE.PART.koColor, JUICE.PART.ko);
-      fx.pop(d.p.id, 'JAILBROKEN!', cx, cy - 36, PAL.red, 18); fx.sfx('coin_lose', d.p.id);
+      fx.pop(d.p.id, 'JAILBROKEN!', cx, cy - 36, PAL.red, 18); fx.sfx('hit', d.p.id);
     }
 
     function shotsStep(dt) {
@@ -302,7 +302,7 @@ export default {
       text(g, 'SURVIVORS ' + surv + '/' + D.length, 93, 15, { size: 11, color: PAL.white });
       panel(g, W - 178, 4, 170, 22, PAL.deep, PAL.red);
       text(g, 'INJECTOR P' + (seatOf(solo) + 1), W - 93, 15, { size: 11, color: PAL.white });
-      fx.drawTimer(g, W / 2, 15, flow.clockLeft);
+      if (flow.phase !== 'slow') fx.drawTimer(g, W / 2, 15, flow.clockLeft);
       if (flow.playing && stage > 0) text(g, STAGE[stage].name.replace('!', ''), W / 2, 36, { size: 9, color: PAL.red });
     }
 
@@ -315,7 +315,7 @@ export default {
           tempo = flow.tempo;                 // a rule: x1.25 shot speed and fire rate in the last 5 s
           clock += h;
           const ns = flow.sinceGo < 10 ? 0 : flow.left > 10 ? 1 : 2;
-          if (ns !== stage) { stage = ns; fx.pop(solo.id, STAGE[ns].name, clamp(S.x, 100, W - 100), LEDGE_Y - 58, PAL.red, 14); fx.sfx('turn_banner'); }
+          if (ns !== stage) { stage = ns; fx.pop(solo.id, STAGE[ns].name, clamp(S.x, 100, W - 100), LEDGE_Y - 58, PAL.red, 14); fx.sfx('tick', 'stage'); }
           soloStep(h);
           for (const d of D) dodgerStep(d, h);
           shotsStep(h);
@@ -341,7 +341,7 @@ export default {
           { s: 'DODGERS: 2 hits = out. One survivor = team wins', color: PAL.green },
         ], // R3-3: slim strip over the empty band between the ledge (feet 128) and the dodgers' hearts (>= 185);
         // title and count above the solo's tag, so no character or name tag is covered
-        { titleY: 46, numX: W / 2 + 150, numY: 48, numSize: 40, x: W / 2 - 250, y: 140, w: 500, lineH: 16, size: 12 });
+        { titleY: 46, numX: W / 2 + 150, numY: 48, numSize: 36, x: W / 2 - 250, y: 138, w: 500, lineH: 16, size: 12 });
       },
       dispose() { shots.length = 0; },
     };

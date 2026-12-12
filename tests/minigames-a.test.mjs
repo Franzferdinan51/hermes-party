@@ -232,6 +232,23 @@ for (const id of IDS) {
   });
 }
 
+test('token-rush: all four tags remain distinct when CPUs converge on one token', async () => {
+  const { default: mod } = await import('../src/minigames/token-rush.mjs');
+  const game = mod.create(makeCtx(7, 4));
+  for (let frame = 1; frame <= 480; frame++) {
+    game.update(DT);
+    if (frame < 108 || frame % 6) continue;
+    const g = recG();
+    game.draw(g);
+    const tags = g.log.filter(e => e.op === 'text' && /^P[1-4]$/.test(e.s));
+    assert.equal(tags.length, 4);
+    for (const [i, a] of tags.entries()) for (const b of tags.slice(i + 1)) {
+      assert.ok(Math.abs(a.y - b.y) >= 11 || Math.abs(a.x - b.x) >= 22, `${frame}: ${a.s} covers ${b.s}`);
+    }
+  }
+  game.dispose();
+});
+
 // ---- rate-limit-dash: runners in one lane stay readable ----
 test('rate-limit-dash: four runners in the same lane are spread apart, tags drawn after all sprites', async () => {
   const mod = (await import('../src/minigames/rate-limit-dash.mjs')).default;

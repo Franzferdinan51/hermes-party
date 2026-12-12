@@ -1,4 +1,7 @@
 import { outlineSprite, createJuice, JUICE } from '../lib-fx/juice.mjs';
+import { drawBg as backdrop, panel, countdown, clock, strip, finishBanner, finishCue } from '../lib-fx/olympus.mjs';
+export { shadow } from '../lib-fx/olympus.mjs';
+export { panel };
 // Shared helpers for mini-b minigames (jailbreak-dodge, gpu-heist, pair-programming,
 // benchmark-shootout). Pure: no globals, no timers; all time comes from update(dt).
 export { JUICE };
@@ -85,7 +88,7 @@ export function makeFlow(ctx, playSec, opts = {}) {
       if (f.phase === 'count') {
         f.t += dt;
         const n = Math.ceil(countSec - f.t);
-        if (n < lastBeep && n > 0) { lastBeep = n; sfx('menu_move'); }
+        if (n < lastBeep && n > 0) { lastBeep = n; sfx('tick'); }
         if (f.t >= countSec) { f.phase = 'play'; f.sinceGo = 0; sfx('start'); }
         return 0;
       }
@@ -123,11 +126,6 @@ export function text(g, s, x, y, o = {}) {
 
 export function rect(g, x, y, w, h, c) { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); }
 
-export function panel(g, x, y, w, h, fill = PAL.deep, edge = PAL.peri) {
-  rect(g, x, y, w, h, edge);
-  rect(g, x + 2, y + 2, w - 4, h - 4, fill);
-}
-
 function usable(img) {
   if (!img || typeof img !== 'object') return false;
   if (img.complete === false) return false;
@@ -159,13 +157,6 @@ export function drawChar(g, p, x, y, st = {}) {
   g.restore();
 }
 
-export function shadow(g, x, y, w = 26) {
-  g.save(); g.globalAlpha = 0.35;
-  rect(g, x - w / 2, y - 2, w, 4, '#000');
-  rect(g, x - w / 2 + 3, y - 3, w - 6, 6, '#000');
-  g.restore();
-}
-
 // Small P# tag above head
 export function headTag(g, p, x, y, extra) {
   const c = tagColor(p);
@@ -177,27 +168,15 @@ export function headTag(g, p, x, y, extra) {
 }
 
 export function drawTimer(g, W, flow) {
-  const secs = Math.max(0, Math.ceil(flow.phase === 'count' ? flow.playSec : flow.left));
-  panel(g, W / 2 - 30, 4, 60, 22, PAL.deep, flow.left <= 5 && flow.playing ? PAL.red : PAL.peri);
-  text(g, String(secs), W / 2, 15, { size: 14, mono: true, color: PAL.white });
+  clock(g, W / 2, 15, flow.phase === 'count' ? flow.playSec : flow.left, flow.t, 1, false);
 }
 
 export function drawFlowOverlay(g, W, H, flow, title, hint) {
-  if (flow.phase === 'count') {
-    g.save(); g.globalAlpha = 0.4; rect(g, 0, 0, W, H, PAL.deep); g.restore();
-    const n = Math.max(1, Math.ceil(3 - flow.t));
-    if (title) text(g, title, W / 2, H / 2 - 56, { size: 20, color: PAL.peri });
-    if (hint) text(g, hint, W / 2, H / 2 + 46, { size: 11, color: PAL.text });
-    text(g, String(n), W / 2, H / 2, { size: 48, mono: true, color: PAL.white, shadowColor: PAL.blue });
-  } else if (flow.playing && flow.sinceGo < 0.7) {
-    text(g, 'GO!', W / 2, H / 2, { size: 52, color: PAL.white, shadowColor: PAL.blue });
+  if (flow.phase === 'count' || (flow.playing && flow.sinceGo < 0.6)) {
+    countdown(g, flow.playing ? 3 + flow.sinceGo : flow.t, 3, hint, { title });
   } else if (flow.phase === 'finish' || flow.phase === 'done') {
-    g.save(); g.globalAlpha = 0.45; rect(g, 0, 0, W, H, PAL.deep); g.restore();
-    text(g, 'FINISH!', W / 2, H / 2 - 18, { size: 44, color: PAL.white, shadowColor: PAL.blue });
-    if (flow.banner) {
-      panel(g, W / 2 - 160, H / 2 + 14, 320, 26, PAL.navy, PAL.peri);
-      text(g, flow.banner, W / 2, H / 2 + 27, { size: 12, color: PAL.white });
-    }
+    finishBanner(g, W / 2, 0);
+    if (flow.banner) strip(g, [{ s: flow.banner }], { x: 80, y: H / 2, w: W - 160 });
   }
 }
 
@@ -248,7 +227,7 @@ export function hasBg(ctx) { return !!(ctx && usable(ctx.bg)); }
 
 /** C1: draw ctx.bg at (0,0) as the backdrop, else run the procedural fallback. Draw-only. */
 export function drawBg(g, ctx, W, H, fallback) {
-  if (hasBg(ctx)) { g.drawImage(ctx.bg, 0, 0, W, H); return true; }
+  if (hasBg(ctx)) return backdrop(g, ctx.bg, 0, W, H);
   if (fallback) fallback();
   return false;
 }
@@ -337,7 +316,7 @@ export function makeJuiceFlow(ctx, fx, playSec, opts = {}) {
       take();
       f.t += h;
       const n = Math.ceil(countSec - f.t - 1e-9);
-      if (n < lastBeep && n > 0) { lastBeep = n; fx.sfx('menu_move', 'count'); }
+      if (n < lastBeep && n > 0) { lastBeep = n; fx.sfx('tick', 'count'); }
       if (f.t >= countSec - 1e-9) { f.phase = 'play'; fx.sfx('start'); }
       return;
     }
@@ -367,32 +346,16 @@ export function makeJuiceFlow(ctx, fx, playSec, opts = {}) {
 
 /** Count (title, 1.5 s role banner, then hint), GO!, FINISH! during slow-mo, then the kit finish card with the
  *  result line at the top once the FINISH! banner has settled. roles: [{s, color}]
- *  lay (optional, count phase only) places the countdown in the game's empty bands so no character or name tag is
+ *  lay (optional, countdown and GO) places the countdown in the game's empty bands so no character or name tag is
  *  covered: {titleX, titleY, numX, numY, numSize, x, y, w, lineH, size} (role panel box top-left x/y and width, line
  *  height, font size). */
 export function drawJuiceFlow(g, W, H, flow, fx, players, title, hint, roles, lay = {}) {
-  if (flow.phase === 'count') {
-    const a = g.globalAlpha;
-    g.globalAlpha = a * 0.45; rect(g, 0, 0, W, H, PAL.deep); g.globalAlpha = a;
-    const n = Math.max(1, Math.ceil(flow.countSec - flow.t - 1e-9));
-    const bw = lay.w || 500, bx = lay.x != null ? lay.x : W / 2 - bw / 2, by = lay.y != null ? lay.y : H / 2 + 34;
-    const lh = lay.lineH || 22, fs = lay.size || 14;
-    text(g, title, lay.titleX != null ? lay.titleX : W / 2, lay.titleY != null ? lay.titleY : H / 2 - 58, { size: 22, color: PAL.peri });
-    if (roles && roles.length && flow.t < 1.5) {
-      panel(g, bx, by, bw, 10 + roles.length * lh, PAL.navy, PAL.white);
-      roles.forEach((ln, i) => text(g, ln.s, bx + bw / 2, by + 5 + lh / 2 + i * lh, { size: fs, color: ln.color || PAL.white }));
-    } else if (hint) text(g, hint, bx + bw / 2, lay.y != null ? by + 5 + lh / 2 : H / 2 + 48, { size: 12, color: PAL.white });
-    text(g, String(n), lay.numX != null ? lay.numX : W / 2, lay.numY != null ? lay.numY : H / 2, { size: lay.numSize || 52, mono: true, color: PAL.white, shadowColor: PAL.blue });
-  } else if (flow.phase === 'play' && flow.sinceGo < 0.6) {
-    text(g, 'GO!', W / 2, H / 2, { size: 52, color: PAL.white, shadowColor: PAL.blue });
+  if (flow.phase === 'count' || (flow.playing && flow.sinceGo < 0.6)) {
+    const t = flow.playing ? flow.countSec + flow.sinceGo : flow.t;
+    countdown(g, t, flow.countSec, hint, { title, roles, w: 500, ...lay });
   } else if (flow.phase === 'slow') {
-    text(g, 'FINISH!', W / 2, H / 2 - 30, { size: 44, color: PAL.white, shadowColor: PAL.blue });
-    if (flow.banner) { panel(g, W / 2 - 180, H / 2 + 2, 360, 26, PAL.navy, PAL.peri); text(g, flow.banner, W / 2, H / 2 + 15, { size: 12, color: PAL.white }); }
+    finishCue(g, W / 2);
   } else if (flow.carding) {
-    fx.drawFinishCard(g, flow.result, players);
-    if (flow.banner && flow.endT >= JUICE.CARD.bannerSec) {
-      panel(g, W / 2 - 190, 44, 380, 24, PAL.navy, PAL.peri);
-      text(g, flow.banner, W / 2, 56, { size: 12, color: PAL.white });
-    }
+    fx.drawFinishCard(g, flow.result, players, flow.banner);
   }
 }

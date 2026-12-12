@@ -16,10 +16,10 @@
 //                               color defaults to the seat colour.
 //   fx.burst(x, y, color, n?)   n (default 6-10) 2x2 particles; elimination = burst(x, y, JUICE.PART.koColor, 20).
 //   fx.squash(playerId, 'land'|'jump')
-//   fx.sfx(name, playerId?)     ctx.sfx with an 80 ms throttle per (name, player); coin_gain gets {rate} pitch steps.
+//   fx.sfx(name, playerId?)     ctx.sfx with an 80 ms throttle per (name, player); coin_one and coin_gain share pitch steps.
 //   tempo = fx.last5(timeLeft)  call every update; returns 1.25 when timeLeft <= 5 else 1 (a RULE: use it in update even
 //                               when juice is disabled). Starts the LAST 5! banner, ticks and timer pulse.
-//   fx.crown(leaderId|null)     call every update for 4way/battle; switching leaders plays 'item' and pops the crown.
+//   fx.crown(leaderId|null)     call every update for 4way/battle; switching leaders plays 'bonus' and pops the crown.
 //   fx.slowmo()                 on the deciding event: 0.6 s at x0.3 + 2-update 25% white flash. Once per game.
 //                               Finish the game when !fx.slowmoActive.
 //   fx.reaction(playerId, 'win'|'lose'|'stun'|'ko'|null)
@@ -29,11 +29,14 @@
 //   fx.drawSprite(g, player, x, feetY, {frame, flip, size, stars})  4-frame sprite with squash, flash and reaction.
 //   fx.drawCrown(g, x, y)       7x5 gold crown (bottom-centre at x,y) for fx.leader.
 //   fx.drawTimer(g, x, y, timeLeft)     pulsing timer panel, red at <= 5 s.
-//   fx.drawOverlay(g)           particles + pops (shaken), LAST 5! banner and slow-mo flash (not shaken).
+//   fx.drawOverlay(g)           particles + pops (shaken), slow-mo flash (not shaken). LAST 5! lives in the clock.
 //   fx.drawFinishCard(g, result, players)  hold it for JUICE.CARD.hold s.
 //
 // Randomness: exactly ONE ctx.rng() call, at create (enabled or not), seeds the kit's private generator, so juice never
 // shifts the game's rng stream after create. Nothing reads any rng in draw.
+
+import { clock, finishStage, finishBanner, shadow, strip } from './olympus.mjs';
+import { pill, text as label, wings } from '../../ui/draw.mjs';
 
 export const JUICE = Object.freeze({
   SPRITE: 50,
@@ -45,8 +48,8 @@ export const JUICE = Object.freeze({
   PART: Object.freeze({ min: 6, max: 10, size: 2, vMin: 60, vMax: 140, gravity: 400, life: 0.4, cap: 120, ko: 20, koColor: '#F26D6D' }),
   SQUASH: Object.freeze({ land: Object.freeze([1.15, 0.85, 0.08]), jump: Object.freeze([0.9, 1.1, 0.06]) }),
   SFX: Object.freeze({ gap: 0.08, coinWindow: 0.6, coinMaxSemis: 12 }),
-  LAST5: Object.freeze({ at: 5, banner: 0.8, pulse: 0.15, pulseScale: 1.25, tempo: 1.25, tick: 'menu_move' }),
-  CROWN: Object.freeze({ w: 7, h: 5, pop: 1.4, popSec: 0.25, sfx: 'item' }),
+  LAST5: Object.freeze({ at: 5, banner: 0.8, pulse: 0.15, pulseScale: 1.25, tempo: 1.25, tick: 'tick' }),
+  CROWN: Object.freeze({ w: 7, h: 5, pop: 1.4, popSec: 0.25, sfx: 'bonus' }),
   SLOWMO: Object.freeze({ scale: 0.3, sec: 0.6, flashFrames: 2, flashAlpha: 0.25 }),
   REACT: Object.freeze({ winHops: 3, winHop: 12, winPeriod: 0.35, loseSy: 0.85, loseDark: 0.35, sweatPx: 3,
     stunFlip: 0.12, koRise: 40, koSec: 0.7, koStep: 0.1 }),
@@ -264,7 +267,7 @@ export function createJuice(ctx, opts = {}) {
         if (last !== undefined && t - last < JUICE.SFX.gap - 1e-9) return false;
         lastSfx.set(k, t);
       }
-      if (enabled && name === 'coin_gain') {
+      if (enabled && (name === 'coin_one' || name === 'coin_gain')) {
         const c = coin.get(id ?? '*');
         const n = c && t - c.t <= JUICE.SFX.coinWindow ? Math.min(JUICE.SFX.coinMaxSemis, c.n + 1) : 0;
         coin.set(id ?? '*', { t, n });
@@ -405,15 +408,8 @@ export function createJuice(ctx, opts = {}) {
     },
 
     drawTimer(g, x, y, timeLeft) {
-      const red = timeLeft <= JUICE.LAST5.at;
-      const s = fx.timerScale;
-      g.save();
-      g.translate(Math.round(x), Math.round(y));
-      g.scale(s, s);
-      rect(g, -22, -11, 44, 22, red ? C.red : C.peri);
-      rect(g, -20, -9, 40, 18, C.deep);
-      text(g, String(Math.max(0, Math.ceil(timeLeft - 1e-9))), 0, 0, 14, red ? C.red : C.white);
-      g.restore();
+      const last = l5.on && t - l5.bannerT < JUICE.LAST5.banner;
+      clock(g, x, y, timeLeft, t, fx.timerScale, last);
     },
 
     drawOverlay(g) {
@@ -422,6 +418,8 @@ export function createJuice(ctx, opts = {}) {
       const ps = JUICE.PART.size;
       for (const p of particles) if (!p.confetti) rect(g, p.x - 1, p.y - 1, ps, ps, p.color);
       const P = JUICE.POP;
+      // Pack simultaneous labels without changing the event origins, merge window or lifetimes.
+      const rows = [];
       for (const p of pops) {
         const u = Math.min(1, p.age / P.life);
         const sc = p.age < P.scaleSec ? P.scaleFrom + (1 - P.scaleFrom) * easeOutBack(p.age / P.scaleSec) : 1;
@@ -429,24 +427,31 @@ export function createJuice(ctx, opts = {}) {
         const prev = g.globalAlpha;
         g.globalAlpha = prev * a;
         g.save();
-        g.translate(Math.round(p.x), Math.round(p.y - P.rise * u));
+        g.font = `bold ${Math.round(p.size)}px ${FONT}`;
+        const width = g.measureText?.(p.text)?.width || p.size * 0.65 * p.text.length;
+        const hw = Math.ceil(width * sc / 2) + 3, hh = Math.ceil(p.size * sc / 2) + 2;
+        const x = Math.round(Math.max(hw + 6, Math.min(W - hw - 6, p.x)));
+        const top = 33 + hh, base = Math.max(top, Math.round(p.y - P.rise * u));
+        let y = base;
+        for (const r of rows) {
+          if (Math.abs(r.x - x) < hw + r.hw && Math.abs(r.y - y) < hh + r.hh) y = r.y - hh - r.hh;
+        }
+        if (y < top) {
+          y = base;
+          for (const r of rows.slice().reverse()) {
+            if (Math.abs(r.x - x) < hw + r.hw && Math.abs(r.y - y) < hh + r.hh) y = r.y + hh + r.hh;
+          }
+        }
+        rows.push({ x, y, hw, hh });
+        rows.sort((a, b) => b.y - a.y);
+        g.translate(x, y);
         g.scale(sc, sc);
         text(g, p.text, 0, 0, p.size, p.color);
         g.restore();
         g.globalAlpha = prev;
       }
       g.restore();
-      const L = JUICE.LAST5;
-      if (l5.on && t - l5.bannerT < L.banner) {
-        const bt = t - l5.bannerT;
-        const prev = g.globalAlpha;
-        g.globalAlpha = prev * (bt > L.banner - 0.2 ? Math.max(0, (L.banner - bt) / 0.2) : 1);
-        const sc = bt < 0.1 ? 1.6 - 0.6 * easeOutBack(bt / 0.1) : 1;
-        g.save(); g.translate(W / 2, H / 2 - 20); g.scale(sc, sc);
-        text(g, 'LAST 5!', 0, 0, 40, C.red);
-        g.restore();
-        g.globalAlpha = prev;
-      }
+
       if (screenFlash > 0) {
         const prev = g.globalAlpha;
         g.globalAlpha = prev * JUICE.SLOWMO.flashAlpha;
@@ -455,30 +460,38 @@ export function createJuice(ctx, opts = {}) {
       }
     },
 
-    drawFinishCard(g, result, players = ctx.players || []) {
+    drawFinishCard(g, result, players = ctx.players || [], summary = '') {
       const ct = finishT < 0 ? 0 : t - finishT;
-      const prev = g.globalAlpha;
-      g.globalAlpha = prev * 0.6; rect(g, 0, 0, W, H, C.deep); g.globalAlpha = prev;
       const win = new Set((result && result.winners) || []);
       const pid = new Map(players.map((p) => [p.id, p]));
       const ws = players.filter((p) => win.has(p.id));
       const order = ((result && result.ranking) || players.map((p) => p.id)).filter((id) => !win.has(id) && pid.has(id));
       const big = JUICE.SPRITE * JUICE.CARD.scale;
-      ws.forEach((p, i) => {
-        const x = W / 2 + (i - (ws.length - 1) / 2) * 110;
-        fx.drawSprite(g, p, x, 236, { size: big });
-        text(g, String(p.name || p.id), x, 252, 12, seatColor(p));
-      });
-      if (ws.length) text(g, ws.length === 1 ? 'WINS!' : 'WIN!', W / 2, 272, 16, C.white);
-      order.forEach((id, i) => {
-        const x = W / 2 + (i - (order.length - 1) / 2) * 90;
-        fx.drawSprite(g, pid.get(id), x, 350, { size: JUICE.SPRITE });
-      });
+      finishStage(g, W / 2, H / 2, ct, ws.length);
       const ps = JUICE.PART.size;
       for (const p of particles) if (p.confetti) rect(g, p.x - 1, p.y - 1, ps + 1, ps + 1, p.color);
+      ws.forEach((p, i) => {
+        const x = W / 2 + (i - (ws.length - 1) / 2) * 118;
+        shadow(g, x, 233, 60);
+        fx.drawSprite(g, p, x, 233, { size: big });
+        pill(g, x - 55, 241, 110, 23, { border: seatColor(p), lineWidth: 1.5 });
+        label(g, String(p.name || p.id), x, 253, { align: 'center', base: 'middle', size: 13, color: C.white, maxWidth: 98 });
+      });
+      if (ws.length) {
+        wings(g, W / 2, 281, 36, 25);
+        text(g, ws.length === 1 ? 'WINS!' : 'WIN!', W / 2, 281, 18, C.white);
+      }
+      order.forEach((id, i) => {
+        const x = W / 2 + (i - (order.length - 1) / 2) * 90;
+        shadow(g, x, 350, 30);
+        fx.drawSprite(g, pid.get(id), x, 350, { size: JUICE.SPRITE });
+      });
       const k = Math.min(1, ct / JUICE.CARD.bannerSec);
-      const e = 1 - (1 - k) ** 3;
-      text(g, 'FINISH!', W / 2, 150 + (30 - 150) * e, 40 + (20 - 40) * e, C.white);
+      finishBanner(g, W / 2, k);
+      if (k === 1 && summary) {
+        const w = Math.max(200, Math.min(520, 44 + summary.length * 8));
+        strip(g, [{ s: summary }], { x: (W - w) / 2, y: 50, w, lineH: 18 });
+      }
     },
   };
   return fx;

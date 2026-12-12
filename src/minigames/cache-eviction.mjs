@@ -5,7 +5,7 @@
 // Rules run on the raw sub-step (seeded, juice-independent); the juice kit only changes what is drawn.
 import {
   PAL, JUICE, seatOf, seatColor, makeJuice, createFlow, text, rect, panel, tag, shortName,
-  drawBackdrop, drawBg, drawTopBar, drawCountdown,
+  drawBackdrop, drawBg, drawTopBar, drawCountdown, shadow,
 } from './lib-new-a/common.mjs';
 
 const PLAY = 25;
@@ -70,7 +70,7 @@ export default {
       while (pick.length < count && pool.length) pick.push(pool.splice(Math.floor(rng() * pool.length), 1)[0]);
       for (const t of pick) { t.state = 'warn'; t.t = time; }
       waves++; lastWaveT = time;
-      fx.sfx('roulette', 'wave');
+      fx.sfx('tick', 'wave');
     }
 
     function eliminate(s, time) {
@@ -82,7 +82,7 @@ export default {
       fx.hitStop(JUICE.HITSTOP_MS.ko);
       fx.burst(s.x, s.y - 20, JUICE.PART.koColor, JUICE.PART.ko);
       fx.pop(id, 'EVICTED!', s.x, s.y - 62, PAL.red, 14);
-      fx.sfx('coin_lose', id);
+      fx.sfx('hit', id);
       if (s.shover && time - s.shoveT <= SHOVE_CREDIT) {
         s.shover.kos++;
         fx.pop(s.shover.p.id, 'KO!', s.shover.x, s.shover.y - 62, seatColor(s.shover.p), 18);
@@ -95,7 +95,7 @@ export default {
       s.ddx = dx / L; s.ddy = dy / L; s.dashT = DASH_SEC; s.dashCd = DASH_CD;
       s.fdx = s.ddx; s.fdy = s.ddy;
       fx.squash(s.p.id, 'jump');
-      fx.sfx('whoosh', s.p.id);
+      fx.sfx('throw', s.p.id);
     }
 
     const solidOk = (t) => t && t.state !== 'gone';
@@ -210,7 +210,7 @@ export default {
           fx.shake(JUICE.SHAKE.hit); fx.hitStop(JUICE.HITSTOP_MS.hit);
           fx.burst((v.x + d.x) / 2, v.y - 22, seatColor(d.p));
           fx.pop(v.p.id, 'SHOVED!', v.x, v.y - 62, PAL.text, 12);
-          fx.sfx('dice_hit', d.p.id);
+          fx.sfx('hit', d.p.id);
           break;
         }
       }
@@ -254,7 +254,7 @@ export default {
           if (t.state === 'warn' && time - t.t >= WARN - 1e-9) { t.state = 'gone'; t.t = time; dropped++; }
           else if (t.state === 'gone' && time - t.t >= REFILL - 1e-9) { t.state = 'solid'; t.t = time; t.refillT = time; }
         }
-        if (dropped) { fx.sfx('step', 'drop'); fx.shake(0.08); }
+        if (dropped) { fx.sfx('hit', 'drop'); fx.shake(0.08); }
         stepPlayers(h, humans, time);
         fx.crown(leader());
         if (n >= 2 && S.filter((s) => s.alive).length <= 1) fl.end();
@@ -309,10 +309,11 @@ export default {
       const cw = 150, x0 = Math.round(320 - (n * cw + (n - 1) * 6) / 2);
       S.forEach((s, k) => {
         const x = x0 + k * (cw + 6);
-        panel(g, x, 32, cw, 22, PAL.deep, s.alive ? seatColor(s.p) : PAL.marbleDark);
-        text(g, `P${seatOf(s.p) + 1} ${shortName(s.p, 9)}`, x + 6, 47, { size: 10, color: s.alive ? seatColor(s.p) : PAL.marbleDark });
+        // A player can stand at the very top of the floor, so keep status cards below it.
+        panel(g, x, 333, cw, 22, PAL.deep, s.alive ? seatColor(s.p) : PAL.marbleDark);
+        text(g, `P${seatOf(s.p) + 1} ${shortName(s.p, 9)}`, x + 6, 348, { size: 10, color: s.alive ? seatColor(s.p) : PAL.marble });
         const st = s.alive ? (s.kos ? `KO x${s.kos}` : 'ALIVE') : 'EVICTED';
-        text(g, st, x + cw - 8, 47, { size: 10, align: 'right', color: s.alive ? PAL.white : PAL.red });
+        text(g, st, x + cw - 8, 348, { size: 10, align: 'right', color: s.alive ? PAL.white : PAL.red });
       });
     }
 
@@ -322,22 +323,28 @@ export default {
         g.imageSmoothingEnabled = false;
         fx.beginWorld(g);
         if (!drawBg(g, ctx.bg, 0.12)) drawBackdrop(g, viewT, 360);
+        if (flow.st.phase === 'card' || flow.st.phase === 'done') {
+          fx.endWorld(g);
+          const scores = S.map(s => `P${seatOf(s.p) + 1}: ${s.kos} KO`).join('    ');
+          fx.drawFinishCard(g, flow.st.result, players, scores);
+          return;
+        }
         if (ctx.bg) g.globalAlpha = 0.6;
         rect(g, FX0 - 4, FY0 - 4, COLS * TW + 8, ROWS * TH + 8, PAL.marbleDark);
         rect(g, FX0 - 4, FY0 + ROWS * TH + 4, COLS * TW + 8, 8, PAL.stone);
         g.globalAlpha = 1;
         for (const t of tiles) drawTile(g, t);
         const order = [...S].sort((a, b) => a.vy - b.vy || a.i - b.i);
-        const ph = flow.st.phase, carding = ph === 'card' || ph === 'done';
+
         for (const s of order) {
           // evicted players leave the board after the fly-off (the finish card shows them slumped instead)
-          if (!s.alive && (carding || flow.time - s.outT > JUICE.REACT.koSec)) continue;
+          if (!s.alive && flow.time - s.outT > JUICE.REACT.koSec) continue;
           if (s.alive && s.dashT > 0) for (let k = 1; k <= 3; k++) {
             g.globalAlpha = 0.5 - k * 0.12;
             rect(g, s.vx - s.ddx * k * 10 - 8, s.vy - s.ddy * k * 10 - 34, 16, 30, seatColor(s.p));
             g.globalAlpha = 1;
           }
-          if (s.alive) rect(g, s.vx - 12, s.vy - 2, 24, 3, 'rgba(13,13,36,0.55)');
+          if (s.alive) shadow(g, s.vx, s.vy);
           const fi = s.dashT > 0 || s.knockT > 0 ? 3 : s.vmoving ? 1 + (Math.floor(viewT * 8) % 2) : 0;
           fx.drawSprite(g, s.p, s.vx, s.vy, { frame: fi, flip: s.fdx < 0 });
         }
@@ -345,16 +352,15 @@ export default {
           if (!s.alive) continue;
           tag(g, s.p, s.vx, s.vy - 50);
           if (s.dashCd > 0) { rect(g, s.vx - 10, s.vy - 47, 20, 2, PAL.deep); rect(g, s.vx - 10, s.vy - 47, Math.round(20 * (1 - s.dashCd / DASH_CD)), 2, PAL.text); }
-          if (fx.leader === s.p.id) fx.drawCrown(g, s.vx, s.vy - 60);
+          if (fx.leader === s.p.id) fx.drawCrown(g, s.vx + 18, s.vy - 50);
         }
         fx.endWorld(g);
         drawTopBar(g, 'Cache Eviction', fx, flow);
         drawCards(g);
-        if (flow.playing && flow.time - lastWaveT < 0.5 && waves <= 2) text(g, 'GET OFF THE RED!', 320, 76, { size: 14, align: 'center', color: RED.glow });
+        if (flow.playing && flow.time - lastWaveT < 0.5 && waves <= 2) text(g, 'GET OFF THE RED!', 628, 18, { size: 12, align: 'right', color: PAL.red });
         fx.drawOverlay(g);
-        // hint in the gap between the status HUD and the tile floor: mid-floor it covered P3/P4 (round-3 re-verify)
-        drawCountdown(g, flow, 'Stay off RED tiles!   A = shove rivals in', 55);
-        if (carding) fx.drawFinishCard(g, flow.st.result, players);
+        // Three seats put P3 directly below centre. GO moves to the HUD before anyone can dash.
+        drawCountdown(g, flow, 'Stay off RED tiles!   A = shove rivals in', 45, 135);
       },
       dispose() {},
     };

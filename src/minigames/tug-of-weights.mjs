@@ -13,7 +13,7 @@
 import { createJuice, JUICE, seatColor } from './lib-fx/juice.mjs';
 import {
   PAL, STEP, COUNT_SEC, makeTicker, keys, resultByScore, rect, text, panel, headTag,
-  drawBackdrop, drawBg, drawFloor, drawCountdown, label,
+  drawBackdrop, drawBg, drawFloor, drawCountdown, label, shadow,
 } from './lib-new-duel/common.mjs';
 
 export const TUG = Object.freeze({
@@ -63,14 +63,14 @@ export default {
         fx.reaction(s.p.id, 'stun'); fx.flash(s.p.id);
         fx.hitStop(JUICE.HITSTOP_MS.wrong); fx.shake(JUICE.SHAKE.stun);
         fx.pop(s.p.id, 'SLIP!', h.x, h.y - 62, PAL.red, JUICE.POP.big);
-        fx.sfx('menu_back', s.p.id);
+        fx.sfx('wrong', s.p.id);
         return;
       }
       s.last = key; s.pulls++; s.pullT = t;
       const v = last5On ? TUG.pullLast5 : TUG.pull;
       crate.x += s.dir.x * v; crate.y += s.dir.y * v;
       fx.squash(s.p.id, 'jump');
-      fx.sfx('step', s.p.id);
+      fx.sfx('tick', s.p.id);
       if (s.pulls % 4 === 0) fx.burst(h.x - s.dir.x * 14, h.y, PAL.marbleD, 4);
     }
 
@@ -100,7 +100,7 @@ export default {
       t += h;
       if (phase === 'count') {
         const k = Math.ceil((COUNT_SEC - t) / (COUNT_SEC / 3));
-        if (k < beep && k > 0) { beep = k; fx.sfx('menu_move'); }
+        if (k < beep && k > 0) { beep = k; fx.sfx('tick'); }
         if (t >= COUNT_SEC) { phase = 'play'; tp = 0; ctx.sfx && ctx.sfx('start'); }
         return;
       }
@@ -158,6 +158,10 @@ export default {
       draw(g) {
         g.imageSmoothingEnabled = false;
         if (!drawBg(g, ctx.bg, 0.1)) { drawBackdrop(g, W, H, 128); drawFloor(g, 0, 128, W, H - 128); }
+        if (phase === 'card' || phase === 'done') {
+          fx.drawFinishCard(g, result, ctx.players, how);
+          return;
+        }
         fx.beginWorld(g);
         // win marks (120 px toward each player) and the centre line
         for (const s of S) {
@@ -168,12 +172,14 @@ export default {
         }
         if (ctx.bg) rect(g, CX - 2, CY - 41, 4, 66, PAL.deep);
         rect(g, CX - 1, CY - 40, 2, 64, PAL.peri2);
-        const cx = CX + shown.x, cy = CY + shown.y * RY;
+        // Multi-way pulls need headroom above the north tag and below the south player's feet.
+        const panY = Math.max(-30, Math.min(18, shown.y * RY));
+        const cx = CX + shown.x, cy = CY + shown.y * RY; // crate must still reach its win marks
         const SZ = n > 2 ? 52 : 72;
         // players are dragged along with the crate (the crate vs the seat-coloured win marks is the score)
         const spot = (s) => {
           const hm = home(s), lean = Math.max(0, 1 - (t - s.pullT) / 0.12) * 5;
-          return { x: hm.x + shown.x - s.dir.x * lean, y: hm.y + shown.y * RY };
+          return { x: hm.x + shown.x - s.dir.x * lean, y: hm.y + panY };
         };
         // ropes
         for (const s of S) {
@@ -202,6 +208,7 @@ export default {
         for (const s of S) {
           const sp = spot(s);
           const flip = s.dir.x > 0.01;
+          shadow(g, sp.x, sp.y, SZ * 0.59);
           fx.drawSprite(g, s.p, sp.x, sp.y, { frame: s.stumble > 0 ? 0 : 1 + (s.pulls % 2), flip, size: SZ });
           if (phase === 'play' && proj(s) <= -50) { // effort sweat when losing ground
             const k = Math.floor(t * 8) % 4;
@@ -219,18 +226,16 @@ export default {
           rect(g, 154, 42, 50, 6, seatColor(a.p)); rect(g, 436, 42, 50, 6, seatColor(b.p));
           const mx = 320 + Math.max(-1, Math.min(1, shown.x / TUG.win)) * 166;
           rect(g, mx - 3, 36, 6, 18, PAL.white);
-          text(g, `${label(a.p)} ${a.p.name || ''}`, 12, 20, { size: 11, align: 'left', color: seatColor(a.p) });
-          text(g, `${b.p.name || ''} ${label(b.p)}`, W - 12, 20, { size: 11, align: 'right', color: seatColor(b.p) });
+          panel(g, 8, 7, 172, 26, PAL.deep, seatColor(a.p));
+          panel(g, W - 180, 7, 172, 26, PAL.deep, seatColor(b.p));
+          text(g, `${label(a.p)} ${a.p.name || ''}`, 94, 20, { size: 12, maxWidth: 154, color: PAL.white });
+          text(g, `${label(b.p)} ${b.p.name || ''}`, W - 94, 20, { size: 12, maxWidth: 154, color: PAL.white });
         }
-        if (phase === 'play' && tp < 3) text(g, 'ALTERNATE  LEFT / RIGHT  —  SAME KEY TWICE = SLIP', W / 2, H - 14, { size: 11, color: PAL.white });
-        if (hot) text(g, 'PULL x1.5', W / 2, H - 14, { size: 12, color: PAL.red });
+        if (phase === 'play' && tp < 3 && n === 2) text(g, 'ALTERNATE  LEFT / RIGHT  —  SAME KEY TWICE = SLIP', W / 2, H - 14, { size: 11, color: PAL.white });
+        if (hot) text(g, 'PULL x1.5', n === 2 ? W / 2 : 72, n === 2 ? H - 14 : 20, { size: 12, color: PAL.red });
         fx.drawOverlay(g);
-        drawCountdown(g, W, H, t, 'TUG OF WEIGHTS', 'Alternate LEFT / RIGHT. Same key twice = SLIP.');
-        if (phase === 'card' || phase === 'done') {
-          fx.drawFinishCard(g, result, ctx.players);
-          // shown once the FINISH! banner has settled at the top (y 30) so the moving banner never crosses it
-          if (cardT >= JUICE.CARD.bannerSec) text(g, how, W / 2, 64, { size: 14, color: PAL.peri });
-        }
+        drawCountdown(g, W, H, t, 'TUG OF WEIGHTS', 'Alternate LEFT / RIGHT. Same key twice = SLIP.',
+          n === 2 ? { titleY: 85, numY: 139, y: 278 } : { titleY: 52, numX: 516, numY: 108, y: 92, x: 12, w: 268 });
       },
 
       dispose() {},

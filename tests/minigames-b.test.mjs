@@ -342,7 +342,7 @@ test('gpu-heist: idle repro shows 4 golden spawn events at 4 distinct places', (
     }
   }
   assert.ok(res, 'finished');
-  assert.equal(sfx.filter((s) => s === 'item').length, 4, '4 golden spawn sfx (nobody grabs)');
+  assert.equal(sfx.filter((s) => s === 'bonus').length, 4, '4 golden spawn sfx (nobody grabs)');
   assert.equal(seen.length, 4, `golden places ${seen}`);
   assert.equal(new Set(seen).size, 4, 'distinct places');
 });
