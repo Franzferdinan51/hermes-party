@@ -1,4 +1,5 @@
-import { makeJuice } from './lib-a/common.mjs';
+import { makeJuice, seatOf } from './lib-a/common.mjs';
+import { Camera } from '../ui/camera.mjs';
 import { gradient, polygon, halo } from '../ui/draw.mjs';
 import { actor, arena, contacts, dist, drawTeam, knock, label, line, oval, run, star, stick, unit } from './token-rush.mjs';
 import { clouds, eliminate, fall, survival } from './context-overflow.mjs';
@@ -113,10 +114,30 @@ export default {
       }
       return dist(s, s.goal) > 4 ? unit(s.goal.x - s.x, s.goal.y - s.y) : { x: 0, y: 0 };
     }
+
+    // GO!가 사라진 뒤 확대한다. 같은 틱에 여러 시점을 그려도 서로 영향을 주지 않는다.
+    const views = new Map();
+    function follow(viewer, t) {
+      if (!viewer || t <= 0.38) return null;
+      if (!views.has(viewer)) {
+        const camera = new Camera({ worldW: 640, worldH: 360, x: 320, y: 180 });
+        views.set(viewer, { camera, focus: null, lastDraw: 0.38 });
+      }
+      const view = views.get(viewer);
+      const target = viewer.out ? team.find(s => !s.out) ?? viewer : viewer;
+      if (view.focus !== target) {
+        view.camera.go(() => ({ x: target.x, y: target.y - 24 }), { zoom: 1.45, dur: 0.55 });
+        view.focus = target;
+      }
+      view.camera.update(t - view.lastDraw);
+      view.lastDraw = t;
+      return view.camera;
+    }
+
     // The countdown previews the actual first wave, not a dummy warning.
     wave(0.72);
     return arena(ctx, fx, PLAY, {
-      title: 'Crumble Temple', hint: 'Stay off RED cracks • A to shove rivals into the sky', layout: [320, 190],
+      roster: team, title: 'Crumble Temple', hint: 'Stay off RED cracks • A to shove rivals into the sky', layout: [320, 190],
       step(h, humans, flow) {
         const t = flow.st.playT;
         if (t >= finishAt) { flow.finish(); return; }
@@ -134,16 +155,27 @@ export default {
         if (team.filter(s => !s.out).length <= 1 && team.length > 1) finishAt = t + 0.72;
       },
       result: () => survival(team, s => -dist(s, at(3, 2))),
-      hud(g, t) {
+      hud(g, t, flow, viewer) {
         const ko = team.find(s => s.out && t - s.fell < 0.75);
         label(g, ko ? 'KO!' : `${team.filter(s => !s.out).length} standing`, 565, 14, 12, ko ? '#FF9E98' : '#fff');
+        const focus = views.get(viewer)?.focus;
+        if (viewer?.out && focus && !focus.out) label(g, `Watching P${seatOf(focus.p) + 1}`, 165, 14, 11, '#FFE7A0');
       },
-      draw(g, t) {
+      draw(g, t, flow, viewer) {
         clouds(g, fx.t, true);
+        // 충돌 정지 후 밀린 시뮬레이션 틱을 따라잡을 때도 시점은 일정한 속도로 전환한다.
+        const camera = follow(viewer, flow.st.rawPlayT);
+        if (camera) camera.apply(g);
         for (const p of tiles) if (p.breakAt <= t) stone(g, p, t);
         for (const p of tiles) if (p.breakAt > t) stone(g, p, t);
         for (const s of team) if (s.out) fall(g, fx, s);
         drawTeam(g, fx, team, t);
+        if (viewer) {
+          // 개인 화면은 입자도 월드와 함께 확대한다. 두 번째 흔들림은 상쇄한다.
+          const { x, y } = fx.offset;
+          g.translate(-x, -y);
+          fx.drawOverlay(g);
+        }
       },
     });
   },
