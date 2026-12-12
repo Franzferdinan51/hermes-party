@@ -5,10 +5,11 @@
 // A minigame that throws (create/update/draw) is caught, logged in __HP.errors, and replaced by a random result.
 import {randomMinigameResult} from '../engine/cpu.mjs'
 import {KIND_LABEL, bgPath} from '../minigames/registry.mjs'
-import {C, SEAT, nine, text, coinIcon, ordinal, rect, strokeRect, measure} from '../ui/draw.mjs'
+import {C, SEAT, FONT, text, coinIcon, ordinal, rect, card, pill, keyCap, button, gradient, halo,
+  polygon, drawRays, drawSparkles, roundRectPath, sweep, wings} from '../ui/draw.mjs'
 import {Anim, pop} from '../ui/widgets.mjs'
 import {KEYCAPS} from '../ui/input.mjs'
-import {Co, wrap, easeOut, clamp, rngFrom} from '../ui/util.mjs'
+import {Co, wrap, easeOut, easeOutBack, clamp, rngFrom} from '../ui/util.mjs'
 import {seatOrderedPlayers, minigameInput} from './seats.mjs'
 
 const TEAM_COL = {A: '#3D5CF2', B: '#F26D6D'}
@@ -25,10 +26,16 @@ export function duelOutcome(winners, order, stake, coinsOf) {
   return {winner, loser, amount}
 }
 
-/** How-to-Play bottom bar (140,318 360x22) as two tap areas with a little slack: 'start' | 'practice' | null. */
+// Shared by drawing, hover and tap handling. The gap between the buttons is inert.
+const ACTIONS = {
+  start: {x: 132, y: 310, w: 180, h: 38},
+  practice: {x: 328, y: 310, w: 180, h: 38},
+}
 export function howtoTap({x, y}) {
-  if (y < 310 || y > 348 || x < 132 || x > 508) return null
-  return x < 320 ? 'start' : 'practice'
+  for (const [choice, box] of Object.entries(ACTIONS)) {
+    if (x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h) return choice
+  }
+  return null
 }
 
 export class MinigameScene {
@@ -66,6 +73,15 @@ export class MinigameScene {
     this.app.hp.scene = 'minigame'
     this.app.hp.stage = 'teams'
     this.app.audio.bgm('minigame_intro')
+    const canvas = this.app.canvas
+    this.hoverButton = e => {
+      if (this.stage !== 'rules' || e.pointerType === 'touch') return
+      const r = canvas.getBoundingClientRect()
+      this.hover = howtoTap({x: (e.clientX - r.left) * 640 / r.width, y: (e.clientY - r.top) * 360 / r.height})
+    }
+    this.clearHover = () => { this.hover = null }
+    canvas?.addEventListener?.('pointermove', this.hoverButton)
+    canvas?.addEventListener?.('pointerleave', this.clearHover)
   }
 
   humanSeats() { return this.players.filter(p => !p.cpu).map(p => p.seat) }
@@ -89,6 +105,8 @@ export class MinigameScene {
   }
 
   showHowTo() {
+    this.choice = null
+    this.hover = null
     this.stage = 'rules'
     this.app.hp.stage = 'rules'
     this.stageT = 0
@@ -141,6 +159,7 @@ export class MinigameScene {
     for (;;) {
       let choice = null
       while (this.stageT < 0.5 || !(choice = this.howtoChoice())) yield 0
+      this.choice = choice
       if (choice === 'start') break
       yield* this.practice(trackIndex)
     }
@@ -182,6 +201,8 @@ export class MinigameScene {
 
   /** Called by the app once the next scene is in place (screen covered): free the minigame instance now. */
   leave() {
+    this.app.canvas?.removeEventListener?.('pointermove', this.hoverButton)
+    this.app.canvas?.removeEventListener?.('pointerleave', this.clearHover)
     try { this.inst?.dispose?.() } catch {}
     this.inst = null
   }
@@ -267,56 +288,83 @@ export class MinigameScene {
         g.imageSmoothingEnabled = false
       } catch (err) { g.restore(); this.fail('draw', err) }
     } else this.drawHowTo(g, true)
-    if (this.stage === 'results') this.drawResults(g)
+    if (this.stage === 'results') {
+      // Fade to the same arena without the previous FINISH overlay behind the payouts.
+      const bg = this.app.assets?.img(bgPath(this.mg.id))
+      g.save(); g.globalAlpha *= this.anim.k
+      if (bg) g.drawImage(bg, 0, 0, 640, 360)
+      else rect(g, 0, 0, 640, 360, C.deep)
+      drawRays(g, 320, 160, 350, this.t, {alpha: 0.28})
+      drawSparkles(g, this.t, {}, {count: 52, speed: 26})
+      g.restore()
+      this.drawResults(g)
+    }
   }
 
   drawTeams(g) {
-    const app = this.app
-    const k = this.anim.k
-    const p = this.duel ? {...this.pending, kind: 'duel', teams: this.cardTeams} : this.pending
-    g.fillStyle = C.deep
-    g.fillRect(0, 0, 640, 360)
-    if (p.teams) {
-      // Split screen: team A (blue) left, team B (red) right with a slanted seam.
-      const s = easeOut(clamp(this.t / 0.35, 0, 1))
-      g.fillStyle = TEAM_COL.A
-      g.beginPath(); g.moveTo(0, 0); g.lineTo(340 * s, 0); g.lineTo(300 * s, 360); g.lineTo(0, 360); g.fill()
-      g.fillStyle = TEAM_COL.B
-      g.beginPath(); g.moveTo(640, 0); g.lineTo(640 - 300 * s, 0); g.lineTo(640 - 340 * s, 360); g.lineTo(640, 360); g.fill()
-      g.fillStyle = C.navy
-      g.globalAlpha = 0.45
-      g.fillRect(0, 0, 640, 360)
-      g.globalAlpha = 1
-      ;['A', 'B'].forEach((side, si) => {
-        const ids = p.teams[side]
-        const cx = si === 0 ? 160 : 480
-        text(g, p.kind === 'duel' ? (si === 0 ? 'CHALLENGER' : 'RIVAL') : p.kind === '1v3' ? (si === 0 ? 'SOLO' : 'TEAM') : `TEAM ${si === 0 ? 'BLUE' : 'RED'}`, cx, 70, {size: 18, color: C.white, align: 'center', alpha: k})
+    const t = this.t, teams = this.cardTeams, k = this.anim.k
+    const bg = this.app.assets?.img(bgPath(this.mg.id))
+    if (bg) g.drawImage(bg, 0, 0, 640, 360)
+    else rect(g, 0, 0, 640, 360, C.deep)
+    rect(g, 0, 0, 640, 360, '#0D0D248C')
+    g.save(); g.globalAlpha *= k
+    if (teams) {
+      polygon(g, [[0, 0], [367, 0], [267, 360], [0, 360]], gradient(g, 0, 0, 270, 330, '#395BF3DB', '#1916528C', C.deep))
+      polygon(g, [[367, 0], [640, 0], [640, 360], [267, 360]], gradient(g, 640, 0, 370, 330, '#D33861DB', '#6916418C', C.deep))
+      polygon(g, [[364, 0], [370, 0], [270, 360], [264, 360]], gradient(g, 0, 0, 0, 360, 'transparent', C.white, 'transparent'))
+      for (const side of ['A', 'B']) {
+        const left = side === 'A', cx = left ? 151 : 489
+        const ids = teams[side]
+        const label = TEAM_NAME[this.kind][left ? 0 : 1]
+        const dx = (1 - easeOutBack(t / 0.46)) * (left ? -320 : 320)
+        this.teamBanner(g, cx + dx, this.kind === '2v2' ? `TEAM ${label}` : label, TEAM_COL[side])
         ids.forEach((id, i) => {
-          const x = cx + (i - (ids.length - 1) / 2) * 76
-          const pl = this.players.find(q => q.id === id)
-          app.sprites.draw(g, id, Math.floor(this.t * 4) % 2 ? 1 : 2, x, 230, 0.7, {alpha: k})
-          text(g, pl.name, x, 250, {size: 10, color: C.white, align: 'center', alpha: k})
-          text(g, pl.cpu ? 'CPU' : `P${pl.seat + 1}`, x, 264, {size: 9, color: SEAT[pl.seat], align: 'center', alpha: k})
+          const pl = this.players.find(p => p.id === id)
+          const gap = ids.length === 3 ? 88 : 125
+          this.contender(g, pl, cx + (i - (ids.length - 1) / 2) * gap, gap, ids.length === 1 ? 1.27 : ids.length === 2 ? 1.04 : 0.83)
         })
-      })
-      text(g, 'VS', 320, 190, {size: 28, color: C.white, align: 'center', alpha: k})
+      }
+      vsCrest(g, t)
     } else {
-      g.fillStyle = C.bg
-      g.fillRect(0, 0, 640, 360)
-      text(g, p.kind === 'battle' ? 'BATTLE! Everyone pays into the pot' : 'FREE FOR ALL', 320, 70, {size: 18, color: C.white, align: 'center', alpha: k})
-      this.players.forEach((pl, i) => {
-        const x = 320 + (i - (this.players.length - 1) / 2) * 120
-        g.fillStyle = SEAT[pl.seat]
-        g.globalAlpha = 0.25 * k
-        g.fillRect(x - 50, 110, 100, 170)
-        g.globalAlpha = 1
-        app.sprites.draw(g, pl.id, Math.floor(this.t * 4 + i) % 2 ? 1 : 2, x, 240, 0.8, {alpha: k})
-        text(g, pl.name, x, 262, {size: 10, color: C.white, align: 'center', alpha: k})
-        text(g, pl.cpu ? 'CPU' : `P${pl.seat + 1}`, x, 276, {size: 9, color: SEAT[pl.seat], align: 'center', alpha: k})
-      })
+      const battle = this.kind === 'battle'
+      this.teamBanner(g, 320, battle ? 'BATTLE' : 'FREE FOR ALL', C.peri)
+      if (battle) text(g, 'Everyone pays into the pot!', 320, 92, {size: 13, color: C.white, align: 'center', outline: C.deep})
+      this.players.forEach((pl, i) => this.contender(g, pl, 320 + (i - (this.players.length - 1) / 2) * 145, 145, 1.07))
     }
-    const head = this.duel ? `DUEL · ${this.duel.stake} coins` : KIND_LABEL[p.kind] ?? p.kind
-    text(g, `${head} · ${this.mg.title}`, 320, 320, {size: 13, color: C.peri, align: 'center', alpha: k})
+    drawSparkles(g, t, {h: 280}, {count: 56, speed: 28})
+    const title = this.duel ? `${this.mg.title}  ·  ${this.duel.stake} coins` : this.mg.title
+    wings(g, 320, 319, 151, 44)
+    pill(g, 168, 298, 304, 39, {color: C.marble, t, pulse: true})
+    text(g, title, 320, 324, {size: 18, weight: 900, color: C.marble, align: 'center', maxWidth: 277})
+    g.restore()
+  }
+
+  teamBanner(g, cx, label, color) {
+    const y = 50
+    polygon(g, [[cx - 119, y - 18], [cx, y - 22], [cx + 119, y - 18], [cx + 108, y],
+      [cx + 119, y + 18], [cx, y + 22], [cx - 119, y + 18], [cx - 108, y]], gradient(g, 0, y - 22, 0, y + 18, color, C.navy))
+    g.strokeStyle = C.marble; g.lineWidth = 1.5; g.stroke?.()
+    if (g.clip) {
+      g.save(); g.clip(); sweep(g, cx - 119, y - 22, 238, 44, this.t, 2.4); g.restore()
+    }
+    text(g, label, cx, y + 7, {size: 19, weight: 900, color: C.white, align: 'center', maxWidth: 196})
+  }
+
+  contender(g, pl, x, gap, scale) {
+    const t = this.t, color = SEAT[pl.seat], w = gap - 6
+    const arc = Math.sin(t * 5.5 + pl.seat * 1.7)
+    const beamX = x + Math.sin(t * 2 + pl.seat) * 17
+    polygon(g, [[beamX - 9, 78], [beamX + 9, 78], [x + 0.52 * gap, 223], [x - 0.52 * gap, 223]],
+      gradient(g, x, 78, x, 223, 'transparent', `${color}65`, '#FFFFFF18'))
+    halo(g, x, 166, w * 0.72, color, 0.74, 92)
+    halo(g, x, 221, w * 0.59, C.white, 0.92, 13)
+    halo(g, x, 222, w * 0.31, C.deep, 0.96, 7)
+    const frame = arc > 0.48 ? 3 : arc > 0 ? 1 : 2
+    this.app.sprites.draw(g, pl.id, frame, x, 219 - Math.max(0, arc) * 8 + 35 * (1 - easeOut(t / 0.35)), scale,
+      {outline: color, outlineW: 2})
+    pill(g, x - w / 2, 234, w, 25, {border: color, top: C.navy})
+    text(g, pl.name, x, 251, {size: 12, color: C.white, align: 'center', maxWidth: w - 11})
+    text(g, `P${pl.seat + 1}${pl.cpu ? ' · CPU' : ''}`, x, 275, {size: 11, color, align: 'center', outline: C.deep})
   }
 
   teamOf(id) {
@@ -324,98 +372,113 @@ export class MinigameScene {
     return t ? (t.A.includes(id) ? 'A' : 'B') : null
   }
 
-  /**
-   * MPDS How-to-Play card: framed preview picture (the game's HD-2D background) left, rules panel right, title and
-   * kind badge on top, a controls row with key caps per human seat (team colours for 1v3/2v2/duel), and the bottom
-   * bar "A: Start · B: Practice" (CPU-only: auto-start countdown).
-   */
+  // Use the pending kind even if the bag picked a 4way game for a Battle.
+  get kind() { return this.duel ? 'duel' : this.pending.kind ?? this.mg.kind }
+
   drawHowTo(g, plain = false) {
-    const app = this.app
-    const intro = app.assets.img('assets/bg/minigame-intro.png')
+    const intro = this.app.assets?.img('assets/bg/minigame-intro.png')
     if (intro) g.drawImage(intro, 0, 0)
     else rect(g, 0, 0, 640, 360, C.bg)
-    rect(g, 0, 0, 640, 360, 'rgba(13,13,36,0.55)')
+    rect(g, 0, 0, 640, 360, '#0D0D24BE')
     if (plain) return
-    const k = this.anim.k
-    // The round's kind, not the game's own: a battle that fell back to a 4way game still reads Battle.
-    const kind = this.duel ? 'duel' : this.pending.kind ?? this.mg.kind
-    pop(g, k, 320, 180, () => {
-      nine(g, app.assets.img('assets/ui/frame.png'), 12, 10, 616, 340)
-      // Title + kind badge.
-      const badge = KIND_LABEL[kind] ?? kind
-      const tw = measure(g, this.mg.title, 20), bw = measure(g, badge, 10) + 16
-      const x0 = Math.round(320 - (tw + 10 + bw) / 2)
-      text(g, this.mg.title, x0, 44, {size: 20, color: C.white})
-      rect(g, x0 + tw + 10, 31, bw, 17, kind === 'duel' ? C.red : C.peri)
-      text(g, badge, x0 + tw + 10 + bw / 2, 44, {size: 10, color: C.deep, align: 'center', shadow: null})
-      text(g, 'HOW TO PLAY', 320, 22, {size: 8, color: C.peri, align: 'center'})
-      // Preview picture (280x158) in a frame.
-      const px = 30, py = 58, pw = 280, ph = 158
-      rect(g, px - 4, py - 4, pw + 8, ph + 8, C.deep)
-      strokeRect(g, px - 4, py - 4, pw + 8, ph + 8, C.peri, 2)
-      const bg = app.assets.img(bgPath(this.mg.id))
-      if (bg) {
-        g.save(); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'
-        g.drawImage(bg, px, py, pw, ph)
-        g.restore()
-      } else {
-        rect(g, px, py, pw, ph, C.navy)
-        text(g, this.mg.title, px + pw / 2, py + ph / 2, {size: 12, color: C.peri, align: 'center'})
-      }
-      // Rules panel: text wraps inside the panel (no overflow).
-      const rx = 322, ry = 54, rw = 290, rh = 166
-      rect(g, rx, ry, rw, rh, 'rgba(0,0,145,0.55)')
-      strokeRect(g, rx, ry, rw, rh, C.peri2, 1)
-      text(g, 'Rules', rx + 10, ry + 16, {size: 10, color: C.peri})
-      g.font = `bold 11px "Mona Sans","Helvetica Neue",Arial,sans-serif`
-      const lines = wrap(g, this.mg.rules, rw - 20)
-      lines.slice(0, 9).forEach((line, i) => text(g, line, rx + 10, ry + 34 + i * 15, {size: 11, color: C.text}))
-      // Controls: the game's control line, then one chip per player (human seats show their key caps).
-      g.font = `normal 10px "Mona Sans","Helvetica Neue",Arial,sans-serif`
-      wrap(g, `Controls: ${this.mg.controls}`, 580).slice(0, 2)
-        .forEach((line, i) => text(g, line, 320, 238 + i * 12, {size: 10, weight: 'normal', color: C.text, align: 'center'}))
-      const n = this.players.length
-      const cw = Math.min(140, Math.floor((580 - (n - 1) * 8) / n))
-      const cx0 = 320 - (n * cw + (n - 1) * 8) / 2
-      this.players.forEach((pl, i) => {
-        const x = cx0 + i * (cw + 8), y = 260
-        const team = this.teamOf(pl.id)
-        rect(g, x, y, cw, 48, team ? TEAM_COL[team] : 'rgba(13,13,36,0.75)')
-        if (team) rect(g, x, y, cw, 48, 'rgba(13,13,36,0.35)')
-        strokeRect(g, x, y, cw, 48, SEAT[pl.seat], 2)
-        const tag = pl.cpu ? 'CPU' : `P${pl.seat + 1}`
-        const head = team ? TEAM_NAME[kind]?.[team === 'A' ? 0 : 1] ?? '' : ''
-        text(g, tag, x + 6, y + 14, {size: 10, color: SEAT[pl.seat]})
-        text(g, head || pl.name.slice(0, 14), x + cw - 6, y + 14, {size: 9, color: C.white, align: 'right'})
-        if (pl.cpu) {
-          text(g, pl.name.slice(0, 18), x + cw / 2, y + 36, {size: 10, color: C.text, align: 'center'})
-          return
+    const t = this.t
+    drawRays(g, 320, -70, 550, t, {color: C.lilac, alpha: 0.22})
+    drawSparkles(g, t)
+    pop(g, this.anim.k, 320, 180, () => {
+      wings(g, 320, 26, 86, 52)
+      text(g, 'HOW TO PLAY', 320, 33, {size: 20, weight: 900, color: C.marble, outline: C.deep, align: 'center'})
+      this.drawPreview(g)
+      this.drawRules(g)
+      this.players.forEach((pl, i) => this.drawControls(g, pl, i))
+      if (this.humanSeats().length) {
+        for (const [choice, box] of Object.entries(ACTIONS)) {
+          const start = choice === 'start'
+          button(g, box.x, box.y, box.w, box.h, start ? 'Start' : 'Practice', {
+            key: start ? 'A' : 'B', t, size: 15, color: start ? C.green : C.lilac,
+            active: start, hover: this.hover === choice, pressed: this.choice === choice,
+          })
         }
-        const keys = KEYCAPS[pl.seat]
-        keyCap(g, keys.move[0], x + 22, y + 21)
-        keyCap(g, keys.move[1], x + 8, y + 33)
-        keyCap(g, keys.move[2], x + 22, y + 33)
-        keyCap(g, keys.move[3], x + 36, y + 33)
-        keyCap(g, keys.a, x + 56, y + 27, C.peri)
-        text(g, 'A', x + 72, y + 37, {size: 9, color: C.white})
-        keyCap(g, keys.b, x + 84, y + 27, C.dim)
-        text(g, 'B', x + 100, y + 37, {size: 9, color: C.white})
-      })
+      } else {
+        const left = Math.max(0, Math.ceil(RULES_AUTO - this.stageT))
+        pill(g, 213, 316, 214, 30, {color: C.lilac, pulse: true, t})
+        text(g, `CPU match  ·  Starting in ${left}…`, 320, 335, {size: 12, color: C.white, align: 'center'})
+      }
     })
-    // Bottom bar.
-    rect(g, 140, 318, 360, 22, 'rgba(0,0,145,0.9)')
-    strokeRect(g, 140, 318, 360, 22, C.peri, 1)
-    const pulse = 0.8 + 0.2 * Math.sin(this.t * 5)
-    if (this.humanSeats().length) {
-      keyCap(g, 'A', 214, 322, C.peri)
-      text(g, 'Start', 232, 334, {size: 11, color: C.white, alpha: pulse})
-      text(g, '·', 320, 334, {size: 11, color: C.peri, align: 'center'})
-      keyCap(g, 'B', 344, 322, C.dim)
-      text(g, 'Practice', 362, 334, {size: 11, color: C.white, alpha: pulse})
-    } else {
-      const left = Math.max(0, Math.ceil(RULES_AUTO - this.stageT))
-      text(g, `CPUs only · starting in ${left}…`, 320, 334, {size: 11, color: C.white, align: 'center', alpha: pulse})
+  }
+
+  drawPreview(g) {
+    const t = this.t, x = 22, y = 54, w = 272, h = 153, cx = x + w / 2
+    card(g, x - 5, y - 5, w + 10, h + 10, {r: 20, border: C.marble, glow: 0.38})
+    g.save()
+    roundRectPath(g, x, y, w, h, 16); g.clip?.()
+    const bg = this.app.assets?.img(bgPath(this.mg.id))
+    if (bg) {
+      g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'
+      const zoom = 1 + 0.025 * (1 - Math.cos(t * 0.7))
+      const sw = bg.width / zoom, sh = bg.height / zoom
+      g.drawImage(bg, (bg.width - sw) / 2, (bg.height - sh) / 2, sw, sh, x, y, w, h)
+    } else drawRays(g, cx, y + 80, 190, t)
+    drawSparkles(g, t, {x, y, w, h}, {count: 24})
+    sweep(g, x, y, w, h, t, 5)
+    rect(g, x, y + 85, w, 68, gradient(g, x, y + 85, x, y + h, 'transparent', C.deep))
+    g.restore()
+    const badge = this.duel ? `Duel  ·  ${this.duel.stake} coins` : KIND_LABEL[this.kind] ?? this.kind
+    const bw = this.duel ? 116 : 82
+    pill(g, x + 7, y + 7, bw, 22, {color: this.duel ? C.red : C.lilac})
+    text(g, badge, x + 7 + bw / 2, y + 22, {size: 11, color: C.white, align: 'center', maxWidth: bw - 10})
+    const ribbon = [[10, 183], [cx, 179], [306, 183], [298, 199], [306, 215], [cx, 219], [10, 215], [18, 199]]
+    polygon(g, ribbon, gradient(g, 0, 179, 0, 219, C.indigo, C.navy, C.deep))
+    g.lineWidth = 2; g.strokeStyle = C.lilac; g.stroke?.()
+    text(g, this.mg.title, cx, 206, {size: 19, weight: 900, color: C.white, align: 'center', maxWidth: 261})
+  }
+
+  drawRules(g) {
+    const x = 330, w = 277
+    card(g, 313, 49, 311, 170, {r: 19, border: C.lilac, top: C.navy})
+    // Measure both blocks in the exact face used for drawing. Reserve controls from the bottom up;
+    // no line slicing, even on the longest 1v3 / battle-fallback cards.
+    g.font = `bold 11px ${FONT}`
+    const controls = wrap(g, this.mg.controls, w)
+    const space = 119 - controls.length * 14
+    let size = 13, rules
+    for (; size >= 10; size--) {
+      g.font = `bold ${size}px ${FONT}`
+      rules = wrap(g, this.mg.rules, w)
+      if (rules.length * (size + 3) <= space || size === 10) break
     }
+    const step = Math.min(size + 3, space / rules.length)
+    const split = 195 - controls.length * 14
+    text(g, 'RULES', x, 69, {size: 10, color: C.lilac})
+    rules.forEach((line, i) => text(g, line, x, 74 + step * (i + 0.78), {size, color: C.white, maxWidth: w}))
+    text(g, 'CONTROLS', x, split + 7, {size: 10, color: C.lilac})
+    rect(g, x + 68, split + 3, w - 68, 1, C.peri2)
+    controls.forEach((line, i) => text(g, line, x, split + 22 + i * 14, {size: 11, color: C.marble, maxWidth: w}))
+  }
+
+  drawControls(g, pl, i) {
+    const n = this.players.length, w = n <= 2 ? 202 : 146, y = 233
+    const x = 320 + (i - (n - 1) / 2) * (w + 8) - w / 2
+    const team = this.teamOf(pl.id), accent = SEAT[pl.seat]
+    const role = team ? TEAM_NAME[this.kind]?.[team === 'A' ? 0 : 1] : ''
+    const tag = `P${pl.seat + 1}`
+    card(g, x, y, w, 66, {r: 14, border: team ? TEAM_COL[team] : accent,
+      top: team ? (team === 'A' ? '#2941A2' : '#882F51') : C.indigo})
+    pill(g, x + 7, y + 6, 28, 16, {fill: accent, border: accent})
+    text(g, tag, x + 21, y + 18, {size: 10, color: C.deep, shadow: null, align: 'center'})
+    const device = pl.cpu ? 'CPU' : pl.seat === 3 ? 'NUMPAD' : ''
+    const header = [role, device].filter(Boolean).join(' · ') || pl.name
+    text(g, header, x + w - 9, y + 18, {size: 10, color: C.white, align: 'right', maxWidth: w - 51})
+    if (pl.cpu) {
+      this.app.sprites.head?.(g, pl.id, x + 9, y + 28, 29)
+      text(g, pl.name, x + 44, y + 48, {size: 12, color: C.white, maxWidth: w - 53})
+      return
+    }
+    const keys = KEYCAPS[pl.seat], left = x + (w - 126) / 2
+    const cap = (glyph, dx, dy, color = C.marble) => keyCap(g, glyph, left + dx, y + dy, color, {w: 17, h: 17, size: 10})
+    keys.move.forEach((key, j) => cap(key, [19, 0, 19, 38][j], j ? 44 : 25))
+    cap(keys.a, 74, 36, C.green); cap(keys.b, 109, 36, C.lilac)
+    text(g, 'A', left + 62, y + 48, {size: 11, color: C.green})
+    text(g, 'B', left + 97, y + 48, {size: 11, color: C.lilac})
   }
 
   /** Practice run: the game itself under a PRACTICE tag with the seconds left. */
@@ -436,8 +499,7 @@ export class MinigameScene {
     g.globalAlpha = 1
     const left = Math.max(0, Math.ceil(PRACTICE_SEC - this.stageT))
     // Top right, under the games' top HUD band and clear of their bottom score panels.
-    rect(g, 462, 32, 170, 20, 'rgba(242,109,109,0.92)')
-    strokeRect(g, 462, 32, 170, 20, C.white, 1)
+    pill(g, 462, 32, 170, 20, {color: C.red, pulse: true, t: this.t})
     text(g, `PRACTICE · ${left} s · no score`, 547, 46, {size: 10, color: C.white, align: 'center', shadow: C.deep})
   }
 
@@ -451,19 +513,19 @@ export class MinigameScene {
     g.fillStyle = `rgba(13,13,36,${0.55 * k})`
     g.fillRect(0, 0, 640, 360)
     pop(g, k, 320, 180, () => {
-      nine(g, app.assets.img('assets/ui/frame.png'), 150, 60, 340, 240)
+      card(g, 150, 60, 340, 246, {border: C.marble, r: 21, glow: 0.4})
+      wings(g, 320, 80, 39, 27)
       text(g, 'Results', 320, 86, {size: 16, color: C.white, align: 'center'})
       if (pot) text(g, `Battle pot: ${pot.pot} coins`, 320, 102, {size: 10, color: C.peri, align: 'center'})
       mgr.ranking.forEach((id, i) => {
         const pl = this.players.find(p => p.id === id)
         const y = 112 + i * 44
         const win = mgr.winners.includes(id)
-        g.fillStyle = win ? 'rgba(133,133,249,0.25)' : 'rgba(13,13,36,0.4)'
-        g.fillRect(166, y, 308, 38)
+        card(g, 166, y, 308, 38, {r: 14, top: win ? C.peri2 : C.navy, border: win ? C.lilac : C.indigo, shadow: false})
         text(g, win ? 'WIN' : ordinal(i + 1), 184, y + 24, {size: 11, color: win ? C.white : C.peri, align: 'center'})
         const bounce = win ? Math.abs(Math.sin(this.t * 5 + i)) * 4 : 0
         app.sprites.draw(g, id, win ? 3 : 0, 226, y + 36 - bounce, 0.34)
-        text(g, pl.name, 252, y + 18, {size: 11, color: C.white})
+        text(g, pl.name, 252, y + 18, {size: 11, color: C.white, maxWidth: 138})
         text(g, pl.cpu ? 'CPU' : `P${pl.seat + 1}`, 252, y + 31, {size: 9, color: SEAT[pl.seat]})
         const gain = mgr.rewards[id] ?? 0
         const paid = pot ? pot.contributions[id] ?? 0 : 0
@@ -492,7 +554,8 @@ export class MinigameScene {
     g.fillStyle = `rgba(13,13,36,${0.55 * k})`
     g.fillRect(0, 0, 640, 360)
     pop(g, k, 320, 180, () => {
-      nine(g, app.assets.img('assets/ui/frame.png'), 170, 80, 300, 200)
+      card(g, 170, 80, 300, 206, {border: C.marble, r: 21, glow: 0.4})
+      wings(g, 320, 100, 56, 28)
       text(g, r.winner ? 'Duel won!' : 'Duel drawn!', 320, 106, {size: 16, color: C.white, align: 'center'})
       this.order.forEach((id, i) => {
         const pl = this.players.find(p => p.id === id)
@@ -500,7 +563,7 @@ export class MinigameScene {
         const win = r.winner === id
         const bounce = win ? Math.abs(Math.sin(this.t * 5)) * 5 : 0
         app.sprites.draw(g, id, win ? 3 : 0, x, 210 - bounce, 0.6)
-        text(g, pl.name, x, 228, {size: 10, color: C.white, align: 'center'})
+        text(g, pl.name, x, 228, {size: 10, color: C.white, align: 'center', maxWidth: 124})
         text(g, pl.cpu ? 'CPU' : `P${pl.seat + 1}`, x, 241, {size: 9, color: SEAT[pl.seat], align: 'center'})
         const net = !r.winner ? 0 : win ? r.amount : -r.amount
         const show = clamp((this.stageT - 0.4) / 0.25, 0, 1)
@@ -520,10 +583,16 @@ export class MinigameScene {
   }
 }
 
-/** A 14x14 key cap with its glyph (How-to-Play controls row). */
-function keyCap(g, glyph, x, y, face = C.marble) {
-  rect(g, x, y + 2, 14, 14, C.deep)
-  rect(g, x, y, 14, 14, face)
-  strokeRect(g, x, y, 14, 14, C.deep, 1)
-  text(g, glyph, x + 7, y + 11, {size: 9, color: C.ink, align: 'center', shadow: null})
+// An angular crest on the seam, with a quick overshoot before it settles.
+function vsCrest(g, t) {
+  g.save(); g.translate(320, 166)
+  const scale = easeOutBack((t - 0.18) / 0.34)
+  g.scale(scale, scale)
+  halo(g, 0, 0, 94, C.lilac, 0.7)
+  drawRays(g, 0, 0, 105, t, {count: 14, speed: 0.55, alpha: 0.45})
+  polygon(g, [[13, -58], [46, -10], [-13, 58], [-46, 10]], C.marble)
+  polygon(g, [[12, -50], [41, -9], [-12, 50], [-41, 9]], gradient(g, 0, -50, 0, 50, C.peri2, C.deep, C.navy))
+  g.rotate?.(-0.14)
+  text(g, 'VS', 0, 14, {size: 40, weight: 1000, align: 'center', color: C.white, outline: C.deep})
+  g.restore()
 }

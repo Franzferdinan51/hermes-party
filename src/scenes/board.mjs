@@ -4,7 +4,8 @@ import {BoardGame, effectiveType} from '../engine/engine.mjs'
 import {OLYMPUS, BOARD_ART} from '../engine/boards/olympus.mjs'
 import {chooseAction} from '../engine/cpu.mjs'
 import {pickMinigame, KIND_LABEL, MinigameBag} from '../minigames/registry.mjs'
-import {C, SEAT, nine, text, measure, coinIcon, starIcon, diceFace, ordinal} from '../ui/draw.mjs'
+import {C, SEAT, text, measure, coinIcon, starIcon, diceFace, ordinal, card, pill, gradient, halo,
+  polygon, drawRays, drawSparkles, roundRectPath, sweep, wings} from '../ui/draw.mjs'
 import {Speech, Menu, Banner, Float, Anim} from '../ui/widgets.mjs'
 import {Roulette} from '../ui/roulette.mjs'
 import {Camera} from '../ui/camera.mjs'
@@ -23,8 +24,44 @@ export const OVERVIEW = Math.min(640 / BOARD_ART.width, 360 / BOARD_ART.height) 
 const WORLD_W = BOARD_ART.width, WORLD_H = BOARD_ART.height
 export const REWARD_HOLD = 1.6
 export const SPEECH_HOLD = 0.8
-const CARD_W = 140, CARD_H = 42
-const CARD_POS = [[4, 4], [640 - CARD_W - 4, 4], [4, 360 - CARD_H - 4], [640 - CARD_W - 4, 360 - CARD_H - 4]]
+const CARD_W = 126, CARD_H = 39
+const CARD_POS = [7, 140, 374, 507]
+const HUD_Y = 7
+const STAR_X = 43
+
+function ring(g, x, y, radius, color, alpha, width = 2) {
+  if (!g.arc) return
+  g.save()
+  g.globalAlpha *= alpha
+  g.strokeStyle = color; g.lineWidth = width
+  g.beginPath(); g.arc(x, y, radius, 0, Math.PI * 2); g.stroke()
+  g.restore()
+}
+
+// World-space weather belongs behind the tiles, so even white dice and names keep their contrast.
+function atmosphere(g, t) {
+  const sun = 1218
+  g.save(); g.globalCompositeOperation = 'screen'
+  halo(g, sun, 33, 188, '#FFF6D8', 0.65 + 0.12 * Math.sin(t * 0.7))
+  const light = gradient(g, sun, 0, sun - 360, 520, '#FFFBEA94', '#FFF7E132', '#FFF7E100')
+  for (let i = 0; i < 8; i++) {
+    const dx = 100 + i * 129 + 47 * Math.sin(i + t * 0.28)
+    const w = i % 3 === 0 ? 102 : 38
+    polygon(g, [[sun, 31], [sun - dx, 610], [sun - dx - w, 610]], light)
+  }
+  g.restore()
+  // Luminous edges on slow banks of mist, with much softer shadows across the marble.
+  for (let i = 0; i < 8; i++) {
+    const x = (i * 617 + t * (7 + i % 3 * 2)) % (WORLD_W + 480) - 240
+    const y = 55 + i * 88 + 9 * Math.sin(t * 0.32 + i)
+    halo(g, x - 12, y + 22, 195, '#5B76AC', 0.16, 43)
+    halo(g, x, y, 204, C.white, 0.42, 21)
+    halo(g, x - 42, y - 10, 86, C.white, 0.37, 33)
+    halo(g, x + 40, y - 6, 64, C.white, 0.32, 22)
+  }
+  drawSparkles(g, t, {w: WORLD_W, h: WORLD_H}, {count: 125, speed: 6, size: 2, alpha: 0.7})
+}
+
 const PRIZE_LABEL = {'coins-10': '10 Coins', 'coins-20': '20 Coins', star: 'A Star!', 'swap-first': 'Swap with 1st'}
 const PRIZES = ['coins-10', 'coins-20', 'star', 'swap-first']
 const KEYS_SHORT = ['WASD + F', 'Arrows + Enter', 'IJKL + H', 'Numpad + 0']
@@ -121,7 +158,8 @@ export class BoardScene {
 
   *say(body, {seats, speaker, login} = {}) {
     const f = typeof this.follow === 'function' ? this.follow() : this.follow
-    const top = !!f && this.cam.toScreen(f.x, f.y).y > 230
+    const panel = this.orderPanel
+    const top = !(panel?.anim.open) && !!f && this.cam.toScreen(f.x, f.y).y > 230
     yield* this.ui(new Speech(this.app, {text: body, seats: seats ?? [], speaker, login, top}))
     this.lastSpeech = this.t
   }
@@ -129,10 +167,17 @@ export class BoardScene {
   /** Seats allowed to advance a line during `id`'s turn: that player if human, else none (auto). */
   turnSeats(id) { const v = this.v(id); return v && !v.cpu ? [v.seat] : [] }
 
-  *banner(title, opts) { yield* this.ui(new Banner(title, opts)) }
+  *banner(title, opts) {
+    const focus = typeof this.follow === 'function' ? this.follow() : this.follow
+    const y = !focus || this.cam.zoom < 0.7 ? 180 : this.cam.toScreen(focus.x, focus.y).y > 220 ? 122 : 262
+    yield* this.ui(new Banner(title, {y, ...opts}))
+  }
 
-  *choose(title, options, v, cpuIndex = 0) {
+  *choose(title, options, v, cpuIndex = 0, cancel = -1) {
     const m = new Menu(this.app, {title, options, seat: this.seatOf(v), cpuPick: Math.max(0, cpuIndex), color: SEAT[v.seat]})
+    // Only optional choices have a safe Back action. Keep the shared Menu's close animation,
+    // but bypass its affirmative confirm sound when backing out.
+    m.cancel = cancel
     return yield* this.ui(m)
   }
 
@@ -220,7 +265,7 @@ export class BoardScene {
         const cpuAct = v.cpu ? chooseAction(s, this.app.rng) : null
         const opts = [{label: 'Roll the dice'}, ...s.usableItems.map(it => ({label: ITEM_NAME[it] ?? it}))]
         const cpuIdx = cpuAct?.type === 'use-item' ? 1 + s.usableItems.indexOf(cpuAct.item) : 0
-        const idx = yield* this.choose('Use an item?', opts, v, cpuIdx)
+        const idx = yield* this.choose('Use an item?', opts, v, cpuIdx, 0)
         if (idx > 0) { yield* this.play(this.dispatch({type: 'use-item', item: s.usableItems[idx - 1]})); continue }
       }
       yield* this.rollDice(v)
@@ -274,14 +319,14 @@ export class BoardScene {
         yield* this.say(can ? `A Star for 20 coins, ${v.name}? Want it?` : `You need 20 coins for a Star, ${v.name}. Come back richer!`,
           {seats: this.turnSeats(v.id)})
         const opts = [{label: 'Buy a Star', sub: '20', enabled: !!can, icon: (g, x, y) => starIcon(g, this.app.assets, x, y)}, {label: "Don't buy"}]
-        const idx = yield* this.choose('Star', opts, v, cpu?.option === 'buy' ? 0 : 1)
+        const idx = yield* this.choose('Star', opts, v, cpu?.option === 'buy' ? 0 : 1, 1)
         return {type: 'choose', option: idx === 0 ? 'buy' : 'skip'}
       }
       case 'event': {
         const opts = s.options
         if (opts.length === 1) return {type: 'choose', option: opts[0].id}
         const idx = yield* this.choose(s.encounter?.title ?? 'Choose', opts.map(o => ({label: o.label, sub: o.cost ? `${o.cost}` : '', enabled: o.enabled})),
-          v, Math.max(0, opts.findIndex(o => o.id === cpu?.option)))
+          v, Math.max(0, opts.findIndex(o => o.id === cpu?.option)), opts.findIndex(o => o.id === 'decline' && o.enabled))
         return {type: 'choose', option: opts[idx].id}
       }
       case 'friend': {
@@ -398,10 +443,14 @@ export class BoardScene {
     yield* this.loop()
   }
 
-  /** Apply an event to the display state without animation. */
+  /** The displayed balance is authoritative immediately; only the icon and digits bounce. */
   apply(e) {
-    if (e.type === 'coins') this.v(e.player).coins = e.balance
-    if (e.type === 'star') this.v(e.player).stars = e.stars
+    const v = this.v(e.player)
+    if (e.type === 'coins') {
+      v.coins = e.balance; v.coinT = this.t
+      v.coinColor = e.amount > 0 ? C.gold : C.red
+    }
+    if (e.type === 'star') { v.stars = e.stars; v.starT = this.t }
   }
 
   // ---------------- event playback ----------------
@@ -438,10 +487,10 @@ export class BoardScene {
       }
       case 'coins': {
         const v = this.v(e.player)
-        v.coins = e.balance
+        this.apply(e)
         this.floats.push(new Float(`${e.amount > 0 ? '+' : ''}${e.amount}`, v.x, v.y - app.sprites.height(v.id, SCALE) - 8,
-          {color: e.amount > 0 ? C.gold : C.red, icon: 'coin'}))
-        app.audio.sfx(e.amount > 0 ? 'coin_gain' : 'coin_lose')
+          {color: v.coinColor, icon: 'coin'}))
+        app.audio.sfx(e.amount < 0 ? 'coin_lose' : e.amount >= 10 ? 'coin_big' : e.amount === 1 ? 'coin_one' : 'coin_gain')
         this.lastReward = this.t
         this.updateStandings()
         yield 0.45
@@ -453,24 +502,31 @@ export class BoardScene {
         v.jumpT = 0.45
         this.cam.leadTarget = {x: 0, y: 0}
         const kind = e.kind ?? e.base
-        // B4: `?` landing = green flash ring + sfx before the event dialog (never an instant coin change).
-        this.flash = {space: e.space, t: 0, color: kind === 'event' ? C.green : C.white, dur: kind === 'event' ? 0.9 : 0.6}
-        if (kind === 'event') app.audio.sfx('roulette')
-        // B3: zoom in on the character for ?/star/duel/friend reactions (eased back on the next shot).
-        if (['event', 'star', 'duel', 'friend'].includes(kind)) yield* this.shot(this.focusOf(e.player), {zoom: REACT_ZOOM, dur: 0.6})
+        const color = {event: C.green, star: C.gold, duel: C.red, friend: SEAT[3]}[kind]
+        this.flash = {space: e.space, t: 0, color: color ?? C.white, dur: color ? 0.95 : 0.6}
+        if (kind === 'event' || kind === 'friend') app.audio.sfx('bonus')
+        if (kind === 'duel') app.audio.sfx('hit')
+        if (color) yield* this.shot(this.focusOf(e.player), {zoom: REACT_ZOOM, dur: 0.6})
         yield kind === 'event' ? 0.6 : 0.35
+        return
+      }
+      case 'star-offer': {
+        // An offer interrupts the walk before a land event, even when there are steps left.
+        this.cam.leadTarget = {x: 0, y: 0}
+        this.flash = {space: e.space, t: 0, color: C.gold, dur: 1}
+        yield* this.shot(this.focusOf(e.player), {zoom: REACT_ZOOM, dur: 0.6})
         return
       }
       case 'star': {
         const v = this.v(e.player)
         const fromSpace = e.space ? this.spaces.get(e.space) : {x: v.x, y: v.y - 60}
-        const card = CARD_POS[this.order.indexOf(e.player)] ?? CARD_POS[0]
+        const cardX = CARD_POS[this.order.indexOf(e.player)]
         if (e.space) this.starShown = false
-        const s0 = this.cam.toScreen(fromSpace.x, fromSpace.y - 30)
-        this.flyers.push({x0: s0.x, y0: s0.y, x1: card[0] + 46, y1: card[1] + 28, t: 0, dur: 0.8})
+        const s0 = this.cam.toScreen(fromSpace.x + (e.space ? 51 : 0), fromSpace.y - (e.space ? 65 : 30))
+        this.flyers.push({x0: s0.x, y0: s0.y, x1: cardX + STAR_X, y1: this.hudY() + 28, t: 0, dur: 0.8})
         app.audio.jingle('star_get')
         yield 0.8
-        v.stars = e.stars
+        this.apply(e)
         this.lastReward = this.t
         this.updateStandings()
         this.floats.push(new Float('+1', v.x, v.y - 50, {color: C.gold, icon: 'star'}))
@@ -497,6 +553,7 @@ export class BoardScene {
         const v = this.v(e.player)
         this.floats.push(new Float('No Star', v.x, v.y - 44, {color: C.text}))
         yield 0.3
+        yield* this.unzoom()
         return
       }
       case 'item': {
@@ -516,7 +573,7 @@ export class BoardScene {
         v.alpha = 0
         const to = this.spaces.get(e.to)
         v.x = to.x; v.y = to.y; v.space = e.to
-        app.audio.sfx('whoosh')
+        app.audio.sfx('bonus')
         yield* this.shot(this.focusOf(e.player), {zoom: 1, dur: 0.8, max: 4})
         for (let k = 0; k < 1; k += this.dt / 0.3) { v.alpha = k; yield 0 }
         v.alpha = 1
@@ -589,6 +646,11 @@ export class BoardScene {
     this.t += dt
     this.co.update(dt)
     for (const w of this.widgets) {
+      if (w instanceof Menu && w.seat !== null && w.chosen === null && w.anim.v >= 1 &&
+          w.cancel >= 0 && this.app.input.take(w.seat, 'back')) {
+        w.chosen = w.index = w.cancel
+        this.app.audio.sfx('menu_back')
+      }
       const r = w.update(dt)
       if (w instanceof Menu && r !== null && r !== undefined) { w.result = r; w.done = true }
     }
@@ -616,6 +678,7 @@ export class BoardScene {
     const board = app.assets.img(BOARD_ART.image)
     if (board) g.drawImage(board, 0, 0)
     else { g.fillStyle = C.bg; g.fillRect(0, 0, WORLD_W, WORLD_H) }
+    atmosphere(g, this.t)
     this.drawSpaces(g)
     this.drawPlayers(g)
     this.drawBranch(g)
@@ -630,10 +693,9 @@ export class BoardScene {
       starIcon(g, app.assets, x - 8 * s, y - 8 * s, s)
     }
     if (this.prompt) {
-      const w = measure(g, this.prompt, 11) + 20
-      g.fillStyle = 'rgba(0,0,145,0.8)'
-      g.fillRect(320 - w / 2, 292, w, 20)
-      text(g, this.prompt, 320, 306, {size: 11, color: C.white, align: 'center', alpha: 0.75 + 0.25 * Math.sin(this.t * 6)})
+      const w = Math.min(540, measure(g, this.prompt, 12) + 32)
+      pill(g, 320 - w / 2, 317, w, 30, {border: C.marble, pulse: true, t: this.t})
+      text(g, this.prompt, 320, 336, {size: 12, color: C.white, align: 'center', maxWidth: w - 22})
     }
     for (const w of this.widgets) w.draw(g)
   }
@@ -646,29 +708,37 @@ export class BoardScene {
     for (const s of this.spaces.values()) {
       const type = effectiveType(s, this.frenzy)
       const img = app.assets.img(`assets/ui/spaces/${type}.png`)
+      if (type === 'event') {
+        const pulse = 0.5 + 0.5 * Math.sin(3 * this.t + s.x)
+        halo(g, s.x, s.y, 41 + 8 * pulse, '#21F4A6', 0.73 + 0.22 * pulse)
+        ring(g, s.x, s.y, 23 + 3 * pulse, C.green, 0.44 + 0.45 * pulse)
+      }
       if (img) g.drawImage(img, s.x - h, s.y - h, TILE, TILE)
-      if (this.flash?.space === s.id) {
-        const f = this.flash, dur = f.dur ?? 0.6
-        g.save()
-        if (f.color === C.green) {
-          // `?` landing: green glow on the tile plus an expanding ring
-          g.globalAlpha = 0.45 * (1 - f.t / dur)
-          g.fillStyle = C.green
-          g.beginPath(); g.arc(s.x, s.y, h + 2, 0, Math.PI * 2); g.fill()
-        }
-        g.globalAlpha = 1 - f.t / dur
-        g.strokeStyle = f.color ?? C.white; g.lineWidth = 3
-        g.beginPath(); g.arc(s.x, s.y, h + f.t * 40, 0, Math.PI * 2); g.stroke()
-        g.restore()
+    }
+    if (this.flash) {
+      const f = this.flash, s = this.spaces.get(f.space), k = f.t / f.dur
+      ring(g, s.x, s.y, h + 38 * easeOut(k), f.color, 1 - k, 3)
+      if (f.color !== C.white) {
+        halo(g, s.x, s.y, 65, f.color, 0.85 * (1 - k))
+        drawRays(g, s.x, s.y - 22, 108, f.t, {color: f.color, speed: 0.72, alpha: 0.8 * (1 - k)})
+        ring(g, s.x, s.y, h + 38 * k, C.white, 1 - k)
+        drawSparkles(g, f.t, {x: s.x - 55, y: s.y - 95, w: 110, h: 120}, {alpha: 1 - k, speed: 48, size: 2})
       }
     }
     if (this.starSpace && this.starShown) {
       const s = this.spaces.get(this.starSpace)
-      const pop = this.starPop !== undefined ? easeOut(clamp(this.starPop / 0.4, 0, 1)) : 1
-      const bob = Math.round(Math.sin(this.t * 3) * 2)
-      app.sprites.draw(g, 'nous-girl', 0, s.x + 34, s.y + 6, 0.5)
-      const sc = 2 * pop
-      starIcon(g, app.assets, s.x - 8 * sc, s.y - 34 + bob - 8 * sc, sc)
+      const pop = this.starPop !== undefined ? easeOut(this.starPop / 0.4) : 1
+      const bob = Math.sin(this.t * 3) * 3
+      // Leave room for a visitor on the pedestal, including the dice counter on a passing turn.
+      const occupied = [...this.view.values()].some(v => v.space === s.id)
+      const x = s.x + (occupied ? 51 : 0), y = s.y - (occupied ? 65 : 41) + bob
+      g.save(); g.globalCompositeOperation = 'screen'
+      halo(g, x, y, 75, C.gold, 0.88 * pop)
+      drawRays(g, x, y, 97, this.t, {color: C.gold, speed: 0.52, alpha: 0.82 * pop, count: 12})
+      g.restore()
+      drawSparkles(g, this.t, {x: x - 52, y: y - 45, w: 115, h: 91}, {count: 29, speed: 17, size: 2})
+      app.sprites.draw(g, 'nous-girl', 0, s.x + (occupied ? 51 : 34), s.y + 6 + bob * 0.4, 0.5, {outline: C.marble, outlineW: 1})
+      starIcon(g, app.assets, x - 16 * pop, y - 16 * pop, 2 * pop)
     }
   }
 
@@ -695,7 +765,8 @@ export class BoardScene {
       g.globalAlpha = 0.85 * v.alpha
       g.strokeStyle = SEAT[v.seat]
       g.lineWidth = v.id === this.active ? 2 : 1
-      g.beginPath(); g.ellipse(x, y + 1, 16, 6, 0, 0, Math.PI * 2); g.stroke()
+      halo(g, x, y + 2, 28, C.deep, 0.72, 8)
+      if (g.ellipse) { g.beginPath(); g.ellipse(x, y + 1, 16, 6, 0, 0, Math.PI * 2); g.stroke() }
       g.restore()
       let frame = 0
       if (v.jumpT > 0) frame = 3
@@ -722,16 +793,31 @@ export class BoardScene {
 
   drawDice(g, v, x, y) {
     const d = v.dice
-    const n = d.faces.length
-    for (let i = 0; i < n; i += 1) {
-      const bx = x - (n * 30) / 2 + i * 30 + 1
-      const hit = !d.spin && d.shown
-      const pop = hit ? easeOut(clamp((this.t - d.hitT) / 0.2, 0, 1)) : 1
-      const bob = d.spin ? Math.round(Math.sin(d.t * 8 + i) * 2) : -Math.round(Math.sin(pop * Math.PI) * 6)
+    const n = d.faces.length, accent = SEAT[v.seat]
+    const hit = !d.spin && d.shown
+    const age = hit ? this.t - d.hitT : 0
+    const burst = clamp(age / 0.38, 0, 1)
+    const topEdge = this.cam.y - 180 / this.cam.zoom
+    const cy = Math.max(topEdge + 25, y - 18)
+    g.save(); g.globalCompositeOperation = 'screen'
+    halo(g, x, cy, 48 + n * 9, C.white, 0.9, 45)
+    if (hit) {
+      drawRays(g, x, cy, 91, age, {color: C.white, alpha: 1 - burst, speed: 1.3})
+    } else {
+      drawRays(g, x, cy, 60 + n * 8, d.t, {color: accent, alpha: 0.88, count: 10, speed: 1.6})
+      drawSparkles(g, d.t, {x: x - 40, y: cy - 36, w: 80, h: 72}, {count: 18, speed: 30, size: 2})
+    }
+    g.restore()
+    if (hit) {
+      ring(g, x, cy, 13 + easeOut(burst) * (28 + n * 9), accent, 1 - burst, 5)
+      ring(g, x, cy, 10 + easeOut(burst) * (28 + n * 9), C.white, 1 - burst, 3)
+    }
+    for (let i = 0; i < n; i++) {
+      const dx = x + (i - (n - 1) / 2) * 33
+      const bob = hit ? -Math.sin(easeOut(age / 0.26) * Math.PI) * 6 : Math.sin(d.t * 8 + i) * 2
       const face = hit ? d.shown[i] : 1 + (Math.floor(d.t * 18 + i * 3) % 10)
-      g.fillStyle = C.deep
-      g.fillRect(bx - 1, y - 31 + bob, 30, 30)
-      diceFace(g, this.app.assets, face, bx, y - 30 + bob, 28)
+      card(g, dx - 15, cy - 15 + bob, 30, 30, {r: 7, border: hit ? C.white : accent, glow: 0.6})
+      diceFace(g, this.app.assets, face, dx - 14, cy - 14 + bob, 28)
     }
   }
 
@@ -750,7 +836,7 @@ export class BoardScene {
       const s = sel ? 9 : 7
       g.save()
       g.translate(ax, ay)
-      g.rotate(Math.atan2(uy, ux))
+      g.rotate?.(Math.atan2(uy, ux))
       g.fillStyle = !o.enabled ? C.dim : sel ? C.white : C.peri
       g.strokeStyle = C.deep; g.lineWidth = 2
       g.beginPath(); g.moveTo(s, 0); g.lineTo(-s, -s); g.lineTo(-s / 2, 0); g.lineTo(-s, s); g.closePath()
@@ -758,59 +844,88 @@ export class BoardScene {
       g.restore()
       if (sel) {
         const label = `${o.label}${o.cost ? ` · ${o.cost} coins` : ''}`
-        const w = measure(g, label, 10) + 12
-        const lx = from.x + ux * 60, ly = from.y - 14 + uy * 52
-        g.fillStyle = C.navy; g.fillRect(lx - w / 2, ly - 10, w, 16)
-        text(g, label, lx, ly + 2, {size: 10, color: o.enabled ? C.white : C.dim, align: 'center'})
+        const w = measure(g, label, 11) + 22
+        const lx = from.x + ux * 80, ly = from.y - 14 + uy * 52
+        pill(g, lx - w / 2, ly - 12, w, 21, {color: C.lilac, pulse: true, t: this.t})
+        text(g, label, lx, ly + 3, {size: 11, color: o.enabled ? C.white : C.dim, align: 'center'})
       }
     })
   }
 
-  drawHUD(g) {
-    const app = this.app
-    const frame = app.assets.img('assets/ui/frame.png')
-    const rows = app.hp.standings ?? []
-    const speech = this.widgets.find(w => w instanceof Speech)
+  // The camera clamps at the north rim: the active player's dice need the top edge there.
+  hudY() {
+    const focus = typeof this.follow === 'function' ? this.follow() : this.follow
+    if (!focus || this.cam.toScreen(focus.x, focus.y).y >= 142) return HUD_Y
+    return this.widgets.some(w => w instanceof Speech && !w.top) ? 211 : this.prompt ? 252 : 311
+  }
+
+  // The overview leaves just a narrow strip of sky. Fold the ribbons into one-line medals
+  // so the sun, the outer path and all four scores stay visible at once.
+  drawOverviewHUD(g) {
+    const {app, t} = this
     this.order.forEach((id, i) => {
-      const v = this.v(id)
-      const [x, y] = CARD_POS[i]
+      const v = this.v(id), x = [76, 171, 381, 476][i]
+      pill(g, x, 5, 88, 23, {border: SEAT[v.seat], lineWidth: 1.5})
+      app.sprites.head(g, id, x + 4, 8, 17)
+      starIcon(g, app.assets, x + 23, 10, 0.8)
+      text(g, String(v.stars), x + 36, 20, {size: 11, mono: true, color: C.white, maxWidth: 13})
+      coinIcon(g, app.assets, x + 50, 10)
+      text(g, String(v.coins), x + 63, 20, {size: 11, mono: true, color: C.white, maxWidth: 20})
+    })
+    pill(g, 268, 5, 104, 23, {border: this.frenzy ? C.red : C.marble, pulse: this.frenzy, t})
+    text(g, this.frenzy ? `FRENZY · ${this.round}/${this.rounds}` : `TURN ${this.round}/${this.rounds}`, 320, 20,
+      {size: 11, align: 'center', color: C.white})
+  }
+
+  drawHUD(g) {
+    if (this.cam.zoom < 0.7) return this.drawOverviewHUD(g)
+    const {app, t} = this, y = this.hudY()
+    const pulse = 0.5 + 0.5 * Math.sin(5 * t)
+    this.order.forEach((id, i) => {
+      const v = this.v(id), active = id === this.active, accent = SEAT[v.seat]
+      const x = CARD_POS[i]
+      const rank = app.hp.standings?.find(r => r.id === id)?.rank ?? 1
       g.save()
-      if (speech && (speech.top ? i < 2 : i >= 2)) g.globalAlpha = 0.3
-      const base = g.globalAlpha
-      nine(g, frame, x, y, CARD_W, CARD_H)
-      if (id === this.active) {
-        g.strokeStyle = SEAT[v.seat]
-        g.globalAlpha = base * (0.6 + 0.4 * Math.sin(this.t * 6))
-        g.lineWidth = 2
-        g.strokeRect(x + 1, y + 1, CARD_W - 2, CARD_H - 2)
-        g.globalAlpha = base
+      g.translate(x + CARD_W / 2, y + CARD_H / 2)
+      const s = active ? 1.04 : 1
+      g.scale(s, s); g.translate(-CARD_W / 2, -CARD_H / 2)
+      card(g, 0, 0, CARD_W, CARD_H, {r: 14, border: accent, top: active ? C.peri2 : C.indigo,
+        glow: active ? 0.4 + 0.6 * pulse : 0, lineWidth: active ? 2 : 1})
+      if (active && g.clip) {
+        g.save(); roundRectPath(g, 0, 0, CARD_W, CARD_H, 14); g.clip()
+        sweep(g, 0, 0, CARD_W, CARD_H, t, 2.8); g.restore()
       }
-      g.fillStyle = SEAT[v.seat]
-      g.fillRect(x + 5, y + 5, 30, 32)
-      g.fillStyle = C.deep
-      g.fillRect(x + 6, y + 6, 28, 30)
-      app.sprites.head(g, id, x + 6, y + 7, 28)
-      const rank = rows.find(r => r.id === id)?.rank ?? i + 1
-      text(g, v.name.length > 12 ? `${v.name.slice(0, 11)}…` : v.name, x + 40, y + 15, {size: 9, color: C.white})
-      text(g, ordinal(rank), x + CARD_W - 7, y + 15, {size: 9, color: rank === 1 ? C.white : C.peri, align: 'right'})
-      starIcon(g, app.assets, x + 39, y + 20)
-      text(g, String(v.stars), x + 57, y + 33, {size: 11, color: C.white, mono: true})
-      coinIcon(g, app.assets, x + 78, y + 22)
-      text(g, String(v.coins), x + 93, y + 33, {size: 11, color: C.white, mono: true})
-      v.items.slice(0, 3).forEach((it, k) => {
-        g.fillStyle = it === 'golden-pipe' ? C.green : C.peri
-        g.fillRect(x + CARD_W - 9 - k * 6, y + 25, 4, 9)
+      polygon(g, [[10, 0], [32, 0], [30, 42], [20, 37], [10, 42]], accent)
+      pill(g, 2, 3, 33, 33, {fill: C.navy, border: accent, lineWidth: 2})
+      g.save(); roundRectPath(g, 4, 5, 29, 29, 15); g.clip?.()
+      app.sprites.head(g, id, 4, 5, 29); g.restore()
+      pill(g, 95, 3, 26, 14, {fill: accent, border: accent})
+      text(g, ordinal(rank), 108, 14, {size: 10, color: C.deep, shadow: null, align: 'center'})
+      let name = v.name
+      if (measure(g, name, 10) > 55) {
+        while (name && measure(g, `${name}…`, 10) > 55) name = name.slice(0, -1)
+        name += '…'
+      }
+      text(g, name, 38, 14, {size: 10, color: C.white, maxWidth: 55})
+      const bounce = age => age >= 0.44 ? 0 : Math.sin(Math.PI * age / 0.44) * 3
+      const sy = bounce(t - (v.starT ?? -1)), cy = bounce(t - (v.coinT ?? -1))
+      starIcon(g, app.assets, STAR_X - 7, 21 - sy, 0.88)
+      text(g, String(v.stars), 51, 32 - sy, {size: 12, mono: true, color: sy ? C.gold : C.white, maxWidth: 16})
+      coinIcon(g, app.assets, 70, 22 - cy)
+      text(g, String(v.coins), 84, 32 - cy, {size: 12, mono: true, color: cy ? v.coinColor : C.white, maxWidth: 23})
+      v.items.slice(0, 3).forEach((it, j) => {
+        const ix = 110 + j * 5
+        polygon(g, [[ix, 23], [ix + 2, 28], [ix, 33], [ix - 2, 28]], it === 'golden-pipe' ? C.green : C.lilac)
       })
       g.restore()
     })
     const label = this.game ? `TURN ${this.round}/${this.rounds}` : 'ORDER ROLL'
-    const w = 108
-    g.fillStyle = C.navy
-    g.fillRect(320 - w / 2, 4, w, 22)
-    g.fillStyle = this.frenzy ? C.red : C.peri
-    g.fillRect(320 - w / 2, 24, w, 2)
-    text(g, label, 320, 20, {size: 13, color: C.white, align: 'center', mono: true})
-    if (this.frenzy) text(g, 'FRENZY x2', 320, 38, {size: 9, color: C.red, align: 'center'})
+    const h = this.frenzy ? 39 : 28
+    const cy = y + 19
+    pill(g, 275, cy - h / 2, 90, h, {color: this.frenzy ? C.red : C.marble, pulse: this.frenzy, t,
+      top: this.frenzy ? '#932F55' : C.indigo, lineWidth: 1.5, shadow: true})
+    text(g, label, 320, cy + (this.frenzy ? -2 : 4), {size: 12, color: C.white, align: 'center', maxWidth: 79})
+    if (this.frenzy) text(g, 'FRENZY ×2', 320, cy + 12, {size: 10, color: '#FFC3CA', align: 'center'})
   }
 
   drawOrderPanel(g) {
@@ -821,7 +936,8 @@ export class BoardScene {
     const x = 320 - w / 2, y = 64 - (1 - k) * 20
     g.save()
     g.globalAlpha = k
-    nine(g, this.app.assets.img('assets/ui/frame.png'), x, y, w, h)
+    card(g, x, y, w, h, {r: 18, border: C.marble, glow: 0.4})
+    wings(g, 320, y + 16, 40, 28)
     text(g, 'Turn order', 320, y + 20, {size: 12, color: C.white, align: 'center'})
     p.rows.forEach((r, i) => {
       const v = this.v(r.id)
