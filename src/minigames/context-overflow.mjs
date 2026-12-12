@@ -1,13 +1,67 @@
 // The simulation is a circle. Apply foreshortening only at the camera.
-import { makeJuice } from './lib-a/common.mjs';
+import { makeJuice, seatOf } from './lib-a/common.mjs';
+import { Camera } from '../ui/camera.mjs';
 import { seatColor } from './lib-fx/juice.mjs';
-import { gradient, polygon, halo } from '../ui/draw.mjs';
+import { gradient, polygon, halo, pill } from '../ui/draw.mjs';
 import { arena, actor, run, stick, unit, contacts, knock, drawTeam, dist, oval, line, star, label, TAU } from './token-rush.mjs';
 
 const C = { x: 320, y: 207 }, DEPTH = 0.49;
 const RADII = [234, 196, 156, 114, 67];
 const project = y => C.y + (y - C.y) * DEPTH;
 const PLAY = 26;
+
+// 배경은 화면 전체에 따로 그린다. 보드와 달리 경기장 가장자리에서도 인물을 중앙에 둘 수 있다.
+class ArenaCamera extends Camera {
+  clampToWorld() {}
+}
+
+// 좌석마다 독립적인 추적점을 둔다. 원시 경과 시간으로 보간해 충돌 정지 뒤에도 전환 속도를 유지한다.
+export function actionCamera(roster, position, { go = 0.38, alive = s => !s.out } = {}) {
+  const views = new Map();
+  return (viewer, time, zoom) => {
+    if (!viewer || time <= go) return null;
+    let view = views.get(viewer);
+    if (!view) {
+      const camera = new ArenaCamera({ x: 320, y: 180 });
+      view = { camera, lastDraw: go };
+      views.set(viewer, view);
+    }
+    const focus = alive(viewer) ? viewer : roster.find(alive) ?? viewer;
+    const point = position(focus);
+    const dt = time - view.lastDraw;
+    view.lastDraw = time;
+    const changed = view.focus !== focus;
+    if (changed) {
+      view.focus = focus;
+      view.aim = point;
+    } else {
+      // 대시나 충돌로 한 틱에 밀려난 거리만큼 화면이 튀지 않도록 한다.
+      const k = 1 - Math.exp(-dt * 16);
+      view.aim.x += (point.x - view.aim.x) * k;
+      view.aim.y += (point.y - view.aim.y) * k;
+    }
+    if (changed || view.zoom !== zoom) {
+      view.camera.go(view.aim, { zoom, dur: 0.55 });
+      view.zoom = zoom;
+    }
+    view.camera.update(dt);
+    return view;
+  };
+}
+
+export function watching(g, viewer, view, x = 487, y = 14) {
+  if (!view || viewer === view.focus) return;
+  const p = view.focus.p;
+  pill(g, x - 43, y - 10, 86, 20, { border: seatColor(p), lineWidth: 1.5 });
+  label(g, `Watching P${seatOf(p) + 1}`, x, y + 1, 12, '#FFE7A0', null);
+}
+
+// arena는 개인 시점의 입자를 월드 안에서 그린다. drawOverlay가 다시 더하는 흔들림만 뺀다.
+export function personalOverlay(g, fx) {
+  const { x, y } = fx.offset;
+  g.translate(-x, -y);
+  fx.drawOverlay(g);
+}
 
 export function eliminate(s, time, fx, y = s.y) {
   s.out = true; s.fell = time; s.fallStart = fx.t; s.dash = 0;
@@ -103,8 +157,10 @@ export default {
       }
       return { ...s.aim, a: t <= s.hold, charging: t <= s.hold };
     }
+    const follow = actionCamera(team, s => ({ x: s.x, y: project(s.y) - 22 }));
+    let view;
     return arena(ctx, fx, PLAY, {
-      title: 'Bumper Island', hint: 'A to ram rivals off the island • Hold to charge', layout: [320, 167],
+      roster: team, title: 'Bumper Island', hint: 'A to ram rivals off the island • Hold to charge', layout: [320, 167],
       step(h, humans, flow) {
         const t = flow.st.playT;
         if (t >= endAt) { flow.finish(); return; }
@@ -127,9 +183,22 @@ export default {
         if (team.filter(s => !s.out).length <= 1 && team.length > 1) endAt = t + 0.72;
       },
       result: () => survival(team, s => -dist(s, C)),
-      hud(g, t) { label(g, `${team.filter(s => !s.out).length} standing`, 571, 15, 12); },
-      draw(g, t) {
+      hud(g, t, flow, viewer) {
+        label(g, `${team.filter(s => !s.out).length} standing`, 571, 15, 12);
+        watching(g, viewer, view);
+      },
+      draw(g, t, flow, viewer) {
         clouds(g, fx.t);
+        view = follow(viewer, flow.st.rawPlayT + flow.st.slowT, 1.38);
+        if (view) {
+          // 충돌 정지 중에는 같은 반동을 다시 발동하지 않는다.
+          const recoil = Math.hypot(view.focus.vx, view.focus.vy);
+          if (recoil > (view.recoil ?? 0) && !view.camera.punch) {
+            view.camera.punchZoom(view.focus.stun ? 0.09 : 0.045, 0.5);
+          }
+          view.recoil = recoil;
+          view.camera.apply(g);
+        }
         island(g, t, radius, t % 6 > 4.9 && stage < 4, RADII[stage + 1], RADII[stage - 1], stage && RADII[stage - 1] ? t % 6 : 1);
         const live = [];
         for (const s of team) {
@@ -158,6 +227,7 @@ export default {
           a.x += amount; b.x -= amount;
         }
         drawTeam(g, fx, live, t);
+        if (viewer) personalOverlay(g, fx);
       },
     });
   },

@@ -1,5 +1,6 @@
 // Laser Spin Arena. Simulate on a circular floor, then foreshorten only the ground plane.
-import { makeJuice, makeJuiceFlow, drawJuiceFlow, JUICE, clamp } from './lib-b/common.mjs';
+import { makeJuice, makeJuiceFlow, drawJuiceFlow, JUICE, clamp, seatOf } from './lib-b/common.mjs';
+import { actionCamera, watching } from './context-overflow.mjs';
 import { seatColor } from './lib-fx/juice.mjs';
 import { drawBg, shadow, tagSlots } from './lib-fx/olympus.mjs';
 import { label, drawBackdrop } from './lib-new-duel/common.mjs';
@@ -137,6 +138,10 @@ export default {
       flow.finish({ ranking, winners: [ranking[0]] }, ranked.map((s, i) => `${ordinal(i + 1)} ${label(s.p)}`).join('    '));
     }
 
+    // 점프 높이가 아닌 투영된 발밑을 추적해 레이저와 착지 지점을 안정적으로 보여 준다.
+    const follow = actionCamera(players, s => ({ x: CX + s.x, y: CY + s.y * DEPTH - SIZE / 2 }),
+      { go: 0.6, alive: s => s.outAt == null });
+
     function drawPlayers(g) {
       const bodies = players.filter(s => s.outAt == null || fx.t - s.koStart < 0.55).map(s => ({
         s, x: CX + s.x, base: CY + DEPTH * s.y, y: CY + DEPTH * s.y - height(s), h: SIZE,
@@ -167,6 +172,10 @@ export default {
         g.imageSmoothingEnabled = false;
         if (!drawBg(g, ctx.bg, 0.21)) drawBackdrop(g, 640, 360);
         if (flow.carding) { fx.drawFinishCard(g, flow.result, ctx.players, flow.banner); return; }
+        const seat = ctx.viewerSeat;
+        const viewer = seat == null ? null : players.find(s => seatOf(s.p) === seat);
+        const view = follow(viewer, flow.rawPlayT + flow.endT, 1.38);
+        if (view) { g.save(); view.camera.apply(g); }
         fx.beginWorld(g);
         marble(g, fx.t);
         if (warning === 'double') beam(g, angle + Math.PI, direction, t, true);
@@ -175,7 +184,9 @@ export default {
         drawPlayers(g);
         fx.endWorld(g);
         fx.drawOverlay(g);
+        if (view) g.restore();
         if (flow.playing) {
+          watching(g, viewer, view, 320, 19);
           fx.drawTimer(g, 564, 334, flow.clockLeft);
           pill(g, 10, 6, 90, 25, { border: '#89E7FF' });
           keyCap(g, 'A', 16, 10, '#8FEAFF');

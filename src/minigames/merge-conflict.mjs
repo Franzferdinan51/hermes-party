@@ -3,7 +3,7 @@ import { seatColor } from './lib-fx/juice.mjs';
 import { gradient, halo, polygon } from '../ui/draw.mjs';
 import { actor, arena, bomb, clamp, contacts, dist, drawTeam, label, line, openSlot,
   oval, run, star, stick, TAU, unit } from './token-rush.mjs';
-import { eliminate, fall, survival } from './context-overflow.mjs';
+import { actionCamera, watching, personalOverlay, eliminate, fall, survival } from './context-overflow.mjs';
 
 const PLAY = 23, PILLARS = [{ x: 191, y: 181 }, { x: 449, y: 181 }, { x: 191, y: 283 }, { x: 449, y: 283 }];
 const START = [[93, 222], [547, 222], [318, 163], [318, 314]];
@@ -33,6 +33,35 @@ function board(g) {
     line(g, '#F6CB9C50', 2, 320 + 42 * Math.cos(a), 235 + 19 * Math.sin(a), 320 + 214 * Math.cos(a), 235 + 94 * Math.sin(a));
   }
   for (const p of PILLARS) pillar(g, p.x, p.y);
+}
+
+// 화면 가장자리만 밝힌다. 남은 시간이 짧을수록 금빛 테두리가 더 자주 뛴다.
+function fusePulse(g, remaining) {
+  const beat = (1 + Math.cos(TAU * remaining * (remaining < 2 ? 3 : 2))) / 2;
+  g.save();
+  g.globalAlpha *= 0.55 + beat * 0.45;
+  const edge = (x, y, dx, dy, w, h) => {
+    const glow = gradient(g, x, y, x + dx, y + dy, '#FF301A', '#FF361C66', '#FF361C00');
+    polygon(g, [[x, y], [x+w, y], [x+w, y+h], [x, y+h]], glow);
+  };
+  edge(0, 28, 24, 0, 24, 332); edge(640, 28, -24, 0, -24, 332);
+  edge(0, 28, 0, 24, 640, 24); edge(0, 360, 0, -24, 640, -24);
+  line(g, '#FFE46A', 2 + 3 * beat, 3, 31, 637, 31, 637, 357, 3, 357, 3, 31);
+  g.restore();
+}
+
+function carrierArrow(g, camera, focus, carrier) {
+  const from = camera.toScreen(focus.x, focus.y - 21);
+  const to = camera.toScreen(carrier.x, carrier.y - 21);
+  const dx = to.x - from.x, dy = to.y - from.y;
+  // 보유자가 보일 때도 방향을 알 수 있도록, 내 캐릭터 근처에 나침반처럼 붙인다.
+  const dir = unit(dx, dy);
+  const x = clamp(from.x + dir.x * 53, 21, 619), y = clamp(from.y + dir.y * 53, 49, 339);
+  g.save(); g.translate(Math.round(x), Math.round(y)); g.rotate(Math.atan2(dy, dx));
+  polygon(g, [[17, 0], [-11, -12], [-7, 0], [-11, 12]], '#32172A');
+  polygon(g, [[13, 0], [-8, -9], [-4, 0], [-8, 9]], '#FFEA79');
+  polygon(g, [[8, 0], [-5, -5], [-2, 0], [-5, 5]], '#E92729');
+  g.restore();
 }
 
 export default {
@@ -78,8 +107,10 @@ export default {
       }
       return { ...aim, a: !s.cool && (chase ? d < 103 && t > lock : dist(s, carrier) < 74 && rng() < 0.11) };
     }
+    const follow = actionCamera(team, s => ({ x: s.x, y: s.y - 42 }));
+    let view;
     return arena(ctx, fx, PLAY, {
-      title: 'Hot Potato Bomb', hint: 'Press the shown A button to dash and pass the bomb!', layout: [249, 212],
+      roster: team, title: 'Hot Potato Bomb', hint: 'Press the shown A button to dash and pass the bomb!', layout: [249, 212],
       step(h, humans, flow) {
         const t = flow.st.playT;
         if (team.length === 1) { flow.finish(); return; }
@@ -120,10 +151,18 @@ export default {
         }
       },
       result: () => survival(team, s => s === carrier ? 0 : 1),
-      hud(g, t) {
-        if (carrier) label(g, `${Math.max(0, expiry - t).toFixed(1)} s`, 575, 15, 15, expiry - t < 2 ? '#FF8870' : '#FFED89');
+      hud(g, t, flow, viewer) {
+        watching(g, viewer, view);
+        if (!carrier) return;
+        if (view && flow.playing) {
+          if (viewer === carrier) fusePulse(g, expiry - t);
+          else if (view.focus !== carrier) carrierArrow(g, view.camera, view.focus, carrier);
+        }
+        label(g, `${Math.max(0, expiry - t).toFixed(1)} s`, 575, 15, 15, expiry - t < 2 ? '#FF8870' : '#FFED89');
       },
-      draw(g, t) {
+      draw(g, t, flow, viewer) {
+        view = follow(viewer, flow.st.rawPlayT + flow.st.slowT, viewer === carrier ? 1.50 : 1.40);
+        if (view) view.camera.apply(g);
         board(g);
         for (const s of team) {
           if (s.out) fall(g, fx, s);
@@ -134,7 +173,11 @@ export default {
           if (carrier) {
             const remaining = expiry - t, hot = remaining < 1.8;
             const color = hot ? (Math.sin(35 * t) > 0 ? '#FFF4C5' : '#FF4023') : remaining < 3.6 ? '#FF892B' : '#FFEA46';
-            const spot = openSlot(carrier.x, carrier.y - 87, 29, 36, blocks);
+            // 화면 밖 보유자는 방향만 표시하고, 화면 안에서는 폭탄과 HUD가 겹치지 않게 한다.
+            const target = view?.camera.toScreen(carrier.x, carrier.y - 21);
+            if (target && (target.x < 0 || target.x > 640 || target.y < 32 || target.y > 360)) return;
+            const floor = view ? view.camera.y - (180 - 32) / view.camera.zoom : 30;
+            const spot = openSlot(carrier.x, carrier.y - 87, 29, 36, blocks, floor);
             if (!spot) return;
             const [x, y] = spot;
             halo(g, x, y, 41, '#FF721F', 0.88);
@@ -155,6 +198,7 @@ export default {
             label(g, 'BOOM!', x, y, 21, '#FFF8D7', '#6A1326'); g.restore();
           }
         });
+        if (viewer) personalOverlay(g, fx);
       },
     });
   },

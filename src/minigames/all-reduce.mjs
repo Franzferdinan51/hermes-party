@@ -1,6 +1,7 @@
 import { clamp, splitPairs, drawBg, drawActor, makeJuice, makeJuiceFlow, drawJuiceFlow,
   shadow, text, seatOf, tagColor } from './lib-b/common.mjs';
 import { gradient, halo, polygon, pill, card, roundRectPath } from '../ui/draw.mjs';
+import { actionCamera } from './context-overflow.mjs';
 
 const PLAY = 21, COLS = 8, ROWS = 6, W = 63, H = 44, X = 68, Y = 78;
 const paint = ['#187BFF','#FF384F'], shine = ['#83DBFF','#FFA07B'], ink = ['#1546AC','#AB1742'];
@@ -75,6 +76,34 @@ function brush(g,r,x,y) {
   polygon(g,[[3,-4],[10,0],[5,10],[-4,5]],'#E7F4FF');
   polygon(g,[[-5,4],[5,9],[2,17],[-14,18]],ink[r.side]);
   disc(g,-5,13,6,paint[r.side]); disc(g,-6,10,2,shine[r.side]); g.restore();
+}
+
+// 화면 밖 인물은 팀색 화살표와 실제 좌석 번호로 표시한다. 같은 변에 몰린 표식은 겹치지 않게 쌓는다.
+function edgeArrows(g, camera, viewer, players, layout) {
+  const used = [];
+  for (const r of players) {
+    if (r === viewer) continue;
+    const { x, y } = camera.toScreen(layout.get(r), r.y - 14);
+    if (x >= 0 && x <= 640 && y >= 32 && y <= 360) continue;
+    const dx = x - 320, dy = y - 196;
+    const k = Math.min(288 / Math.abs(dx), 132 / Math.abs(dy));
+    let u = Math.round(320 + k * dx), v = Math.round(196 + k * dy);
+    const side = u === 32 || u === 608;
+    if (u < 116 && v < 85) v = 85; // 타이머 아래
+    const du = u > 320 ? -44 : 44, dv = v > 196 ? -38 : 38;
+    while (used.some(p => Math.abs(p.x-u) < 43 && Math.abs(p.y-v) < 37)) {
+      if (side) v += dv;
+      else u += du;
+    }
+    used.push({ x:u, y:v });
+    const color = shine[r.side];
+    g.save(); g.translate(u, v); g.rotate(Math.atan2(dy, dx));
+    polygon(g, [[24, 0], [8, -11], [8, 11]], '#131434');
+    polygon(g, [[21, 0], [10, -8], [10, 8]], color);
+    g.restore();
+    pill(g, u-13, v-10, 26, 20, {top:ink[r.side], bottom:'#101337', border:color, lineWidth:2});
+    text(g, `P${seatOf(r.p)+1}`, u, v+1, {size:12, color:'#FFFFFF', shadow:false});
+  }
 }
 
 function score(g,percent) {
@@ -171,10 +200,15 @@ export default {
           `Blue ${blue}  •  Red ${red}${blue===red?'   Tie-break!':''}`);
       }
     }
+    const follow = actionCamera(players, r => ({x:r.x, y:r.y-14}), {go:0.6});
     function draw(g) {
       const t=Math.max(0,flow.sinceGo);
       drawBg(g,ctx,640,360,()=>disc(g,320,180,390,'#78B6DB'));
       if(!flow.carding) {
+        const seat = ctx.viewerSeat;
+        const viewer = seat == null ? null : players.find(r => seatOf(r.p) === seat);
+        const view = follow(viewer, flow.rawPlayT + flow.endT, 1.42);
+        if (view) { g.save(); view.camera.apply(g); }
         fx.beginWorld(g); paving(g,tiles,t);
         const sorted=[...players].sort((a,b)=>a.y-b.y);
         const layout=separate(sorted,X+17,X+COLS*W-17);
@@ -185,11 +219,18 @@ export default {
           pill(g,x-22,y-4,44,10,{border:'#FFF2C7',fill:c});
           drawActor(g,fx,r.p,x,y,{h:40,t,moving:r.moving && r.stun<=0,flip:r.dx<0,air:r.dash>0,stars:r.stun>0});
           brush(g,r,x,y);
-          const u=x, v=y-(r.stun>0?55:44); badge(g,r.p,u,v-6);
+          const u=x, v=y-(r.stun>0?55:44);
+          if (view) {
+            const tag = view.camera.toScreen(u, v-6);
+            if (tag.x < 18 || tag.x > 622 || tag.y < 43 || tag.y > 349 || view.camera.toScreen(x, y-20).y > 360) continue;
+          }
+          badge(g,r.p,u,v-6);
           if (r.rest<=0) disc(g,u+10,v-11,2.5,'#95FFCB');
         }
         fx.endWorld(g); fx.drawOverlay(g);
+        if (view) g.restore();
         if(flow.phase!=='slow') {
+          if (view) edgeArrows(g, view.camera, viewer, players, layout);
           const [blue,red]=counts(); score(g,Math.round(100*blue/(blue+red)));
           fx.drawTimer(g,65,47,flow.clockLeft);
         }
