@@ -1,281 +1,242 @@
-// N5 Gradient Descent — duel (qa/fun/plan.md section 6). Each player's sprite slides down a loss curve, speeding up.
-// HOLD A = brake. Stop as close as possible to the MINIMUM line without crossing it into the OVERFIT pit (crossing =
-// no score for that run, tumble). Best of 3 runs (first to 2 run wins); run 3 has fog over the last 30% of the curve.
-//
-// Duel = 2 players, one lane each. 3-4 players get 3-4 lanes with the same rules (first to 2 run wins).
-// Skill only: the run winner is the smallest gap to the line; no random rule. ctx.rng picks the three line positions
-// (shared by every lane, so fair) and the CPU brake plans (4-14 px short, 15% too late).
-// Result: rank by run wins, then the sum of run scores (100 - gap px, 0 for a bust). Players equal on both are ALL in
-// `winners` (a tie; the board maps winners.length !== 1 to duel winner null).
-//
-// Timing: rules run on RAW dt in fixed steps (hit-stop / slow-mo never change the result); juice is cosmetic.
-import { createJuice, JUICE, seatColor } from './lib-fx/juice.mjs';
-import {
-  PAL, STEP, COUNT_SEC, makeTicker, keys, rect, text, panel, headTag, drawBackdrop, drawBg, drawCountdown, label, clamp, shadow,
-} from './lib-new-duel/common.mjs';
+// Quick-Draw Duel: only a fresh press AFTER a displayed bolt is a valid draw.
+import { makeJuice, makeJuiceFlow, JUICE, clamp, STEP } from './lib-b/common.mjs';
+import { countdown, drawBg, shadow } from './lib-fx/olympus.mjs';
+import { drawBackdrop, resultByScore, seatColor, label } from './lib-new-duel/common.mjs';
+import { C, drawRays, gradient, halo, keyCap, pill, polygon, text, wings } from '../ui/draw.mjs';
 
-export const GD = Object.freeze({
-  runs: 3, toWin: 2, x0: 64, xEnd: 600, lineMin: 440, lineMax: 520,
-  v0: 40, accel: 160, brake: 420, intro: 0.9, slideMax: 3.2, revealGap: 0.35, revealTail: 0.7,
-  fogFrom: 0.7, fogIn: 0.6, perfect: 3, maxScore: 100,
-  cpuShort: Object.freeze([4, 14]), cpuLate: 0.15, cpuLateExtra: Object.freeze([12, 40]),
-});
-const TOP = 48;
-const fogX = GD.x0 + GD.fogFrom * (GD.xEnd - GD.x0);
+const center = { align: 'center', base: 'middle', weight: 900 };
+const GOLD = '#FFD457', LIGHT = '#FFF7B9', BASE = 267, TAU = Math.PI * 2;
+const REVEAL = 1.3, TIMEOUT = 1.65;
+const seconds = t => `${t.toFixed(2)}s!`;
 
 export default {
-  id: 'gradient-descent',
-  title: 'Gradient Descent',
-  kind: 'duel',
-  rules: 'HOLD A to brake. Stop closest to the MINIMUM line; cross it and you OVERFIT. First to win 2 runs!',
-  controls: 'Hold A = brake',
-  durationSec: 24, // 2.4 countdown + 3 x (0.9 intro + <=3.2 slide + reveal) + 0.6 slow-mo + 1.3 card
-
+  id: 'gradient-descent', kind: 'duel', title: 'Quick-Draw Duel', durationSec: 26,
+  rules: 'Wait for the golden bolt, then press A first! Ignore the dove. Jump the gun and your rival scores. First to two wins!',
+  controls: 'A: slash on DRAW!',
   create(ctx) {
-    const W = ctx.width || 640, H = ctx.height || 360;
-    const fx = createJuice(ctx, { enabled: ctx.juice !== false });
-    const rng = ctx.rng;
-    const n = ctx.players.length;
-    const lines = Array.from({ length: GD.runs }, () => Math.round(GD.lineMin + (GD.lineMax - GD.lineMin) * rng()));
-    const laneH = Math.floor((H - TOP - 4) / n);
-    const size = n > 2 ? Math.min(40, laneH - 38) : JUICE.SPRITE;
-    const S = ctx.players.map((p, i) => ({
-      p, lane: i, x: GD.x0, v: 0, braking: false, hold: false, done: null, err: 0, wins: 0, total: 0,
-      runs: [], aim: 0, sparkT: 0, revealed: false, stopT: -9,
-    }));
-    const tick = makeTicker();
-    let t = 0, phase = 'count', beep = 4, run = 0, pt = 0, cardT = 0;
-    let order = [], shownK = 0, runWinners = [], result = null, how = '', score = '';
+    const fx = makeJuice(ctx), flow = makeJuiceFlow(ctx, fx, 20);
+    const n = ctx.players.length, size = n === 2 ? 108 : 78;
+    const fighters = ctx.players.map((p, i) => ({ p, wins: 0, side: i % 2 ? 1 : -1,
+      x: 320 + (i % 2 ? 1 : -1) * (n === 2 ? 193 : i < 2 ? 152 : 250) }));
+    let round = 1, phase = 'wait', age = 0, delay, trick, outcome = null, drum = 0;
+    function prepare() {
+      age = 0; phase = 'wait'; outcome = null; drum = 0.62;
+      delay = (125 + Math.floor(ctx.rng() * 80)) * STEP;
+      trick = ctx.rng() < 0.52 ? delay * (0.39 + 0.15 * ctx.rng()) : Infinity;
+      for (const s of fighters) {
+        if (!s.p.cpu) continue;
+        s.reaction = 0.225 + ctx.rng() * 0.23;
+        s.early = trick < Infinity && ctx.rng() < 0.13 ? trick + 0.22 : Infinity;
+      }
+    }
+    prepare();
+    const decoy = () => phase === 'wait' && age >= trick && age < trick + 0.68;
 
-    const lane = (s) => TOP + s.lane * laneH;
-    const curveY = (s, x) => {
-      const u = clamp((x - GD.x0) / (GD.xEnd - GD.x0), 0, 1);
-      const top = lane(s) + size + 6, depth = laneH - size - 14;
-      return top + depth * (1 - (1 - u) * (1 - u));
-    };
-    const line = () => lines[Math.min(run, GD.runs - 1)];
-    const fogged = () => run === GD.runs - 1;
-
-    function startRun() {
-      phase = 'intro'; pt = 0;
-      for (const s of S) {
-        s.x = GD.x0; s.v = 0; s.braking = false; s.done = null; s.err = 0; s.revealed = false;
-        fx.reaction(s.p.id, null);
-        if (s.p.cpu) {
-          const short = GD.cpuShort[0] + (GD.cpuShort[1] - GD.cpuShort[0]) * rng();
-          const late = rng() < GD.cpuLate;
-          const extra = GD.cpuLateExtra[0] + (GD.cpuLateExtra[1] - GD.cpuLateExtra[0]) * rng();
-          s.aim = line() - short + (late ? short + extra : 0);
+    function settle(pressed, foul) {
+      // Same-tick draws and double fouls are dead heats. Neither gets a free point.
+      const eligible = foul ? fighters.filter(s => !pressed.includes(s)) : pressed;
+      const winner = eligible.length === 1 ? eligible[0] : null;
+      if (winner) winner.wins++;
+      outcome = { winner, foul, slipped: foul ? pressed : [], time: !foul && winner ? age : null };
+      phase = 'reveal'; age = 0;
+      if (winner || foul) {
+        fx.sfx('hit'); fx.shake(foul ? JUICE.SHAKE.bust : JUICE.SHAKE.hit);
+        fx.hitStop(JUICE.HITSTOP_MS.hit);
+        for (const s of fighters) if (s !== winner) {
+          fx.burst(s.x, BASE - (foul ? 6 : size / 2), foul ? [C.marble, C.white] : [GOLD, LIGHT, C.white], 16);
         }
-      }
-      if (run > 0) fx.sfx('tick', 'run');
+      } else fx.sfx('tick');
     }
 
-    function stop(s) {
-      s.done = 'stop'; s.v = 0; s.braking = false; s.err = line() - s.x; s.stopT = t;
-      fx.squash(s.p.id, 'land');
-      fx.sfx('tick', s.p.id);
-    }
-
-    function bust(s) {
-      s.done = 'bust'; s.braking = false; s.err = Infinity; s.x = Math.min(s.x, line() + 10);
-      const y = curveY(s, line());
-      fx.reaction(s.p.id, 'ko'); fx.flash(s.p.id);
-      fx.shake(JUICE.SHAKE.bust); fx.hitStop(JUICE.HITSTOP_MS.ko);
-      fx.burst(line() + 6, y - 6, JUICE.PART.koColor, JUICE.PART.ko);
-      fx.pop(s.p.id, 'OVERFIT!', line() + 40, y - size - 4, PAL.red, JUICE.POP.big);
-      fx.sfx('wrong', s.p.id);
-    }
-
-    function startReveal() {
-      phase = 'reveal'; pt = 0; shownK = 0;
-      for (const s of S) {
-        const sc = s.done === 'bust' ? 0 : Math.max(0, GD.maxScore - s.err);
-        s.runs.push({ x: s.x, bust: s.done === 'bust', score: sc }); s.total += sc;
-      }
-      order = S.slice().sort((a, b) => (b.err - a.err) || (b.lane - a.lane)); // worst first, best last
-      const ok = S.filter((s) => s.done !== 'bust');
-      const best = ok.length ? Math.min(...ok.map((s) => s.err)) : null;
-      runWinners = best == null ? [] : ok.filter((s) => Math.abs(s.err - best) <= 1e-6);
-      for (const s of runWinners) s.wins++;
-    }
-
-    function revealOne(s) {
-      s.revealed = true;
-      const y = curveY(s, Math.min(s.x, line())) - size - 8;
-      const x = clamp(s.x, 40, W - 60);
-      if (s.done === 'bust') { fx.pop(s.p.id, 'NO SCORE', x, y, PAL.red); fx.sfx('tick', s.p.id); return; }
-      const gap = Math.round(s.err);
-      const win = runWinners.includes(s);
-      fx.pop(s.p.id, s.err <= GD.perfect ? 'PERFECT ' + gap + 'px' : gap + 'px short', x, y, win ? PAL.white : seatColor(s.p), win ? JUICE.POP.big : JUICE.POP.small);
-      if (win) {
-        fx.burst(s.x, curveY(s, s.x) - 10, seatColor(s.p), 14);
-        fx.shake(JUICE.SHAKE.big); fx.sfx('coin_gain');
-        fx.pop(s.p.id + '#run', 'RUN WIN!', 140, lane(s) + 32, seatColor(s.p), JUICE.POP.big);
-        fx.reaction(s.p.id, 'win');
-      } else fx.sfx('tick', s.p.id);
-    }
-
-    function updateLeader() {
-      const top = Math.max(...S.map((s) => s.wins));
-      const lead = S.filter((s) => s.wins === top);
-      fx.crown(top > 0 && lead.length === 1 ? lead[0].p.id : null);
-    }
-
-    function decide() {
-      const rows = S.slice().sort((a, b) => (b.wins - a.wins) || (Math.abs(b.total - a.total) > 1e-6 ? b.total - a.total : 0) || (a.p.index - b.p.index));
-      const tied = (a, b) => a.wins === b.wins && Math.abs(a.total - b.total) <= 1e-6;
-      result = { ranking: rows.map((s) => s.p.id), winners: rows.filter((s) => tied(s, rows[0])).map((s) => s.p.id) };
-      how = result.winners.length > 1 ? 'DEAD HEAT — TIE!' : `${label(rows[0].p)} FOUND THE MINIMUM!`;
-      score = rows.map((s) => s.wins).join('-'); // run wins, best first: '2-0', '2-1', '2-1-0'
-      fx.slowmo();
-      phase = 'slow';
+    function finish() {
+      const result = resultByScore(ctx.players, p => fighters.find(s => s.p === p).wins);
+      const score = fighters.map(s => s.wins).sort((a, b) => b - a).join('-');
+      const call = result.winners.length > 1 ? 'DEAD HEAT' : 'QUICK DRAW';
+      flow.finish(result, `${call}   ${score}   •   ROUND ${round}/3`);
     }
 
     function step(h) {
-      t += h;
-      if (phase === 'count') {
-        const k = Math.ceil((COUNT_SEC - t) / (COUNT_SEC / 3));
-        if (k < beep && k > 0) { beep = k; fx.sfx('tick'); }
-        if (t >= COUNT_SEC) { ctx.sfx && ctx.sfx('start'); startRun(); }
-        return;
-      }
-      pt += h;
-      if (phase === 'intro') {
-        if (pt >= GD.intro) { phase = 'slide'; pt = 0; for (const s of S) s.v = GD.v0; fx.sfx('throw'); }
-        return;
-      }
-      if (phase === 'slide') {
-        for (const s of S) {
-          if (s.done) continue;
-          const brakeOn = s.p.cpu ? s.x + (s.v * s.v) / (2 * GD.brake) >= s.aim : s.hold;
-          s.braking = brakeOn;
-          if (brakeOn) {
-            s.v -= GD.brake * h;
-            if (s.v <= 0) { s.v = 0; s.x = Math.min(s.x, line()); stop(s); continue; }
-            s.sparkT += h;
-            if (s.sparkT >= 0.06) { s.sparkT = 0; fx.burst(s.x - 12, curveY(s, s.x) - 2, PAL.white, 3); }
-          } else s.v += GD.accel * h;
-          s.x += s.v * h;
-          if (s.x > line()) bust(s);
-        }
-        if (pt >= GD.slideMax) for (const s of S) if (!s.done) stop(s);
-        if (S.every((s) => s.done)) startReveal();
-        return;
-      }
+      age += h;
       if (phase === 'reveal') {
-        while (shownK < order.length && pt >= GD.revealGap * (shownK + 1)) revealOne(order[shownK++]);
-        if (shownK >= order.length && pt >= GD.revealGap * order.length + GD.revealTail) {
-          updateLeader();
-          // `run` stays on the run just played when the duel is decided, so the HUD reads RUN 2/3 after a 2-0.
-          if (S.some((s) => s.wins >= GD.toWin) || run + 1 >= GD.runs) decide(); else { run++; startRun(); }
+        if (age >= REVEAL - 1e-8) {
+          if (round === 3 || fighters.some(s => s.wins >= 2)) finish();
+          else { round++; prepare(); }
         }
-        return;
+      } else {
+        const waiting = phase === 'wait';
+        const pressed = fighters.filter(s => s.p.cpu ? age >= (waiting ? s.early : s.reaction) : flow.human(s.p).pA);
+        // Process edges before advancing to DRAW; a press on the cue-producing step was still blind.
+        if (pressed.length) settle(pressed, waiting);
+        else if (waiting) {
+          if (age >= delay - 1e-8) {
+            phase = 'draw'; age = 0;
+            fx.sfx('hit'); fx.shake(JUICE.SHAKE.big); fx.burst(320, BASE - 20, [LIGHT, GOLD, C.white], 20);
+          } else if (age >= drum) {
+            fx.sfx('tick'); drum = age + 0.28 + 0.23 * (1 - age / delay);
+          }
+        } else if (age >= TIMEOUT) settle([], false);
       }
-      if (phase === 'slow') {
-        if (!fx.slowmoActive) { phase = 'card'; cardT = 0; fx.finish(result); ctx.sfx && ctx.sfx('finish'); }
-        return;
-      }
-      if (phase === 'card') { cardT += h; if (cardT >= JUICE.CARD.hold) phase = 'done'; }
+      if (flow.timeUp()) finish();
     }
 
-    function drawLane(g, s) {
-      const top = lane(s), bot = top + laneH - 2, L = line();
-      const fog = fogged() && ((phase === 'intro' && pt >= GD.fogIn) || phase === 'slide'); // lifts for the reveal
-      const ga = g.globalAlpha, art = !!ctx.bg; // C2: on the HD-2D art the lane and floors are translucent overlays
-      if (art) g.globalAlpha = ga * 0.55;
-      rect(g, 0, top, W, laneH - 2, s.lane % 2 ? '#1E1E3C' : '#1A1A36');
-      g.globalAlpha = ga;
-      rect(g, 0, top, W, art ? 2 : 1, art ? PAL.deep : '#2E2E5C');
-      if (art) g.globalAlpha = ga * 0.75;
-      // start platform
-      rect(g, 8, curveY(s, GD.x0), GD.x0 - 8, bot - curveY(s, GD.x0), PAL.stone2);
-      // the loss curve floor up to the minimum line
-      for (let x = GD.x0; x < L; x += 4) rect(g, x, curveY(s, x), Math.min(4, L - x), bot - curveY(s, x), PAL.stone);
-      // OVERFIT pit: dark red drop with spikes
-      rect(g, L, curveY(s, L) + 6, W - L, bot - curveY(s, L) - 6, '#3A1426');
-      g.globalAlpha = ga;
-      for (let x = GD.x0; x < L; x += 4) {
-        const y = curveY(s, x);
-        if (art) rect(g, x, y + 2, Math.min(4, L - x), 2, PAL.deep);
-        rect(g, x, y, Math.min(4, L - x), 2, PAL.peri);
+    function actor(g, s) {
+      const slip = outcome?.slipped.includes(s), won = outcome?.winner === s;
+      const lunge = won && !outcome.foul ? Math.sin(Math.PI * Math.min(1, age / 0.55)) : 0;
+      const u = slip ? clamp(age * 3.3, 0, 1) : 0;
+      const recoil = !slip && outcome?.winner && !won ? Math.sin(Math.PI * Math.min(1, age / 0.5)) : 0;
+      const x = s.x + s.side * ((n === 2 ? 25 : 8) * recoil - 64 * lunge - 12 * u);
+      const y = BASE - 9 * recoil - 17 * Math.sin(u * Math.PI);
+      shadow(g, x, BASE + 1, size * 0.8);
+      g.save(); g.translate(x, y); g.rotate(s.side * (u * 1.18 + recoil * 0.28 - lunge * 0.25));
+      // Long windblown scarves behind the shoulders keep both silhouettes facing the centre.
+      g.save(); g.scale(s.side, 1);
+      const flutter = 5 * Math.sin(fx.t * 6 + s.x), scarf = size * 0.39;
+      polygon(g, [[4, -scarf], [43, -scarf - 6], [size * 0.74, -scarf - 22 + flutter], [size * 0.66, -scarf - 10 + flutter],
+        [size * 0.8, -scarf - 7 + flutter], [44, -scarf + 5], [3, -scarf + 8]], gradient(g, 0, 0, size * 0.8, 0, '#632440', seatColor(s.p), C.white));
+      g.restore();
+      g.scale(1, 1 + 0.016 * Math.sin(fx.t * 5));
+      const flip = s.p.id === 'jquesnelle' ? s.side > 0 : s.side < 0; // This walk cycle faces right at rest.
+      fx.drawSprite(g, s.p, 0, 0, { size, frame: slip || recoil ? 3 : lunge ? 2 : 0, flip });
+      g.restore();
+      const ty = BASE - size - 27 - 14 * recoil;
+      const col = seatColor(s.p);
+      pill(g, x - 40, ty - 11, 80, 23, { border: col, lineWidth: 1.7 });
+      text(g, label(s.p), x - 23, ty + 1, { ...center, size: 13, color: col, shadow: null });
+      for (let i = 0; i < 2; i++) star(g, x + 3 + 21 * i, ty, 8, s.wins > i);
+      if (slip) {
+        for (let i = 0; i < 3; i++) star(g, x + s.side * 44 + Math.sin(fx.t * 6 + i * 2.1) * 24, BASE - 73 + Math.cos(fx.t * 6 + i * 2.1) * 6, 6, true);
       }
-      for (let x = L + 4; x < W - 4; x += 10) {
-        rect(g, x + 3, bot - 10, 4, 8, PAL.red);
-        rect(g, x + 4, bot - 14, 2, 4, PAL.red);
-      }
-      text(g, 'OVERFIT', Math.min(W - 40, L + 46), Math.max(top + 14, bot - 26), { size: laneH > 100 ? 12 : 9, color: PAL.red });
-      // MINIMUM line
-      for (let y = top + 6; y < curveY(s, L) + 6; y += 8) rect(g, L - 1, y, 3, 5, PAL.green);
-      text(g, 'MIN', L, top + 10, { size: 9, color: PAL.green });
-      // ghost ticks of earlier runs
-      s.runs.forEach((r, k) => { if (!r.bust && (k < run || result)) rect(g, Math.round(r.x) - 1, curveY(s, r.x) - 8, 3, 8, seatColor(s.p)); });
-      // sprite
-      const x = Math.min(s.x, L + 10);
-      const moving = phase === 'slide' && !s.done;
-      const frame = moving && !s.braking ? 1 + (Math.floor(s.x / 18) % 2) : 0;
-      if (moving && s.v > 200) for (let k = 0; k < 3; k++) rect(g, x - 34 - k * 10, curveY(s, x) - 14 - k * 9, 8 + k * 2, 2, PAL.peri2);
-      shadow(g, x, curveY(s, x), size * 0.56);
-      fx.drawSprite(g, s.p, x, curveY(s, x), { frame, size });
-      if (s.braking && moving) text(g, 'BRAKE', x - 38, curveY(s, x) - size - 6, { size: 8, color: PAL.white });
-      headTag(g, s.p, x, curveY(s, x) - size - 2);
-      if (fx.leader === s.p.id) fx.drawCrown(g, x, curveY(s, x) - size - 16);
-      if (fog) {
-        const a = g.globalAlpha;
-        g.globalAlpha = a * 0.93; rect(g, fogX, top + 1, W - fogX, laneH - 3, PAL.fog); g.globalAlpha = a;
-        for (let k = 0; k < 6; k++) rect(g, fogX - 6 + Math.round(3 * Math.sin(t * 2 + k + s.lane)), top + 4 + k * (laneH / 6), 8, laneH / 8, PAL.fog);
-        text(g, '? ? ?', (fogX + W) / 2, top + laneH / 2, { size: 16, color: PAL.deep, shadow: false });
-      }
-      // Beyond even the furthest MIN + overshoot + half-sprite. Never follow a runner.
-      const bx = W - 84;
-      panel(g, bx, top + 5, 80, 32, PAL.deep, seatColor(s.p));
-      text(g, `${label(s.p)} ${s.p.name || ''}`, bx + 6, top + 15, { size: 10, maxWidth: 68, align: 'left', color: seatColor(s.p) });
-      for (let k = 0; k < GD.toWin; k++) {
-        rect(g, bx + 6 + k * 14, top + 23, 10, 8, seatColor(s.p));
-        if (k >= s.wins) rect(g, bx + 8 + k * 14, top + 25, 6, 4, PAL.deep);
+    }
+
+    function cue(g) {
+      if (phase === 'wait') {
+        if (decoy()) dove(g, (age - trick) / 0.68);
+        else {
+          const pulse = 1 + 0.07 * Math.cos(age * 13);
+          halo(g, 320, 160, 54 * pulse, '#372548', 0.7);
+          text(g, 'WAIT...', 320, 160, { ...center, size: 23, color: C.white, outline: C.deep });
+        }
+      } else if (phase === 'draw') {
+        thunder(g, age);
+      } else {
+        const { winner, foul, time } = outcome;
+        const word = foul ? 'FOUL!' : winner ? seconds(time) : 'TIE!';
+        text(g, word, 320, 111, { ...center, size: 40, color: foul ? '#FF8394' : LIGHT, outline: C.deep });
+        if (winner) {
+          pill(g, 267, 134, 106, 26, { border: seatColor(winner.p) });
+          text(g, `${label(winner.p)}  +1`, 320, 148, { ...center, size: 16, color: C.white });
+        }
       }
     }
 
     return {
-      update(dt) {
-        dt = Math.max(0, Number(dt) || 0);
-        fx.update(dt);
-        if (phase === 'done') return result;
-        for (const s of S) if (!s.p.cpu) s.hold = keys(ctx, s.p).down('a');
-        const steps = tick.take(dt);
-        for (let i = 0; i < steps && phase !== 'done'; i++) step(STEP);
-        return phase === 'done' ? result : null;
-      },
-
+      update(dt) { flow.update(dt, step); return flow.done ? flow.result : null; },
       draw(g) {
         g.imageSmoothingEnabled = false;
-        if (!drawBg(g, ctx.bg, 0.1)) drawBackdrop(g, W, H, TOP);
-        const carded = phase === 'card' || phase === 'done';
-        if (!carded) {
-          fx.beginWorld(g);
-          for (const s of S) drawLane(g, s);
-          fx.endWorld(g);
-          panel(g, W / 2 - 64, 6, 128, 26, PAL.deep, fogged() && phase !== 'count' ? PAL.fog : PAL.peri);
-          text(g, phase === 'count' ? 'BEST OF 3' : `RUN ${run + 1}/${GD.runs}`, W / 2, 19, { size: 13, color: PAL.white });
-        }
-        if (phase === 'intro' && run > 0) {
-          text(g, `RUN ${run + 1}`, W / 2, H / 2 - 10, { size: 34, color: PAL.white, shadowColor: PAL.blue });
-          text(g, fogged() ? 'FOG! Remember where the MIN line is' : 'HOLD A to brake — stop at MIN', W / 2, H / 2 + 22, { size: 12, color: fogged() ? PAL.fog : PAL.text });
-        }
+        if (!drawBg(g, ctx.bg, phase === 'draw' ? 0.45 : 0.16)) drawBackdrop(g, 640, 360);
+        if (flow.carding) { fx.drawFinishCard(g, flow.result, ctx.players, flow.banner); return; }
+        const counting = flow.phase === 'count';
+        fx.beginWorld(g);
+        stage(g, fx.t);
+        if (outcome?.time != null && age < 0.52) slash(g, outcome.winner, age);
+        for (const s of fighters) actor(g, s);
+        fx.endWorld(g);
         fx.drawOverlay(g);
-        drawCountdown(g, W, H, t, 'GRADIENT DESCENT', 'Hold A to brake. Stop at MIN or risk OVERFIT.',
-          { titleX: 270, numX: 270, x: 110, w: 320, y: 216 });
-        if (phase === 'card' || phase === 'done') {
-          fx.drawFinishCard(g, result, ctx.players, how);
-          if (cardT >= JUICE.CARD.bannerSec) {
-            text(g, score, W / 2, 92, { size: 17, color: PAL.white });
-            text(g, `RUN ${run + 1}/${GD.runs}`, W / 2, 109, { size: 10, color: PAL.peri });
-          }
+        if (counting) {
+          countdown(g, flow.t, flow.countSec, 'Wait for DRAW!  Press A first.  Early = foul!',
+            { title: 'QUICK-DRAW DUEL', titleY: 62, numY: 160, w: 348, y: 305 });
+          return;
+        }
+        wings(g, 320, 24, 67, 28, GOLD);
+        pill(g, 251, 10, 138, 28, { border: GOLD, top: '#50365A' });
+        text(g, `ROUND ${round}/3`, 320, 25, { ...center, size: 15, color: LIGHT });
+        cue(g);
+        if (phase === 'wait') {
+          text(g, 'First to 2', 320, 299, { ...center, size: 14, color: LIGHT, outline: C.deep });
+          text(g, 'A  on the golden bolt!', 320, 326, { ...center, size: 17, color: C.white, outline: C.deep });
         }
       },
-
+      get state() {
+        return { phase: flow.playing ? phase : flow.phase, round, wins: fighters.map(s => s.wins),
+          decoy: flow.playing && decoy(), untilBolt: phase === 'wait' ? delay - age : 0, age, reaction: outcome?.time ?? null };
+      },
       dispose() {},
-      get state() { return { phase, run, score, lines: lines.slice(), players: S.map((s) => ({ x: s.x, done: s.done, wins: s.wins, total: s.total, runs: s.runs.slice() })) }; },
     };
   },
 };
+
+function star(g, x, y, r, lit) {
+  const shape = Array.from({ length: 10 }, (_, i) => {
+    const a = i * Math.PI / 5, d = i % 2 ? r * 0.48 : r;
+    return [x + Math.sin(a) * d, y - Math.cos(a) * d];
+  });
+  polygon(g, shape, lit ? gradient(g, x, y - r, x, y + r, LIGHT, GOLD, '#F07C14') : '#47416C');
+  g.strokeStyle = lit ? LIGHT : '#ABA1CD'; g.lineWidth = 1; g.stroke();
+}
+
+function stage(g, t) {
+  // Warm sunset rim over the mountain backdrop and an ivory duelling terrace at the cliff edge.
+  halo(g, 58, 128, 340, '#FF9A51', 0.64, 226);
+  halo(g, 318, 206, 290, '#FFC066', 0.54, 185);
+  polygon(g, [[0, 240], [640, 240], [640, 360], [0, 360]], gradient(g, 0, 240, 0, 360, '#E8B78E', '#FFF2CB', '#A66B51', '#362440', '#100F2C'));
+  for (let i = -6; i <= 6; i++) polygon(g, [[320 + 58 * i, 240], [322 + 58 * i, 240], [324 + 123 * i, 344], [320 + 123 * i, 344]], '#7F475853');
+  for (const side of [-1, 1]) {
+    g.save(); g.translate(320, 240); g.scale(side, 1);
+    for (let i = 0; i < 7; i++) {
+      const x = 74 + i * 40;
+      polygon(g, [[x, 55], [x + 12, 47], [x + 34, 47], [x + 24, 55], [x + 34, 63], [x + 12, 63]], '#FFE8AC75');
+    }
+    for (let i = 0; i < 3; i++) {
+      const d = (t * 86 + i * 127) % 380;
+      halo(g, d, 23 + i * 8, 64, '#FFF4D7', 0.7, 7 + i * 4);
+    }
+    g.restore();
+  }
+  for (let i = 0; i < 32; i++) {
+    const x = (i * 113 + t * (33 + i % 5 * 11)) % 690 - 25, y = (i * 83 + 25 * t) % 291 + 7 * Math.sin(2 * t + i);
+    g.save(); g.translate(x, y); g.rotate(t * 2.7 + i);
+    polygon(g, [[-5, 0], [-2, -2], [4, -2], [3, 0], [5, 1], [0, 2]], i % 3 ? '#FF91A6' : '#FFF1E7'); g.restore();
+  }
+}
+
+function dove(g, u) {
+  const x = 246 + 146 * u, y = 162 - Math.sin(u * Math.PI) * 36;
+  g.save(); g.translate(x, y);
+  for (let i = 0; i < 6; i++) {
+    g.beginPath(); g.arc(-20 - 8 * i, 6 * Math.sin(i * 2), 10 - i, 0, TAU);
+    g.fillStyle = '#FFFFFF8A'; g.fill();
+  }
+  const flap = Math.sin(u * 22) * 19;
+  polygon(g, [[-28, -7], [-10, -3], [-20, -9 - flap], [2, -8], [7, -14], [15, -14], [20, -8], [15, 3], [7, 10], [-6, 10], [-18, 5], [-30, 8]], C.white);
+  g.strokeStyle = '#543B68'; g.lineWidth = 1.8; g.stroke();
+  polygon(g, [[-11, 2], [-19, 5 + flap], [-2, 7], [6, 1]], '#C1C7E4');
+  polygon(g, [[18, -9], [26, -6], [18, -4]], GOLD);
+  g.beginPath(); g.arc(13, -9, 2, 0, TAU); g.fillStyle = C.deep; g.fill();
+  text(g, '?', 0, -38, { ...center, color: C.white, size: 23, outline: C.deep }); g.restore();
+}
+
+function thunder(g, t) {
+  drawRays(g, 320, 161, 310, t, { count: 24, speed: 0.18, color: GOLD, alpha: 0.65 });
+  halo(g, 320, 158, 140, '#FFAA1C', 1);
+  g.save(); g.translate(320, 145); g.scale(1 + Math.max(0, 0.15 - t), 0.91);
+  const shape = [[10, -95], [-44, -3], [-9, -6], [-28, 58], [53, -33], [15, -27], [51, -95]];
+  g.lineJoin = 'round';
+  polygon(g, shape, GOLD);
+  for (const [w, c] of [[13, '#AA4922'], [9, '#FFAC13'], [4, '#FFF9AC']]) { g.lineWidth = w; g.strokeStyle = c; g.stroke(); }
+  polygon(g, shape, gradient(g, 0, -95, 0, 58, '#FFFDBF', '#FFD51B', '#FF891D'));
+  polygon(g, [[11, -90], [-40, -6], [0, -11], [-21, 44], [14, -19], [-22, -13], [31, -90]], '#FFFEDE');
+  g.restore();
+  text(g, 'DRAW!', 320, 215, { ...center, color: LIGHT, size: 51, outline: '#5C172A', weight: 1000 });
+  keyCap(g, 'A', 301, 252, GOLD, { w: 38, h: 37, size: 26 });
+}
+
+function slash(g, winner, t) {
+  g.save(); g.translate(320, 208); g.scale(-winner.side, 1);
+  const x = Math.min(190, -190 + t * 2000);
+  g.globalAlpha *= Math.min(1, (0.52 - t) * 4);
+  for (const [width, col] of [[28, '#FF7441'], [19, GOLD], [9, C.white]]) {
+    polygon(g, [[-184, 42], [-60, -width], [x, -62], [70, width * 0.75]], col);
+  }
+  halo(g, x, -44, 86, LIGHT, 0.94);
+  star(g, x, -40, 27, true); g.restore();
+}

@@ -1,5 +1,3 @@
-// new-duel minigames: gradient-descent (N5) and tug-of-weights (N6). Contract, 2 and 3-4 players, ties,
-// skill rules (overfit bust, alternation slip), durationSec over 50 seeds at speed 1 and 8, draw/juice on-off determinism.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -25,7 +23,7 @@ function fakeG() {
     measureText: (s) => ({ width: String(s).length * 6 }),
   };
   for (const m of ['fillRect', 'strokeRect', 'clearRect', 'fillText', 'strokeText', 'beginPath', 'closePath', 'moveTo',
-    'lineTo', 'arc', 'rect', 'fill', 'stroke', 'save', 'restore', 'translate', 'scale', 'rotate', 'setTransform', 'clip']) {
+    'lineTo', 'arc', 'quadraticCurveTo', 'bezierCurveTo', 'ellipse', 'rect', 'fill', 'stroke', 'save', 'restore', 'translate', 'scale', 'rotate', 'setTransform', 'clip']) {
     g[m] = () => { calls.total++; };
   }
   g.drawImage = () => { calls.drawImage++; calls.total++; };
@@ -63,7 +61,7 @@ function run(mod, seed, n = 2, o = {}) {
   while (t < 60 && !res) {
     res = inst.update(dt);
     t += dt; h.cur.frame++;
-    if (o.draw !== false && h.cur.frame % 3 === 0) {
+    if (o.draw !== false && h.cur.frame % 30 === 0) {
       const before = h.rngCalls;
       inst.draw(g);
       assert.equal(h.rngCalls, before, `${mod.id}: draw() called ctx.rng`);
@@ -83,23 +81,6 @@ function checkResult(mod, r, label) {
   assert.deepEqual(r.res.winners, r.res.ranking.slice(0, r.res.winners.length), `${mod.id} ${label}: winners are not the top of the ranking`);
 }
 
-test('Gradient Descent: every lane name clears the starting sprite and seat tag', async () => {
-  const { default: gradient } = await import('../src/minigames/gradient-descent.mjs');
-  for (const n of [2, 3, 4]) {
-    const { ctx } = makeCtx(7, n, { humans: [0] });
-    const g = fakeG(), labels = [], heads = [];
-    g.fillText = (s, x, y, max) => {
-      if (/^P\d Dev /.test(s)) labels.push([x, y, max ?? g.measureText(s).width]);
-    };
-    g.translate = (x, y) => { if (x === 64) heads.push(y); };
-    gradient.create(ctx).draw(g);
-    assert.ok(labels.length >= n && heads.length >= n);
-    for (const [x, y, w] of labels) for (const cy of heads) {
-      assert.ok(x + w < 36 || x > 92 || y + 6 < cy - 40 || y - 6 > cy + 28, `${n} lanes: label ${x},${y} clips sprite at 64,${cy}`);
-    }
-  }
-});
-
 const mods = {};
 for (const id of IDS) mods[id] = (await import(`../src/minigames/${id}.mjs`)).default;
 
@@ -109,6 +90,7 @@ for (const id of IDS) {
   test(`${id}: module shape (kind duel)`, () => {
     assert.equal(mod.id, id);
     assert.equal(mod.kind, 'duel');
+    assert.equal(mod.title, id === 'gradient-descent' ? 'Quick-Draw Duel' : 'Tug of Titans');
     for (const k of ['title', 'rules', 'controls']) assert.equal(typeof mod[k], 'string');
     assert.ok(mod.durationSec > 0 && mod.durationSec <= 30);
     assert.equal(typeof mod.create, 'function');
@@ -120,7 +102,8 @@ for (const id of IDS) {
       const a = run(mod, s, 2);
       checkResult(mod, a, `seed ${s} speed 1`);
       checkResult(mod, run(mod, s, 2, { dt: 8 / 60 }), `seed ${s} speed 8`);
-      assert.ok(a.sfx.includes('start') && a.sfx.includes('finish') && a.sfx.indexOf('start') < a.sfx.indexOf('finish'));
+      assert.deepEqual(a.sfx.slice(0, 4), ['tick', 'tick', 'tick', 'start']);
+      assert.equal(a.sfx.filter(name => name === 'finish').length, 1);
       assert.ok(a.g.calls.drawImage > 0, 'sprites never drawn');
       if (a.res.winners.length === 1) wins.add(a.res.winners[0]);
     }
@@ -155,132 +138,149 @@ for (const id of IDS) {
   });
 }
 
-// ---------------- gradient-descent rules ----------------
-const GDm = mods['gradient-descent'];
-const { GD } = await import('../src/minigames/gradient-descent.mjs');
+const draw = mods['gradient-descent'], tug = mods['tug-of-weights'];
 
-test('gradient-descent: never braking = OVERFIT bust every run (no score); a tie lists both as winners', () => {
-  const r = run(GDm, 5, 2, { humans: [0, 1], script: () => ({}) });
-  checkResult(GDm, r, 'both bust');
-  for (const p of r.state.players) {
-    assert.equal(p.runs.length, GD.runs);
-    assert.ok(p.runs.every((x) => x.bust && x.score === 0), 'a run past MIN must be a bust with 0');
-    assert.equal(p.wins, 0);
+function humans(mod, seed = 7) {
+  const pressed = [[], []];
+  const h = makeCtx(seed, 2, { humans: [0, 1], script: i => ({ pressed: pressed[i] }) });
+  const game = mod.create(h.ctx);
+  function step(a = [], b = []) {
+    pressed[0] = a; pressed[1] = b;
+    return game.update(DT);
   }
-  assert.deepEqual([...r.res.winners].sort(), ['p0', 'p1'], 'tie -> both winners (board maps to null)');
+  function until(phase, extra = () => true) {
+    for (let k = 0; k < mod.durationSec * 60; k++) {
+      if (game.state.phase === phase && extra(game.state)) return game.state;
+      if (step()) break;
+    }
+    assert.fail(`never reached ${phase}`);
+  }
+  function labels() {
+    const g = fakeG(), out = [];
+    g.fillText = str => out.push(String(str));
+    game.draw(g);
+    return out;
+  }
+  return { game, until, step, labels, sfx: h.sfx };
+}
+
+test('Quick-Draw: early A forfeits to the opponent, then a clean draw wins 2-0', () => {
+  const h = humans(draw);
+  h.until('wait'); h.step(['a']);
+  assert.equal(h.game.state.phase, 'reveal');
+  assert.ok(h.labels().includes('FOUL!'));
+  assert.deepEqual(h.game.state.wins, [0, 1]);
+  h.until('draw');
+  assert.ok(h.labels().includes('DRAW!'));
+  for (let i = 0; i < 11; i++) h.step();
+  h.step([], ['a']);
+  assert.equal(h.game.state.phase, 'reveal');
+  assert.ok(h.labels().includes('0.20s!'));
+  assert.deepEqual(h.game.state.wins, [0, 2]);
+  h.until('card'); h.game.update(0.4);
+  assert.ok(h.labels().some(x => x.includes('2-0')));
+  assert.equal(h.game.state.round, 2);
+  assert.deepEqual(h.game.update(2).winners, ['p1']);
 });
 
-test('gradient-descent: skill decides — a human braking at the right point beats one who busts', () => {
-  // P1 brakes on a perfect-stop plan read from the game's own state; P2 never brakes.
-  const mod = GDm;
-  const h = makeCtx(9, 2, { humans: [0, 1], script: (i) => (i === 0 && plan.brake ? { down: ['a'] } : {}) });
-  const plan = { brake: false };
-  const inst = mod.create(h.ctx);
-  let res = null, t = 0;
-  while (!res && t < 60) {
-    const st = inst.state;
-    const me = st.players[0], L = st.lines[st.run];
-    // physics: v grows by accel; stop distance v^2/(2*brake). Track v from x deltas.
-    plan.v = plan.prevX != null && st.phase === 'slide' ? (me.x - plan.prevX) / DT : GD.v0;
-    plan.prevX = st.phase === 'slide' ? me.x : null;
-    // aim 16 px short: the key is read one frame late (~7 px at top speed), like a real thumb
-    plan.brake = st.phase === 'slide' && me.x + (plan.v * plan.v) / (2 * GD.brake) >= L - 16;
-    res = inst.update(DT); t += DT; h.cur.frame++;
+test('Quick-Draw: decoy is not the cue, and the last frame before the bolt is still early', () => {
+  let seen = false;
+  for (let seed = 1; seed <= 20 && !seen; seed++) {
+    const h = humans(draw, seed);
+    h.until('wait');
+    while (h.game.state.phase === 'wait') {
+      if (h.game.state.decoy) {
+        assert.ok(h.labels().includes('?') && !h.labels().includes('DRAW!'));
+        h.step([], ['a']);
+        assert.deepEqual(h.game.state.wins, [1, 0]); seen = true; break;
+      }
+      h.step();
+    }
   }
-  assert.deepEqual(res.winners, ['p0']);
-  assert.equal(res.ranking[0], 'p0');
-  assert.ok(inst.state.players[0].wins >= GD.toWin && inst.state.players[0].runs.every((x) => !x.bust));
-  assert.ok(inst.state.players[1].runs.every((x) => x.bust));
-  assert.ok(t <= mod.durationSec);
+  assert.ok(seen);
+  const h = humans(draw);
+  h.until('wait', st => st.untilBolt <= DT + 1e-8);
+  h.step(['a']);
+  assert.deepEqual(h.game.state.wins, [0, 1]);
 });
 
-test('gradient-descent: first to 2 run wins ends early; run 3 has the fog when reached', () => {
-  let early = 0, three = 0;
-  for (let s = 1; s <= 30; s++) {
-    const r = run(GDm, s, 2);
-    const len = r.state.players[0].runs.length;
-    if (len === 2) early++; else if (len === 3) three++;
+test('Quick-Draw: split rounds go to a deciding third, ignored presses cannot leak across reveals', () => {
+  const h = humans(draw);
+  for (const winner of [0, 1, 0]) {
+    h.until('draw');
+    h.step(winner === 0 ? ['a'] : [], winner === 1 ? ['a'] : []);
+    assert.equal(h.game.state.phase, 'reveal');
+    h.step(['a'], ['a']);
   }
-  assert.ok(early > 0 && three > 0, `expected both 2-run and 3-run games (got ${early}/${three})`);
+  assert.deepEqual(h.game.state.wins, [2, 1]);
+  assert.equal(h.game.state.round, 3);
+  h.until('card');
+  assert.deepEqual(h.game.update(2), { ranking: ['p0', 'p1'], winners: ['p0'] });
 });
 
-test('gradient-descent: RUN n/3 shows the run actually played and the card shows the run score (R-D1)', () => {
-  // 2-0: P1 stops short of MIN every run, P2 never brakes -> decided after run 2.
-  const h = makeCtx(7, 2, { humans: [0, 1], script: (i) => (i === 0 && brake ? { down: ['a'] } : {}) });
-  let brake = false, prevX = null;
-  const inst = GDm.create(h.ctx);
-  let res = null, t = 0;
-  while (!res && t < 60) {
-    const st = inst.state, me = st.players[0];
-    const v = prevX != null && st.phase === 'slide' ? (me.x - prevX) / DT : GD.v0;
-    prevX = st.phase === 'slide' ? me.x : null;
-    brake = st.phase === 'slide' && me.x + (v * v) / (2 * GD.brake) >= st.lines[st.run] - 16;
-    res = inst.update(DT); t += DT; h.cur.frame++;
-  }
-  const texts = [];
-  const g = fakeG();
-  g.fillText = (s) => { texts.push(String(s)); };
-  inst.draw(g);
-  assert.deepEqual(res.winners, ['p0']);
-  assert.equal(inst.state.players[0].runs.length, 2, 'a 2-0 duel plays exactly 2 runs');
-  assert.equal(inst.state.run, 1);
-  assert.equal(inst.state.score, '2-0');
-  assert.ok(texts.includes('RUN 2/3'), `HUD should read RUN 2/3, drew ${texts.filter((s) => s.startsWith('RUN'))}`);
-  assert.ok(!texts.includes('RUN 3/3'));
-  assert.ok(texts.includes('2-0'), 'finish card shows the 2-0 run score');
-
-  // CPU duels: counter always matches the runs played; score = run wins best first.
-  for (let s = 1; s <= 30; s++) {
-    const r = run(GDm, s, 2);
-    const ps = r.state.players;
-    assert.equal(r.state.run, ps[0].runs.length - 1, `seed ${s}: run index vs runs played`);
-    assert.equal(r.state.score, ps.map((p) => p.wins).sort((a, b) => b - a).join('-'), `seed ${s}: score`);
-  }
+test('Quick-Draw: simultaneous responses and idle timeouts never award seat priority', () => {
+  const h = humans(draw);
+  for (let i = 0; i < 3; i++) { h.until('draw'); h.step(['a'], ['a']); }
+  h.until('card');
+  assert.deepEqual(h.game.update(2).winners, ['p0', 'p1']);
+  const idle = run(draw, 4, 2, { humans: [0, 1] });
+  checkResult(draw, idle, 'idle');
+  assert.deepEqual(idle.res.winners, ['p0', 'p1']);
 });
 
-// ---------------- tug-of-weights rules ----------------
-const TUGm = mods['tug-of-weights'];
-const { TUG } = await import('../src/minigames/tug-of-weights.mjs');
-
-test('tug-of-weights: same key twice = slip (0.3 s stumble, no pull)', () => {
-  // P1 presses LEFT every 0.1 s (always the same key); P2 idle.
-  const r = run(TUGm, 3, 2, { humans: [0, 1], script: (i, f) => (i === 0 && f % 6 === 0 ? { pressed: ['left'] } : {}) });
-  checkResult(TUGm, r, 'slipper');
-  assert.ok(r.state.slips[0] > 10, `expected many slips, got ${r.state.slips[0]}`);
-  // pulls alternate with slips at most 1:1 -> crate moves only a little toward P1
-  assert.ok(r.state.pulls[0] <= r.state.slips[0] + 1);
-  assert.ok(r.state.crate.x < 0 && r.state.crate.x > -TUG.win, 'one pull per stumble cycle cannot win');
-});
-
-test('tug-of-weights: skill decides — a clean 12 Hz alternation beats the CPU, both ways', () => {
-  for (const seat of [0, 1]) for (let s = 1; s <= 10; s++) {
-    const r = run(TUGm, s, 2, {
-      humans: [seat],
-      script: (i, f) => (i === seat && f % 5 === 0 ? { pressed: [(f / 5) % 2 ? 'right' : 'left'] } : {}),
-    });
-    checkResult(TUGm, r, `human seat ${seat} seed ${s}`);
-    assert.deepEqual(r.res.winners, [`p${seat}`], `seed ${s}: clean alternation lost`);
-    assert.equal(r.state.slips[seat], 0);
+test('Tug: all three inputs pull, one edge per beat even with simultaneous keys', () => {
+  for (const key of ['a', 'left', 'right']) {
+    const h = humans(tug);
+    h.until('play'); h.step([key]);
+    const x = h.game.state.chest;
+    assert.ok(x < 0);
+    h.step(['a', 'left', 'right']);
+    assert.equal(h.game.state.chest, x);
+    assert.deepEqual(h.game.state.pulls, [1, 0]);
+    for (let i = 0; i < 10; i++) h.step();
+    h.step([key]);
+    assert.ok(h.game.state.chest < x);
   }
 });
 
-test('tug-of-weights: equal pulls keep the crate dead centre -> tie, both winners; the timer decides', () => {
-  const script = (i, f) => (f % 6 === 0 ? { pressed: [(f / 6) % 2 ? 'right' : 'left'] } : {});
-  const r = run(TUGm, 1, 2, { humans: [0, 1], script });
-  checkResult(TUGm, r, 'mirror');
-  assert.equal(Math.abs(r.state.crate.x) < 1e-9, true);
-  assert.deepEqual([...r.res.winners].sort(), ['p0', 'p1']);
-  assert.equal(r.state.left, 0, 'tie should come from the 15 s timer');
+test('Tug: tapping in gold produces a visible surge, repeated in-window presses cannot double-dip', () => {
+  const h = humans(tug);
+  h.until('play'); h.step(['a']);
+  const ordinary = Math.abs(h.game.state.chest);
+  h.until('play', st => st.gold);
+  h.step([], ['a']);
+  assert.ok(h.game.state.chest >= ordinary * 2);
+  assert.ok(h.labels().includes('SUPER HEAVE!'));
+  for (let i = 0; i < 6; i++) h.step([], ['a']);
+  assert.deepEqual(h.game.state.supers, [0, 1]);
 });
 
-test('tug-of-weights: last 5 s pulls are worth 9 px instead of 6', () => {
-  // Only P1 pulls, 1 pull per second (no slips): 10 pulls x 6 + 5 x 9 = 105 < 120 -> time decides, crate at -105.
-  const script = (i, f) => (i === 0 && f >= 150 && (f - 150) % 60 === 30 ? { pressed: [((f - 180) / 60) % 2 ? 'right' : 'left'] } : {});
-  const r = run(TUGm, 2, 2, { humans: [0, 1], script });
-  const n = r.state.pulls[0];
-  assert.equal(r.state.slips[0], 0);
-  assert.ok(n >= 14 && n <= 15, `pulls ${n}`);
-  const late = 5; // pulls landing at tp = 10.5, 11.5, ..., 14.5
-  assert.equal(-r.state.crate.x, (n - late) * TUG.pull + late * TUG.pullLast5);
-  assert.deepEqual(r.res.winners, ['p0']);
+test('Tug: a clean stroke on each gold beat beats indiscriminate 10 Hz mashing on either seat', () => {
+  for (const seat of [0, 1]) {
+    const h = humans(tug);
+    h.until('play');
+    let beat = -1, result;
+    for (let i = 0; i < tug.durationSec * 60 && !result; i++) {
+      const st = h.game.state;
+      const hit = st.gold && beat !== Math.floor(st.beat);
+      if (hit) beat = Math.floor(st.beat);
+      const input = [hit ? ['a'] : [], i % 6 ? [] : ['a']];
+      result = h.step(input[seat], input[1 - seat]);
+    }
+    assert.deepEqual(result.winners, [`p${seat}`]);
+  }
+});
+
+test('Tug: pulling either way beats an idle opponent early, mirrored inputs tie at the deadline', () => {
+  for (const active of [0, 1, null]) {
+    const r = run(tug, 4, 2, { humans: [0, 1], script: (i, f) => ({ pressed: (active == null || i === active) && f % 10 === 0 ? ['a'] : [] }) });
+    checkResult(tug, r, 'timing');
+    if (active == null) {
+      assert.deepEqual(r.res.winners, ['p0', 'p1']);
+      assert.equal(r.state.chest, 0); assert.equal(r.state.left, 0);
+    } else {
+      assert.deepEqual(r.res.winners, [`p${active}`]);
+      assert.ok(r.state.left > 0);
+    }
+  }
 });

@@ -1,276 +1,293 @@
-// benchmark-shootout (battle): each round a benchmark bar runs from 0 to 100; press A to stop your bar as close to the
-// TARGET mark as possible WITHOUT passing it. From round 2 the bar goes dark part of the way (blind run). 3 rounds,
-// round 3 counts x2; smallest total error wins. Full ranking 1-4.
-// Round 3 retune (qa/fun/plan.md section 5): 1) bust rule: stopping past the TARGET (or never stopping) = OVERFIT,
-// a 50 error for that round, shown as a red X with a bust shake, 2) drum-roll reveal: stops are revealed one by one
-// from worst to best, 0.35 s apart with short reveal and outcome cues; round 3 counts x2, 3) no memorising: the bar
-// speed curve changes per round (linear first, then ease-in and accelerating-with-a-0.2 s-stutter in seeded order),
-// other players' stops appear as ghost ticks after the reveal, an error <= 0.5 pops a gold BENCHMAXXED.
-// Juice kit: shake, pops, particles, leader crown, slow-mo, finish card.
-import {
-  PAL, clamp, rng as mkRng, text, rect, panel, shadow, headTag, drawBackdrop, drawFloor, rankBy,
-  makeJuice, makeJuiceFlow, drawJuiceFlow, drawBg, hasBg, veil, drawActor, JUICE,
-} from './lib-b/common.mjs';
+// Laser Spin Arena. Simulate on a circular floor, then foreshorten only the ground plane.
+import { makeJuice, makeJuiceFlow, drawJuiceFlow, JUICE, clamp } from './lib-b/common.mjs';
+import { seatColor } from './lib-fx/juice.mjs';
+import { drawBg, shadow, tagSlots } from './lib-fx/olympus.mjs';
+import { label, drawBackdrop } from './lib-new-duel/common.mjs';
+import { C, gradient, halo, keyCap, ordinal, pill, polygon, text } from '../ui/draw.mjs';
 
-// Seat identity (D2) and seat colours (D3): label and colour by the select-screen seat
-// (p.seat, falling back to p.index); P4 is pink, gold is kept for coins/stars/tokens and the BENCHMAXXED reward pop.
-const SEAT_COL = ['#8585F9', '#F26D6D', '#6DF2A4', '#F28DC8'];
-const seatOf = (p) => ((p && (p.seat ?? p.index)) || 0) % 4;
-const seatCol = (p) => SEAT_COL[seatOf(p)];
-
-const PLAY = 29.8;        // hard cap: 3 s count + 29.8 s + 0.6 s slow-mo + 1.3 s card = 34.7 s <= durationSec (D5)
-const ROUNDS = 3;
-const INTRO = 1.0, OVERRUN = 0.35, TICK = 0.35, SETTLE = 0.9, STUTTER = 0.2;
-const BUST = 50, MAXXED = 0.5;
-const BAR_X = 120, BAR_W = 360;
-// Separate columns right of the bar (R2-3): per-shot error left-aligned at ERR_X (room for 'MISS 99.9'),
-// running total right-aligned at TOTAL_R (room for '999.9'), place right-aligned at PLACE_R.
-export const COLS = { ERR_X: BAR_X + BAR_W + 6, TOTAL_R: 600, PLACE_R: 630 };
-const CURVE_NAME = { linear: 'LINEAR', ease: 'EASE-IN', stutter: 'STUTTER' };
+const TAU = Math.PI * 2, CX = 320, CY = 214, DEPTH = 0.46;
+const LIMIT = 23, SECOND = 9, TURNS = [5.7, 13.2, 18.8];
+const AIR = 0.62, JUMP = 37, SIZE = 52, INNER = 86, OUTER = 225;
+const center = { align: 'center', base: 'middle', weight: 900 };
+const project = (a, r) => [CX + Math.cos(a) * r, CY + Math.sin(a) * r * DEPTH];
+const height = s => JUMP * 4 * s.air * (AIR - s.air) / (AIR * AIR);
+const ahead = (a, b, dir, span) => ((a - b) * dir % span + span) % span;
 
 export default {
-  id: 'benchmark-shootout',
-  title: 'Benchmark Shootout',
-  kind: 'battle',
-  rules: 'Stop your benchmark bar with A as close to the TARGET as you dare: past it is OVERFIT (50 error). The bar speed changes every round and rounds 2-3 go dark. Round 3 counts x2. Smallest total error wins.',
-  controls: 'A: stop your bar.',
-  durationSec: 35,
+  id: 'benchmark-shootout', kind: 'battle', title: 'Laser Spin Arena', durationSec: 29,
+  rules: 'Jump the spinning laser! Bump rivals into its path. Watch for reversals and a second beam. Last one standing wins!',
+  controls: 'Move to run and bump. A: jump.',
   create(ctx) {
-    const W = ctx.width || 640, H = ctx.height || 360;
-    const fx = makeJuice(ctx);           // the kit's one ctx.rng() call comes first
-    const R = mkRng(ctx);
-    const flow = makeJuiceFlow(ctx, fx, PLAY);
-    const players = ctx.players.slice().sort((a, b) => a.index - b.index);
-    let result = null, anim = 0, tempo = 1;
+    const fx = makeJuice(ctx), flow = makeJuiceFlow(ctx, fx, LIMIT);
+    const starts = { 2: [[-148, 75], [148, -75]], 3: [[-124, 112], [-124, -112], [164, 0]],
+      4: [[-126, 112], [-126, -112], [126, -112], [126, 112]] };
+    const players = ctx.players.map((p, i) => {
+      const [x, y] = (starts[ctx.players.length] || starts[2])[i];
+      return { p, x, y, vx: 0, vy: 0, flip: x < 0, air: 0, land: -1, queue: -1, bumpUntil: 0,
+        outAt: null, contact: false, danger: null, clears: 0, bumps: 0, stride: 0, running: false,
+        nextTurn: 0, steer: 0, radius: 0, lead: 0.2 + ctx.rng() * 0.12, tie: ctx.rng() };
+    });
+    let angle = -Math.PI / 2, direction = 1, beams = 1, speed = 1.42, warning = '', t = 0;
 
-    const S = players.map((p) => ({
-      p, id: p.id, index: p.index, total: 0, errs: [], stop: null, hop: 0, last: null, revealed: false,
-      skill: R.range(0.025, 0.07), plan: 1, // CPU: planned stop value
-    }));
-    const lanes = S.length;
-    const laneH = Math.min(66, Math.floor(260 / lanes));
-    const top = 44;
-    const laneBy = (i) => top + i * laneH + laneH / 2 - 9;
-    const curves = ['linear', ...(R.chance(0.5) ? ['ease', 'stutter'] : ['stutter', 'ease'])];
-
-    const rd = { n: 0, phase: 'intro', t: 0, target: 0.5, dur: 2.4, blind: 1.1, pos: 0, curve: 'linear', stAt: 0, order: [], k: 0 };
-
-    function startRound() {
-      rd.phase = 'intro'; rd.t = 0; rd.pos = 0; rd.k = 0; rd.order = [];
-      rd.curve = curves[rd.n];
-      rd.target = R.range(0.45, 0.9);
-      rd.dur = R.range(2.0, 2.8) - rd.n * 0.2;   // seconds for 0 -> 1 (without the stutter)
-      rd.blind = rd.n === 0 ? 1.1 : R.range(0.4, 0.55);
-      rd.stAt = R.range(0.3, 0.6) * rd.dur;        // stutter starts here (run time)
-      for (const s of S) {
-        s.stop = null; s.revealed = false; s.last = null;
-        // CPUs aim a little short of the target (OVERFIT is a bust), and sometimes still overshoot
-        let err = (R() * 2 - 1 + (R() * 2 - 1)) * 0.5 * s.skill * (1 + rd.n * 0.4) - R.range(0.005, 0.03);
-        if (R.chance(0.1)) err += (R.chance(0.5) ? 1 : -1) * R.range(0.08, 0.18); // fumble
-        s.plan = clamp(rd.target + err, 0.02, 1);
+    function spin(h) {
+      const old = warning;
+      warning = '';
+      for (const turn of TURNS) {
+        if (t < turn && t >= turn - 1.1) warning = 'reverse';
+        if (t >= turn && t - h < turn - 1e-8) direction *= -1;
       }
-      if (rd.n > 0) fx.sfx('tick', 'round');
-    }
-    startRound();
-
-    const runLen = () => rd.dur + (rd.curve === 'stutter' ? STUTTER : 0);
-    function posAt(t) {
-      if (rd.curve === 'ease') { const u = Math.min(1, t / rd.dur); return u * u; }
-      if (rd.curve === 'stutter') {
-        const te = t < rd.stAt ? t : t < rd.stAt + STUTTER ? rd.stAt : t - STUTTER;
-        return Math.min(1, te / rd.dur) ** 1.5;
-      }
-      return Math.min(1, t / rd.dur);
+      if (t < SECOND && t >= SECOND - 1.2) warning = 'double';
+      if (t >= SECOND) beams = 2;
+      if (old !== warning) fx.sfx(warning ? 'tick' : 'hit');
+      speed = (1.42 + t * 0.064) * flow.tempo;
+      if (t > 0.8) angle += direction * speed * h;
     }
 
-    function finishRound() {
-      const mult = rd.n === ROUNDS - 1 ? 2 : 1;
-      for (const s of S) {
-        const miss = s.stop == null, over = miss || s.stop > rd.target + 1e-9;
-        const raw = over ? BUST : Math.abs(s.stop - rd.target) * 100;
-        s.last = { raw, score: raw * mult, miss, over, maxxed: !over && raw <= MAXXED };
-      }
-      // drum roll: worst first, best last (ties: higher seat index first, so the lower index lands last)
-      rd.order = S.slice().sort((a, b) => (b.last.score - a.last.score) || (b.index - a.index));
-      rd.phase = 'reveal'; rd.t = 0; rd.k = 0;
-    }
-
-    function reveal(s, final) {
-      s.revealed = true; s.errs.push(s.last.score); s.total += s.last.score;
-      const i = S.indexOf(s), by = laneBy(i);
-      const x = s.stop == null ? BAR_X + BAR_W - 30 : BAR_X + s.stop * BAR_W;
-      if (s.last.over) {
-        fx.shake(JUICE.SHAKE.bust); fx.sfx('wrong', s.id); // no sprite flash: reveal order depends on everyone's stops (seat-map)
-        fx.pop(s.id, s.last.miss ? 'MISS!' : 'OVERFIT!', clamp(x, BAR_X + 30, BAR_X + BAR_W - 30), by - 8, PAL.red, 14);
-        fx.burst(x, by + 9, JUICE.PART.koColor, 12);
-      } else if (s.last.maxxed) {
-        fx.pop(s.id, 'BENCHMAXXED!', clamp(x, BAR_X + 50, BAR_X + BAR_W - 50), by - 8, PAL.gold, 14);
-        fx.burst(x, by + 9, PAL.gold, 12); fx.shake(JUICE.SHAKE.big);
-        fx.sfx('bonus', s.id);
-      } else fx.sfx(final ? 'coin_gain' : 'tick', s.id);
-      if (final) fx.crown(rankBy(S, (o) => o.total, true)[0]);
-    }
-
-    function decide() {
-      const ids = rankBy(S, (s) => s.total + (ROUNDS - s.errs.length) * 100, true);
-      result = { ranking: ids, winners: [ids[0]] };
-      const best = S.find((s) => s.p.id === ids[0]);
-      flow.finish(result, (best.p.name || 'P' + (seatOf(best.p) + 1)) + ' wins: total error ' + best.total.toFixed(1));
-    }
-
-    function stepPlay(dt) {
-      if (rd.phase === 'intro') {
-        rd.t += dt;
-        if (rd.t >= INTRO) { rd.phase = 'run'; rd.t = 0; fx.sfx('tick', 'bar'); }
-        return;
-      }
-      if (rd.phase === 'run') {
-        rd.t += dt * tempo;
-        rd.pos = posAt(rd.t);
-        for (const s of S) {
-          if (s.stop != null) continue;
-          const hit = s.p.cpu ? rd.pos >= s.plan : flow.human(s.p).pA;
-          if (hit) { s.stop = rd.pos; s.hop = 0.2; fx.sfx('jump', s.id); fx.squash(s.id, 'jump'); }
+    function run(s, h) {
+      let dx, dy, jump;
+      if (s.p.cpu) {
+        // Vary orbit and lane; only roll a new jump plan after a pass, not every frame.
+        if (t >= s.nextTurn) {
+          s.nextTurn = t + 0.65 + ctx.rng() * 1.4;
+          s.steer = (ctx.rng() - 0.5) * 140;
+          s.radius = 126 + ctx.rng() * 87;
         }
-        if (S.every((s) => s.stop != null) || rd.t >= runLen() + OVERRUN) finishRound();
-        return;
+        const r = Math.hypot(s.x, s.y), radial = (s.radius - r) * 1.45;
+        dx = (s.x * radial - s.y * s.steer) / r;
+        dy = (s.y * radial + s.x * s.steer) / r;
+        const eta = ahead(Math.atan2(s.y, s.x), angle, direction, TAU / beams) / Math.max(0.5, speed - direction * s.steer / r);
+        jump = t > 0.8 && eta < s.lead && !s.contact && !s.air;
+      } else {
+        const input = flow.human(s.p);
+        dx = Number(input.right) - Number(input.left); dy = Number(input.down) - Number(input.up);
+        const scale = 198 / (Math.hypot(dx, dy) || 1);
+        dx *= scale; dy *= scale; jump = input.pA;
       }
-      if (rd.phase === 'reveal') {
-        rd.t += dt;
-        while (rd.k < rd.order.length && rd.t >= (rd.k + 1) * TICK) { reveal(rd.order[rd.k], rd.k === rd.order.length - 1); rd.k++; }
-        if (rd.k >= rd.order.length && rd.t >= rd.order.length * TICK + SETTLE) {
-          rd.n++;
-          if (rd.n >= ROUNDS) { rd.phase = 'over'; decide(); } else startRound();
-        }
+      if (s.air) {
+        s.air = Math.max(0, s.air - h);
+        if (!s.air) { s.land = t; fx.squash(s.p.id, 'land'); fx.burst(CX + s.x, CY + s.y * DEPTH, C.white, 4); }
+      }
+      if (jump) s.queue = t + 0.095;
+      if (s.queue >= t && !s.air && t - s.land > 0.105) {
+        s.queue = -1; s.air = AIR;
+        fx.squash(s.p.id, 'jump'); fx.sfx('jump', s.p.id);
+      }
+      const grip = s.bumpUntil > t ? 1.8 : s.air ? 7 : 16;
+      s.vx += (dx - s.vx) * grip * h; s.vy += (dy - s.vy) * grip * h;
+      s.x += s.vx * h; s.y += s.vy * h;
+      const v = Math.hypot(s.vx, s.vy);
+      if (Math.abs(s.vx) > 6) s.flip = s.vx > 0;
+      s.running = v > 11; s.stride += v * h;
+    }
+
+    function collide(a, b) {
+      if (Math.abs(height(a) - height(b)) > 24) return;
+      const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+      if (d >= 43) return;
+      const nx = d ? dx / d : 1, ny = d ? dy / d : 0;
+      const impact = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+      const kick = impact > 45 && t >= Math.max(a.bumpUntil, b.bumpUntil);
+      for (const s of [a, b]) {
+        const sign = s === a ? -1 : 1;
+        s.x += sign * nx * (43 - d) / 2; s.y += sign * ny * (43 - d) / 2;
+        if (!kick) continue;
+        s.vx += sign * nx * (100 + impact * 0.65); s.vy += sign * ny * (100 + impact * 0.65);
+        s.bumpUntil = t + 0.19; s.bumps++;
+      }
+      if (kick) {
+        fx.sfx('hit'); fx.shake(JUICE.SHAKE.hit); fx.hitStop(40);
+        fx.burst(CX + (a.x + b.x) / 2, CY + (a.y + b.y) * DEPTH / 2 - 12, C.white, 10);
       }
     }
 
-    function timeUp() {
-      if (rd.phase === 'intro' || rd.phase === 'run') finishRound();
-      if (rd.phase === 'reveal') while (rd.k < rd.order.length) { reveal(rd.order[rd.k], rd.k === rd.order.length - 1); rd.k++; }
-      for (const s of S) while (s.errs.length < ROUNDS) { s.errs.push(100); s.total += 100; }
-      rd.phase = 'over';
-      decide();
+    function checkBeam(s) {
+      const r = Math.hypot(s.x, s.y) || 1, k = clamp(r, INNER, OUTER) / r;
+      s.x *= k; s.y *= k;
+      const dot = s.x * Math.cos(angle) + s.y * Math.sin(angle);
+      const gap = Math.abs(s.x * Math.sin(angle) - s.y * Math.cos(angle));
+      const touching = t > 0.8 && (beams === 2 || dot > 0) && gap <= 13;
+      if (!touching) s.contact = false;
+      if (touching && !s.contact) { s.contact = true; s.danger = t; }
+      if (s.danger == null) return;
+      // A narrow late-input window also catches fast beams that crossed between two displayed frames.
+      if (s.air || t - s.land < 0.055) {
+        s.danger = null; s.clears++;
+        if (s.p.cpu) s.lead = ctx.rng() < 0.08 + t * 0.012 ? -1 : 0.16 + ctx.rng() * 0.19;
+        fx.burst(CX + s.x, CY + s.y * DEPTH - 4, ['#79FAFF', C.white], 6);
+      } else if (t - s.danger >= 0.055) {
+        s.outAt = t; s.danger = null;
+        s.koStart = fx.t; fx.shake(JUICE.SHAKE.ko); fx.hitStop(JUICE.HITSTOP_MS.ko);
+        fx.burst(CX + s.x, CY + s.y * DEPTH - 15, [seatColor(s.p), '#FF44AA', C.white], 20);
+        fx.sfx('hit');
+      }
     }
 
-    // ---------- drawing (reads state only) ----------
-    function redX(g, x, y) {
-      for (let k = -5; k <= 5; k++) { rect(g, x + k - 1, y + k - 1, 3, 3, PAL.red); rect(g, x + k - 1, y - k - 1, 3, 3, PAL.red); }
-    }
-    const shownResult = (s) => (rd.phase === 'reveal' || rd.phase === 'over') && s.revealed && s.last;
-    function errText(s) {
-      const r = s.last;
-      if (r.miss) return 'MISS ' + r.score.toFixed(0);
-      if (r.over) return 'OVER ' + r.score.toFixed(0);
-      return '±' + r.score.toFixed(1);
+    function step(h) {
+      t = flow.sinceGo;
+      spin(h);
+      const live = players.filter(s => s.outAt == null);
+      for (const s of live) run(s, h);
+      for (let i = 0; i < live.length; i++) for (let j = 0; j < i; j++) collide(live[i], live[j]);
+      for (const s of live) checkBeam(s);
+      if (live.filter(s => s.outAt == null).length > 1 && !flow.timeUp()) return;
+      // Survival is primary. Break simultaneous eliminations/deadline ties by clears, then seeded order.
+      const ranked = players.slice().sort((a, b) => (b.outAt ?? Infinity) - (a.outAt ?? Infinity) || b.clears - a.clears || b.tie - a.tie);
+      const ranking = ranked.map(s => s.p.id);
+      fx.crown(ranking[0]);
+      flow.finish({ ranking, winners: [ranking[0]] }, ranked.map((s, i) => `${ordinal(i + 1)} ${label(s.p)}`).join('    '));
     }
 
-    function drawBars(g) {
-      const tx = BAR_X + rd.target * BAR_W;
-      S.forEach((s, i) => {
-        const by = laneBy(i);
-        const col = seatCol(s.p);
-        // track: 2 px dark outline, translucent inside (C2)
-        rect(g, BAR_X - 2, by - 2, BAR_W + 4, 22, PAL.deep);
-        g.save(); g.globalAlpha = 0.75; rect(g, BAR_X, by, BAR_W, 18, PAL.navy); g.restore();
-        for (let k = 1; k < 10; k++) rect(g, BAR_X + (k * BAR_W) / 10, by + 14, 1, 4, PAL.peri2);
-        const done = shownResult(s);
-        const blindRound = rd.n > 0 && rd.phase !== 'over';
-        if (rd.phase === 'run' && s.stop == null) {
-          const dark = rd.pos > rd.blind;
-          rect(g, BAR_X, by + 2, Math.min(rd.pos, rd.blind) * BAR_W, 14, col);
-          if (dark) text(g, '???', BAR_X + rd.blind * BAR_W + 22, by + 9, { size: 10, color: PAL.white });
-        } else if (s.stop != null && !done && (rd.phase === 'run' || rd.phase === 'reveal')) {
-          // locked in, not revealed yet: in blind rounds the bar stays dark past the blind point
-          const v = blindRound ? Math.min(s.stop, rd.blind) : s.stop;
-          rect(g, BAR_X, by + 2, v * BAR_W, 14, col);
-          if (blindRound) text(g, 'LOCKED', BAR_X + rd.blind * BAR_W + 30, by + 9, { size: 9, color: PAL.white });
-          else rect(g, BAR_X + s.stop * BAR_W - 1, by - 3, 3, 24, PAL.white);
-        } else if (done) {
-          const v = s.stop == null ? 1 : s.stop;
-          rect(g, BAR_X, by + 2, v * BAR_W, 14, col);
-          if (s.stop != null) rect(g, BAR_X + s.stop * BAR_W - 1, by - 3, 3, 24, PAL.white);
-          if (s.last.over) redX(g, s.stop == null ? BAR_X + BAR_W - 8 : BAR_X + s.stop * BAR_W, by + 9);
-          // ghost ticks: the other players' stops this round, once revealed
-          for (const o of S) {
-            if (o === s || !o.revealed || o.stop == null) continue;
-            g.save(); g.globalAlpha = 0.75; rect(g, BAR_X + o.stop * BAR_W - 1, by - 4, 2, 6, seatCol(o.p)); g.restore();
-          }
+    function drawPlayers(g) {
+      const bodies = players.filter(s => s.outAt == null || fx.t - s.koStart < 0.55).map(s => ({
+        s, x: CX + s.x, base: CY + DEPTH * s.y, y: CY + DEPTH * s.y - height(s), h: SIZE,
+      })).sort((a, b) => a.base - b.base);
+      const slot = tagSlots(bodies);
+      for (const { s, x, y, base } of bodies) {
+        if (s.outAt != null) {
+          // Spin out away from the pillar; another player's particles cannot change this trajectory.
+          const u = (fx.t - s.koStart) / 0.55;
+          g.save(); g.translate(x + Math.sign(s.x) * 36 * u, y - 22 - Math.sin(u * Math.PI) * 34);
+          g.rotate(Math.sign(s.x) * TAU * u); g.scale(1 - u, 1 - u);
+          fx.drawSprite(g, s.p, 0, SIZE / 2, { frame: 3, size: SIZE });
+          g.restore(); continue;
         }
-      });
-      // target mark across all lanes
-      const yEnd = top + lanes * laneH;
-      rect(g, tx - 1, top - 2, 3, yEnd - top, PAL.white);
-      g.save(); g.globalAlpha = 0.25; rect(g, tx - 6, top - 2, 13, yEnd - top, PAL.peri); g.restore();
-      panel(g, tx - 26, top - 16, 52, 14, PAL.navy, PAL.white);
-      text(g, 'TARGET', tx, top - 9, { size: 8, color: PAL.white, shadow: false });
-    }
-
-    function drawLanesFront(g) {
-      const ranked = rankBy(S, (s) => s.total, true);
-      S.forEach((s, i) => {
-        const y = top + i * laneH, by = laneBy(i);
-        const h = Math.min(48, laneH - 10);
-        shadow(g, 56, y + laneH - 4, 22);
-        drawActor(g, fx, s.p, 56, y + laneH - 4 - (s.hop > 0 ? 6 : 0), { h, air: s.hop > 0, t: anim });
-        if (fx.leader === s.id) fx.drawCrown(g, 56, y + laneH - 6 - h);
-        headTag(g, s.p, 88, by + 2);
-        // columns: error | total | place, each in its own column (never overlapping)
-        if (shownResult(s)) {
-          const r = s.last;
-          text(g, errText(s), COLS.ERR_X, by + 9, { size: 11, align: 'left', color: r.over ? PAL.red : r.raw < 3 ? PAL.green : PAL.text, mono: true });
-        }
-        const place = ranked.indexOf(s.p.id) + 1;
-        text(g, s.total.toFixed(1), COLS.TOTAL_R, by + 9, { size: 12, align: 'right', color: PAL.white, mono: true });
-        if (s.errs.length) text(g, ['1st', '2nd', '3rd', '4th'][place - 1], COLS.PLACE_R, by + 9, { size: 10, align: 'right', color: place === 1 ? PAL.green : PAL.peri });
-      });
-    }
-
-    function drawHud(g) {
-      const x2 = rd.n >= ROUNDS - 1;
-      panel(g, 8, 4, 176, 22, PAL.deep, x2 ? PAL.red : PAL.peri);
-      text(g, 'ROUND ' + Math.min(ROUNDS, rd.n + 1) + ' / ' + ROUNDS + (x2 ? '  x2!' : rd.n > 0 ? '  BLIND' : ''), 96, 15, { size: 11, color: PAL.white });
-      panel(g, W - 158, 4, 150, 22, PAL.deep, PAL.peri);
-      text(g, 'TOTAL ERROR', W - 83, 15, { size: 11, color: PAL.white });
-      if (!flow.playing) return; // countdown and finish carry their own instructions
-      const yEnd = top + lanes * laneH;
-      if (rd.phase === 'intro' && flow.playing && flow.sinceGo > 0.7) {
-        text(g, 'ROUND ' + (rd.n + 1) + ' - ' + CURVE_NAME[rd.curve] + (rd.n > 0 ? ' - BLIND' : '') + (x2 ? ' - x2!' : ''), W / 2, yEnd + 14, { size: 14, color: x2 ? PAL.red : PAL.peri });
-      } else if (rd.phase === 'reveal') text(g, 'REVEAL...', W / 2, yEnd + 14, { size: 12, color: PAL.white });
-      else text(g, 'A: STOP!  (past TARGET = OVERFIT)', W / 2, yEnd + 14, { size: 12, color: rd.phase === 'run' ? PAL.white : PAL.peri2 });
+        shadow(g, x, base + 1, 34 - height(s) * 0.27);
+        const frame = s.air ? 3 : s.running ? 1 + Math.floor(s.stride / 12) % 2 : 0;
+        fx.drawSprite(g, s.p, x, y, { frame, size: SIZE, flip: s.p.id === 'jquesnelle' ? !s.flip : s.flip });
+        const [tx, ty] = slot(x, y - SIZE - 4, 24);
+        pill(g, tx - 12, ty - 12, 24, 13, { border: seatColor(s.p), top: C.navy });
+        text(g, label(s.p), tx, ty - 5, { ...center, size: 10, color: seatColor(s.p), shadow: null });
+        if (s.bumpUntil > t) halo(g, x, base, 22, C.white, 0.5, 7);
+      }
     }
 
     return {
-      update(dt) {
-        if (!(dt > 0)) dt = 0;
-        // sim in fixed STEP ticks on the sim clock (frozen by hit-stop, paid back after); time limit on the raw clock
-        anim += flow.update(dt, (h) => {
-          if (result) return;
-          tempo = flow.tempo;                 // a rule: x1.25 bar speed in the last 5 s of the cap
-          stepPlay(h);
-          if (!result && flow.timeUp()) timeUp();
-        });
-        for (const s of S) s.hop = Math.max(0, s.hop - dt);
-        return flow.done ? result : null;
-      },
+      update(dt) { flow.update(dt, step); return flow.done ? flow.result : null; },
       draw(g) {
         g.imageSmoothingEnabled = false;
-        drawBg(g, ctx, W, H, () => { drawBackdrop(g, W, H); drawFloor(g, 0, 300, W, H - 300, 32); });
-        if (flow.carding) { drawJuiceFlow(g, W, H, flow, fx, ctx.players, 'BENCHMARK SHOOTOUT'); return; }
-        // calm the art behind each lane so bars and columns read at once (C2)
-        if (hasBg(ctx)) for (let i = 0; i < lanes; i++) veil(g, 6, top + i * laneH + 2, W - 12, laneH - 4, PAL.deep, 0.35, false);
-        drawHud(g);
+        if (!drawBg(g, ctx.bg, 0.21)) drawBackdrop(g, 640, 360);
+        if (flow.carding) { fx.drawFinishCard(g, flow.result, ctx.players, flow.banner); return; }
         fx.beginWorld(g);
-        drawBars(g);
+        marble(g, fx.t);
+        if (warning === 'double') beam(g, angle + Math.PI, direction, t, true);
+        for (let i = 0; i < beams; i++) beam(g, angle + i * Math.PI, warning === 'reverse' ? -direction : direction, fx.t, false);
+        pillar(g, fx.t, warning);
+        drawPlayers(g);
         fx.endWorld(g);
-        drawLanesFront(g);   // characters, tags and columns stay unshaken
         fx.drawOverlay(g);
-        drawJuiceFlow(g, W, H, flow, fx, ctx.players, 'BENCHMARK SHOOTOUT', 'Press A to stop your bar ON or just before the TARGET. 3 rounds.', [
-          { s: 'A: stop your bar as close to the TARGET as you dare', color: PAL.white },
-          { s: 'Past it = OVERFIT (50 error). Round 3 counts x2', color: PAL.red },
-        ], { x: 120, w: 500, y: 300, lineH: 20, size: 13 });   // bottom band, right of the lane tags: covers no one
+        if (flow.playing) {
+          fx.drawTimer(g, 564, 334, flow.clockLeft);
+          pill(g, 10, 6, 90, 25, { border: '#89E7FF' });
+          keyCap(g, 'A', 16, 10, '#8FEAFF');
+          text(g, 'JUMP', 64, 19, { ...center, color: C.white, size: 13 });
+          const word = warning === 'double' ? 'DOUBLE!' : warning ? 'REVERSE!' : `${players.filter(s => s.outAt == null).length} LEFT`;
+          pill(g, 520, 6, 110, 25, { border: warning ? C.gold : C.lilac, top: warning ? '#BA3057' : C.indigo, pulse: !!warning, t });
+          text(g, word, 575, 19, { ...center, color: warning ? '#FFF794' : C.white, size: 13 });
+        }
+        drawJuiceFlow(g, 640, 360, flow, fx, ctx.players, 'LASER SPIN ARENA', 'A: Jump the laser!  Run into rivals to bump them.', null,
+          { titleY: 22, numY: 79, numSize: 39, y: 322, w: 364 });
+      },
+      get state() {
+        return { phase: flow.phase, t, angle, direction, speed, beams, warning,
+          players: players.map(s => ({ id: s.p.id, x: s.x, y: s.y, height: height(s), outAt: s.outAt, clears: s.clears, bumps: s.bumps })) };
       },
       dispose() {},
     };
   },
 };
+
+function oval(g, x, y, rx, ry, color) {
+  g.save(); g.translate(x, y); g.scale(1, ry / rx);
+  g.beginPath(); g.arc(0, 0, rx, 0, TAU); g.fillStyle = color; g.fill(); g.restore();
+}
+function line(g, points, color, width) {
+  g.beginPath(); g.moveTo(...points[0]);
+  for (let i = 1; i < points.length; i++) g.lineTo(...points[i]);
+  g.strokeStyle = color; g.lineWidth = width; g.stroke();
+}
+
+function marble(g, t) {
+  // Receding arcade, fluted buttresses and a double gold inlay around the stone drum.
+  oval(g, CX, CY, 290, 290 * DEPTH, '#484369');
+  oval(g, CX, CY - 3, 287, 287 * DEPTH, '#C5BDD0');
+  oval(g, CX, CY - 1, 282, 282 * DEPTH, '#E4D1A6');
+  for (let i = 0; i <= 16; i++) {
+    const a = Math.PI + i * Math.PI / 16, [x, y] = project(a, 279);
+    const h = 32 + 10 * Math.abs(Math.cos(a));
+    if (i < 16) {
+      const [x2, y2] = project(a + Math.PI / 16, 279);
+      const points = [[x, y], [x, y - h + 12], [(3 * x + x2) / 4, y - h + 1], [(x + x2) / 2, (y + y2) / 2 - h - 3], [(3 * x2 + x) / 4, y2 - h + 1], [x2, y2 - h + 12], [x2, y2]];
+      line(g, points, '#4D4773', 12); line(g, points, '#DFDCE4', 8); line(g, points, '#FFF7DB', 3);
+    }
+    polygon(g, [[x - 7, y], [x - 5, y - h], [x + 5, y - h], [x + 7, y]], gradient(g, x - 7, y, x + 7, y, '#676799', '#FFFBDE', '#9893B9'));
+    oval(g, x, y + 1, 11, 4, '#615679'); oval(g, x, y - 1, 10, 3, '#E9DCBC');
+    oval(g, x, y - h, 9, 3, '#C58637'); oval(g, x, y - h - 2, 9, 3, '#FFF2AA');
+    if (i % 4 === 0) {
+      halo(g, x, y - h - 9, 25, '#FFAC34', 0.87);
+      polygon(g, [[x - 5, y - h - 3], [x - 4, y - h - 14], [x, y - h - 10], [x + 2 * Math.sin(9 * t + i), y - h - 22], [x + 6, y - h - 9], [x + 3, y - h - 3]], '#FFAB32');
+      oval(g, x, y - h - 7, 3, 6, '#FFFFAF');
+    }
+  }
+  for (const [r, dy, c] of [[274, 14, '#36315D'], [273, 10, '#7977A0'], [273, 5, '#FFCF71'], [274, 2, '#FFF4DA'], [269, 0, '#817CA1'], [266, 0, '#393869'], [248, 0, '#CE883D'], [245, 0, '#FFF3AA']]) {
+    oval(g, CX, CY + dy, r, r * DEPTH, c);
+  }
+  oval(g, CX, CY, 241, 241 * DEPTH, gradient(g, CX, CY - 115, CX, CY + 115, '#B9B2CA', '#FFF6DF', '#CEC9D7'));
+  for (let i = 0; i < 32; i++) {
+    const a = TAU * i / 32;
+    const gem = [project(a - 0.038, 257), project(a, 264), project(a + 0.038, 257), project(a, 250)];
+    polygon(g, gem, i % 4 ? '#ABA6DF' : '#FFD576');
+    if (i % 2) continue;
+    line(g, [project(a, 76), project(a, 241)], '#6A629033', 1.3);
+    polygon(g, [project(a - 0.15, 64), project(a, i % 4 ? 118 : 165), project(a + 0.15, 64)], '#978CB533');
+    polygon(g, [project(a, 64), project(a, i % 4 ? 118 : 165), project(a + 0.15, 64)], '#FFFFFF5E');
+  }
+  for (const r of [72, 79, 219, 224]) {
+    g.save(); g.translate(CX, CY); g.scale(1, DEPTH); g.beginPath(); g.arc(0, 0, r, 0, TAU);
+    g.strokeStyle = '#B48C5677'; g.lineWidth = 2; g.stroke(); g.restore();
+  }
+}
+
+function beam(g, a, dir, t, ghost) {
+  const end = project(a, 259), tip = [end[0], end[1] - 7];
+  g.save(); g.lineJoin = g.lineCap = 'round';
+  if (ghost) g.globalAlpha *= 0.32 + 0.13 * Math.sin(t * 28);
+  const color = ghost ? '#FF9B24' : '#FF206C';
+  for (let j = 8; j > 0; j--) {
+    const b = a - dir * j * 0.03;
+    polygon(g, [[CX, CY - 7], project(b, 241), project(b + dir * 0.032, 241)], `rgba(243,36,107,${0.27 - j * 0.03})`);
+  }
+  line(g, [[CX, CY + 2], end], '#631B524D', 10);
+  for (const [w, c] of [[23, '#FF56924F'], [14, '#C71158'], [11, color], [7, '#FFABCB'], [4, '#FFFFFF']]) line(g, [[CX, CY - 8], tip], c, w);
+  const sparks = [];
+  for (let i = 0; i <= 28; i++) {
+    const [x, y] = project(a, 259 * i / 28), wobble = Math.sin(i * 42 + Math.floor(t * 22)) * 9;
+    sparks.push([x - Math.sin(a) * wobble, y - 7 + Math.cos(a) * wobble]);
+  }
+  line(g, sparks, color, 3); line(g, sparks, '#FFFADF', 1.5);
+  halo(g, ...tip, 32, color, 1); oval(g, ...tip, 6, 6, C.white);
+  for (const u of [0.115, 0.205]) {
+    const b = a + dir * u, [x, y] = project(b, 257);
+    g.save(); g.translate(x, y - 7); g.rotate(Math.atan2(dir * Math.cos(b) * DEPTH, -dir * Math.sin(b)));
+    const chevron = [[-6, -7], [4, 0], [-6, 7]];
+    line(g, chevron, C.deep, 7); line(g, chevron, ghost ? C.gold : '#FF7092', 4); g.restore();
+  }
+  g.restore();
+}
+
+function pillar(g, t, warning) {
+  const brass = gradient(g, CX - 32, 0, CX + 32, 0, '#91502E', '#FFCF65', '#FFF7B6', '#C07C28', '#6D3A30');
+  shadow(g, CX, CY, 96);
+  for (const [r, off, c] of [[48, 6, '#44385A'], [47, 1, brass], [42, -3, '#FFF3BC'], [35, -5, C.navy], [30, -10, brass], [27, -15, '#625493'], [27, -20, brass]]) {
+    oval(g, CX, CY + off, r, r * 0.36, c);
+  }
+  const x = CX, y = CY - 47 + 2 * Math.sin(t * 4);
+  halo(g, x, y, 56, warning ? '#FF6A37' : '#9941FF', 0.88);
+  g.save(); g.translate(x, y);
+  const facets = [[0, -32], [21, -7], [16, 11], [0, 27], [-16, 11], [-21, -7]];
+  line(g, [...facets, facets[0]], '#4A217B', 5);
+  facets.forEach((pt, i) => polygon(g, [pt, facets[(i + 1) % 6], [0, -3]], ['#B4EFFF', '#8553E0', '#4A28BC', '#982DF2', '#DC68FA', '#E6CCFF'][i]));
+  line(g, [...facets, facets[0]], '#FFEEFF', 1.5);
+  const bolt = [[2, -17], [-10, 2], [-2, 2], [-7, 16], [11, -4], [3, -4], [9, -17]];
+  line(g, [...bolt, bolt[0]], '#56267F', 3); polygon(g, bolt, '#FFF77B');
+  g.restore();
+}
