@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import relic from '../src/minigames/grounding-check.mjs';
+import globe from '../src/minigames/grounding-check.mjs';
 import crumble from '../src/minigames/cache-eviction.mjs';
 import potato from '../src/minigames/merge-conflict.mjs';
-import shower from '../src/minigames/token-rush.mjs';
-import race from '../src/minigames/rate-limit-dash.mjs';
+import lead from '../src/minigames/token-rush.mjs';
+import sky from '../src/minigames/rate-limit-dash.mjs';
 import island from '../src/minigames/context-overflow.mjs';
 import { seatColor } from '../src/minigames/lib-fx/juice.mjs';
+import { rngFrom } from '../src/ui/util.mjs';
 
 const DT = 1 / 60;
 const manifest = JSON.parse(readFileSync(new URL('../assets/audio-manifest.json', import.meta.url))).sfx;
@@ -34,11 +35,15 @@ function rig(mod, n = 4, seed = 7, cpu = false, values = [], juice = true) {
     return null;
   }
   function draw() {
-    const words = [], sprites = [], stack = [];
+    const words = [], sprites = [], stack = [], curves = [];
     let x = 0, y = 0, bg = false;
     const g = new Proxy({ globalAlpha: 1,
       save() { stack.push([x, y]); }, restore() { [x, y] = stack.pop(); },
       translate(dx, dy) { x += dx; y += dy; },
+      ellipse(cx, cy, rx, ry) {
+        assert.ok([cx, cy, rx, ry].every(Number.isFinite), 'ellipse needs two numeric radii');
+        curves.push({ x: x + cx, y: y + cy, rx, ry });
+      },
       createLinearGradient: () => ({ addColorStop() {} }), createRadialGradient: () => ({ addColorStop() {} }),
       measureText: s => ({ width: String(s).length * 6 }),
       drawImage(img, dx, dy, w, h) {
@@ -49,16 +54,16 @@ function rig(mod, n = 4, seed = 7, cpu = false, values = [], juice = true) {
     }, { get: (o, k) => k in o ? o[k] : () => {} });
     drawing = true; game.draw(g); drawing = false;
     assert.ok(bg); assert.equal(stack.length, 0);
-    return { words, sprites, player: i => sprites.find(s => s.i === i),
+    return { words, sprites, curves, player: i => sprites.find(s => s.i === i),
       tags: words.filter(e => /^P[1-4]$/.test(e.word)) };
   }
   return { game, tick, draw, sounds, held, players };
 }
 
-for (const [mod, id, name] of [[relic, 'grounding-check', 'Relic Whack'], [crumble, 'cache-eviction', 'Crumble Temple']]) {
+for (const [mod, id, name] of [[globe, 'grounding-check', 'Globe Gunners'], [crumble, 'cache-eviction', 'Crumble Temple']]) {
   test(`${name}: contract, seeded draws and time budget at 1x and 8x`, () => {
     assert.equal(mod.id, id); assert.equal(mod.kind, '4way'); assert.equal(mod.title, name);
-    assert.match(mod.controls, /A: (Slam|Shove)/); assert.ok(mod.durationSec <= 30);
+    assert.match(mod.controls, /A: (Fire|Shove)/); assert.ok(mod.durationSec <= 30);
     const winners = new Set();
     for (let seed = 1; seed <= 50; seed++) {
       const n = seed <= 4 ? seed : 4;
@@ -83,7 +88,7 @@ for (const [mod, id, name] of [[relic, 'grounding-check', 'Relic Whack'], [crumb
   });
 }
 
-for (const mod of [shower, island, race, potato, relic, crumble]) {
+for (const mod of [lead, island, sky, potato, globe, crumble]) {
   test(`${mod.title}: no placeholder art or developer labels; tags clear faces`, () => {
     const src = readFileSync(new URL(`../src/minigames/${mod.id}.mjs`, import.meta.url), 'utf8');
     assert.doesNotMatch(src, /fillRect|Math\.random|EVICT|\b429\b|\?!/);
@@ -107,26 +112,36 @@ for (const mod of [shower, island, race, potato, relic, crumble]) {
   });
 }
 
-function scores(r) {
-  return r.draw().words.filter(w => w.y === 49 && /^\d+$/.test(w.word)).map(w => Number(w.word));
-}
-
-test('Relic Whack: contested gem pays once; a seeded tie can go to either player', () => {
-  for (const tie of [0.1, 0.9]) {
-    const r = rig(relic, 2, 8, false, [0.2, 0.44, 0.5, 0.8, 0.8, tie]);
-    r.tick(115); r.tick(34, '1:left'); r.tick(1, '0:a', '1:a');
-    assert.deepEqual(scores(r), tie < 0.5 ? [1, 0] : [0, 1]);
-  }
+test('Globe Gunners: the globe has a full circular surface, not just an outer orbit', () => {
+  const r = rig(globe);
+  assert.ok(r.draw().curves.some(c => c.rx === c.ry && c.rx >= 140 && c.x === 320));
 });
 
-test('Relic Whack: crown +3, then a spiked bomb costs 2 and locks the runner', () => {
-  const r = rig(relic, 2, 8, false, [0.2, 0.44, 0.95, 0.8, 0.8, 0.44, 0.1, 0.8, 0.8]);
-  r.tick(145); r.tick(1, '0:a'); assert.deepEqual(scores(r), [3, 0]);
-  r.tick(40); r.tick(1, '0:a'); assert.deepEqual(scores(r), [1, 0]);
-  const before = r.draw().player(0);
-  r.held.add('0:right'); r.tick(14);
-  assert.ok(Math.abs(r.draw().player(0).x - before.x) <= 2);
-  assert.ok(r.sounds.includes('coin_lose'));
+test('Globe Gunners: steering changes heading, firing dashes back and a miss pays nothing', () => {
+  const r = rig(globe, 2); r.tick(108);
+  const start = r.draw().player(0);
+  r.held.add('0:up'); r.tick(14);
+  const aim = r.draw().player(0);
+  assert.ok(aim.y < start.y - 10);
+  r.tick(1, '0:a'); r.held.clear(); r.tick(7, '0:a');
+  assert.ok(r.draw().player(0).y > aim.y + 3);
+  r.tick(105);
+  assert.equal(r.sounds.filter(k => k === 'throw').length, 1);
+  assert.ok(!r.sounds.includes('hit'));
+  assert.equal(r.tick(globe.durationSec * 60).winners.length, 2);
+});
+
+test('Globe Gunners: one-key aim hits, knocks the target back, then pays a three-hit KO', () => {
+  const r = rig(globe, 2); r.tick(108);
+  const scores = () => valuesOnScreen(r, /^\d+ pts$/);
+  const start = r.draw().player(1);
+  r.tick(54, '0:a');
+  assert.ok(r.draw().player(1).x > start.x + 5);
+  assert.deepEqual(scores(), [1, 0]);
+  r.tick(60, '0:a'); r.tick(60, '0:a');
+  assert.deepEqual(scores(), [5, 0]);
+  assert.equal(r.sounds.filter(k => k === 'hit').length, 3);
+  assert.deepEqual(r.tick(globe.durationSec * 60).winners, ['s0']);
 });
 
 test('Crumble Temple: a directional shove covers one step, opposite keys cancel', () => {
@@ -151,12 +166,53 @@ test('Bumper Island: charging holds position, release launches and falling elimi
   assert.deepEqual(result, { ranking: ['s1', 's0'], winners: ['s1'] });
 });
 
-test('Temple Hurdles: A creates a jump arc and lands on the same lane', () => {
-  const r = rig(race); r.tick(110);
-  const start = r.draw().player(0); r.tick(19, '0:a');
-  const peak = r.draw().player(0);
-  assert.equal(peak.f, 3); assert.ok(start.y - peak.y > 55);
-  r.tick(23); assert.equal(r.draw().player(0).y, start.y);
+test('Sky Launch: the starting hint clears every helmet, even with four lanes', () => {
+  for (const seats of [1, 2, 3, 4]) {
+    const { words, sprites } = rig(sky, seats).draw();
+    const hint = words.find(w => w.word.startsWith('Alternate'));
+    for (const s of sprites) assert.ok(s.y - s.h - 3 > hint.y + 14, `hint covers player ${s.i}`);
+  }
+});
+
+test('Sky Launch: 5 seconds of alternation, no repeated direction, A substitutes one slide', () => {
+  const r = rig(sky, 2); r.tick(108);
+  const gauges = () => valuesOnScreen(r, /^\d+%$/);
+  r.tick(1, '0:left', '1:a');
+  const first = gauges(); assert.equal(first.length, 2); assert.ok(first[0] > 0);
+  assert.equal(first[0], first[1]);
+  r.tick(1, '0:left', '1:a'); assert.deepEqual(gauges(), [first[0], first[1] * 2]);
+  r.tick(297, '0:right', '1:right', '1:left');
+  assert.deepEqual(gauges(), [first[0] * 2, first[0] * 2]);
+  r.tick(1); assert.ok(r.draw().words.some(w => w.word === '15°'));
+});
+
+test('Sky Launch: lock once at 45°, launch at 7.5s, then outdistance the same charge at 15°', () => {
+  const r = rig(sky, 2); r.tick(108);
+  for (let i = 0; i < 30; i++) r.tick(10, '0:a', '1:a');
+  r.tick(1, '1:a'); r.tick(17); r.tick(1, '0:a');
+  r.tick(130, '0:a');
+  const dial = r.draw().words.map(w => w.word);
+  assert.ok(dial.includes('45°') && dial.includes('15°'));
+  assert.ok(!r.sounds.includes('power_shot'));
+  r.tick(1); assert.ok(r.sounds.includes('power_shot'));
+  r.tick(100);
+  const distances = r.draw().words.filter(w => /^\d+\.\dm$/.test(w.word)).map(w => parseFloat(w.word));
+  assert.equal(distances.length, 2); assert.ok(distances[0] > distances[1]);
+  assert.deepEqual(r.tick(sky.durationSec * 60).winners, ['s0']);
+});
+
+test('Sky Launch: steering crosses high and low rings, then bounces on landing', () => {
+  const r = rig(sky, 2); r.tick(108);
+  for (let i = 0; i < 30; i++) r.tick(10, '0:a', '1:a');
+  r.tick(18); r.tick(132, '0:a', '1:a');
+  const atLaunch = r.sounds.length;
+  r.held.add('0:up'); r.held.add('1:down'); r.tick(35);
+  const high = r.draw().player(0).y, low = r.draw().player(1).y;
+  r.held.clear(); r.held.add('0:down'); r.held.add('1:up'); r.tick(28);
+  assert.ok(r.draw().player(0).y > high + 7 && r.draw().player(1).y < low - 7);
+  assert.ok(r.tick(sky.durationSec * 60));
+  const flight = r.sounds.slice(atLaunch);
+  assert.ok(flight.includes('bonus') && flight.includes('jump'));
 });
 
 test('Hot Potato Bomb: only a dash passes the bomb; immediate pass-back is blocked', () => {
@@ -171,9 +227,61 @@ test('Hot Potato Bomb: only a dash passes the bomb; immediate pass-back is block
   }
 });
 
-test('Coin Shower: a dash pushes the rival, not just the attacking sprite', () => {
-  const r = rig(shower, 2, 9); r.tick(108); r.held.add('0:right'); r.tick(18);
-  const before = r.draw().player(1).x;
-  r.tick(19, '0:a'); assert.ok(r.draw().player(1).x > before + 10);
-  assert.ok(r.sounds.includes('hit'));
+function valuesOnScreen(r, pattern) {
+  return r.draw().words.filter(w => pattern.test(w.word)).sort((a, b) => a.x - b.x).map(w => parseFloat(w.word));
+}
+
+test('Lead Out!: an edge presses the plunger once, holding still never pumps; arrows count too', () => {
+  const r = rig(lead); r.tick(108);
+  const progress = () => valuesOnScreen(r, /^\d+%$/);
+  assert.deepEqual(progress(), [0, 0, 0, 0]);
+  const before = r.draw().player(0).y;
+  r.held.add('0:a'); r.tick(1, '0:a', '1:up', '2:down', '2:a');
+  assert.ok(r.draw().player(0).y > before);
+  assert.deepEqual(progress(), [2, 2, 2, 0]);
+  r.tick(60); assert.deepEqual(progress(), [2, 2, 2, 0]);
 });
+
+test('Lead Out!: rapid streaks earn fever, break the seal and end the race early', () => {
+  const r = rig(lead); r.tick(108);
+  for (let n = 0; n < 8; n++) r.tick(8, '2:a');
+  assert.ok(valuesOnScreen(r, /^\d+%$/)[2] > 16);
+  assert.ok(r.draw().words.some(w => w.word === 'FEVER'));
+  for (let n = 0; n < 30; n++) r.tick(8, '2:a');
+  assert.equal(valuesOnScreen(r, /^\d+%$/)[2], 100);
+  assert.ok(r.sounds.includes('hit') && r.sounds.includes('bonus'));
+  assert.deepEqual(r.tick(180)?.winners, ['s2']);
+});
+
+test('Lead Out!: simultaneous finishes tie; idle seats time out within the advertised cap', () => {
+  const r = rig(lead, 2); r.tick(108);
+  for (let i = 0; i < 36; i++) r.tick(7, '0:a', '1:down');
+  assert.deepEqual(r.tick(180)?.winners, ['s0', 's1']);
+  assert.equal(rig(lead).tick(lead.durationSec * 60).winners.length, 4);
+});
+
+const gameplay = new Set(['tick', 'start', 'finish', 'throw', 'power_shot', 'hit', 'wrong', 'coin_lose',
+  'jump', 'coin_one', 'coin_gain', 'coin_big', 'bonus']);
+for (const mod of [globe, sky, lead]) {
+  test(`${mod.title}: no CPU seat dominates 200 game seeds; gameplay-only audio and hard deadline`, t => {
+    const wins = [0, 0, 0, 0];
+    let ties = 0;
+    for (let seed = 1; seed <= 200; seed++) {
+      const players = wins.map((_, i) => ({ id: `s${i}`, seat: i, index: i, cpu: true }));
+      const sounds = [];
+      const game = mod.create({ width: 640, height: 360, players, rng: rngFrom(seed), speed: 1,
+        input: { pressed: () => false, down: () => false }, sfx: key => sounds.push(key) });
+      let result;
+      for (let f = 0; !result && f < mod.durationSec * 60; f++) result = game.update(DT);
+      game.dispose();
+      assert.ok(result?.winners.length, `seed ${seed} exceeded durationSec`);
+      assert.deepEqual(sounds.slice(0, 4), ['tick', 'tick', 'tick', 'start']);
+      assert.deepEqual(sounds.filter(k => k === 'start' || k === 'finish'), ['start', 'finish']);
+      for (const k of new Set(sounds)) assert.ok(gameplay.has(k) && Object.hasOwn(manifest, k), k);
+      if (result.winners.length > 1) ties++;
+      else wins[Number(result.winners[0][1])]++;
+    }
+    t.diagnostic(`wins ${wins.join('/')} · ties ${ties}`);
+    assert.ok(ties < 40 && wins.every(n => n >= 25 && n <= 75), `wins ${wins}; ties ${ties}`);
+  });
+}

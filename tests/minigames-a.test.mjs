@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 const IDS = ['token-rush', 'context-overflow', 'rate-limit-dash', 'merge-conflict'];
-const TITLES = ['Coin Shower', 'Bumper Island', 'Temple Hurdles', 'Hot Potato Bomb'];
+const TITLES = ['Lead Out!', 'Bumper Island', 'Sky Launch', 'Hot Potato Bomb'];
 const SEEDS = 50;
 const CAP = 60;
 const DT = 1 / 60;
@@ -83,7 +83,7 @@ for (const id of IDS) {
     assert.equal(mod.id, id);
     assert.equal(mod.kind, '4way');
     assert.equal(mod.title, TITLES[IDS.indexOf(id)]);
-    assert.match(mod.controls, /A: (Dash|Charge|Jump)/i);
+    assert.match(mod.controls, /A: (Dash|Charge|Jump|Mash|Lock)/i);
     assert.doesNotMatch(mod.rules, /429|throttle|overhang|merge|\?!/i);
     for (const k of ['title', 'rules', 'controls']) assert.equal(typeof mod[k], 'string');
     assert.ok(mod.durationSec > 0 && mod.durationSec <= 40);
@@ -220,7 +220,7 @@ const GOLD = '#F5C542', PINK = '#F28DC8';
 // so with indices 0..2 any gold or pink seen here comes from the module itself.
 for (const id of IDS) {
   const mod = (await import(`../src/minigames/${id}.mjs`)).default;
-  test(`${id}: D2/D3 seat colours (P4 pink by seat), gold only for coin tokens`, () => {
+  test(`${id}: D2/D3 seat colours (P4 pink by seat), no player wears reward gold`, () => {
     const ctx = makeCtx(5, 3);
     ctx.players.forEach((p, i) => { p.seat = i + 1; });
     const inst = mod.create(ctx);
@@ -229,14 +229,13 @@ for (const id of IDS) {
     inst.dispose();
     const cols = new Set(g.log.map((e) => e.c));
     assert.ok(cols.has(PINK), `${id}: seat 3 (P4) colour ${PINK} never drawn`);
-    // The juice kit's leader crown (plan section 4: a 7x5 gold crown, drawn as 1x1 px cells) is the one allowed
-    // non-coin gold; any other gold fill outside token-rush's tokens fails.
+    // The shared kit uses gold pixels for the crown. Stylus fittings are separate from seat tags.
     const gold = g.log.filter((e) => e.c === GOLD && !(e.op === 'rect' && e.w === 1 && e.h === 1));
-    if (id !== 'token-rush') assert.equal(gold.length, 0, `${id}: gold drawn outside rewards`);
+    assert.equal(gold.length, 0, `${id}: gold drawn outside rewards`);
   });
 }
 
-test('token-rush: all four tags remain distinct when CPUs converge on one coin', async () => {
+test('token-rush: all four tags remain distinct above the bouncing clickers', async () => {
   const { default: mod } = await import('../src/minigames/token-rush.mjs');
   const game = mod.create(makeCtx(7, 4));
   for (let frame = 1; frame <= 480; frame++) {
@@ -253,25 +252,27 @@ test('token-rush: all four tags remain distinct when CPUs converge on one coin',
   game.dispose();
 });
 
-// ---- rate-limit-dash: runners in one lane stay readable ----
-test('rate-limit-dash: four runners in the same lane are spread apart, tags drawn after all sprites', async () => {
-  const mod = (await import('../src/minigames/rate-limit-dash.mjs')).default;
+test('rate-limit-dash: identical inputs keep all four gliders and tags readable at a dead heat', async () => {
+  const { default: mod } = await import('../src/minigames/rate-limit-dash.mjs');
   const ctx = makeCtx(7, 4);
-  ctx.players.forEach((p) => { p.cpu = false; });
-  ctx.input = { down: () => false, pressed: (i, k) => k === 'down' }; // everybody piles into the bottom lane
+  ctx.players.forEach(p => { p.cpu = false; });
+  let frame = 0;
+  ctx.input = { down: () => false, pressed: (i, k) => k === 'a' && frame % 9 === 0 };
   const inst = mod.create(ctx);
-  for (let k = 0; k < 60 * 2.8; k++) inst.update(DT);
-  const g = recG();
-  inst.draw(g);
+  for (; frame < 850; frame++) {
+    inst.update(DT);
+    if (frame % 5) continue;
+    const g = recG(); inst.draw(g);
+    const sprites = g.log.filter(e => e.op === 'img');
+    const tags = g.log.filter(e => e.op === 'text' && /^P[1-4]$/.test(e.s));
+    assert.equal(sprites.length, 4);
+    assert.deepEqual(tags.map(t => t.s).sort(), ['P1', 'P2', 'P3', 'P4']);
+    for (const [i, s] of sprites.entries()) for (const b of sprites.slice(i + 1)) {
+      assert.ok(Math.abs(s.y - b.y) >= 36 || Math.abs(s.x - b.x) >= 36, `gliders overlap at frame ${frame}`);
+    }
+    for (const [i, s] of tags.entries()) for (const b of tags.slice(i + 1)) {
+      assert.ok(Math.abs(s.y - b.y) >= 14 || Math.abs(s.x - b.x) >= 24, `tags overlap at frame ${frame}`);
+    }
+  }
   inst.dispose();
-  const imgs = g.log.map((e, i) => ({ ...e, i })).filter((e) => e.op === 'img');
-  assert.equal(imgs.length, 4, 'four runner sprites drawn');
-  const xs = imgs.map((e) => e.x).sort((a, b) => a - b);
-  assert.equal(new Set(imgs.map((e) => e.y)).size, 1, 'all four in one lane (same feet y)');
-  for (let k = 1; k < xs.length; k++) assert.ok(xs[k] - xs[k - 1] >= 29, `sprites ${xs} overlap by more than 21 px`);
-  const tags = g.log.map((e, i) => ({ ...e, i })).filter((e) => e.op === 'text' && /^P[1-4]$/.test(e.s));
-  assert.deepEqual(tags.map((t) => t.s).sort(), ['P1', 'P2', 'P3', 'P4']);
-  const tx = tags.map((t) => t.x).sort((a, b) => a - b);
-  for (let k = 1; k < tx.length; k++) assert.ok(tx[k] - tx[k - 1] >= 22, `tags ${tx} overlap (tag is 22 px wide)`);
-  assert.ok(Math.min(...tags.map((t) => t.i)) > Math.max(...imgs.map((e) => e.i)), 'a sprite is drawn over a tag');
 });

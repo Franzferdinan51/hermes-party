@@ -1,4 +1,4 @@
-// Shared 4-way arena primitives live with Coin Shower: the six games have no
+// Shared 4-way arena primitives live with Lead Out!: the six games have no
 // additional loader or global state. Coordinates are logical foot positions.
 import { createFlow, makeJuice, rankBy, seatOf, drawHud, drawFinish } from './lib-a/common.mjs';
 import { seatColor } from './lib-fx/juice.mjs';
@@ -208,143 +208,140 @@ export function arena(ctx, fx, seconds, options) {
   };
 }
 
-function coin(g, x, y, t, bag) {
-  halo(g, x, y, bag ? 34 : 22, '#FFE478', 0.8);
-  g.save(); g.translate(x, y);
-  if (bag) {
-    g.rotate(Math.sin(5 * t) * 0.1);
-    polygon(g, [[-6, -10], [-12, -21], [-3, -18], [4, -22], [12, -19], [6, -9]], '#84401C');
-    polygon(g, [[-5, -10], [-9, -19], [-2, -16], [5, -20], [10, -18], [4, -9]], '#FFD76B');
-    oval(g, 0, 2, 18, 15, gradient(g, -15, -8, 14, 15, '#FFED9C', '#FFBE3A', '#B35315'), '#733119', 2);
-    line(g, '#BF3625', 4, -8, -11, 8, -11);
-    label(g, '+5', 0, 4, 14, '#FFFDF1', '#842F0C');
-  } else {
-    const w = 3 + 8 * Math.abs(Math.cos(t * 4));
-    oval(g, 1, 0, w + 1, 12, '#DD6E07', '#783608', 1.6);
-    oval(g, -1, -1, w, 11, gradient(g, -5, -10, 4, 8, '#FFFAC3', '#FFEA39', '#FF9A0A'), '#FFF182', 1);
-    oval(g, -1, -1, w * 0.74, 8, null, '#CF750A', 1.3);
-    star(g, -1, -1, w * 0.66, '#FFFBC3', 5, 0.49);
+// Small seat tabs are shared with the other two air games; use actual
+// seat numbers, not compact indices (a local seat may be turned off).
+export function seatTab(g, p, x, y) {
+  const c = seatColor(p);
+  pill(g, x - 12, y - 7, 24, 14, { top: '#29244B', bottom: '#0F0F30', border: c, lineWidth: 1.5 });
+  label(g, `P${seatOf(p) + 1}`, x, y, 10, c, null);
+}
+
+const PLAY = 12, NIB = 232, SEAL = 316;
+const guideY = fraction => NIB + (SEAL - NIB) * fraction;
+const fever = (s, t) => s.chain >= 5 && t - s.click < 0.22;
+
+// The lacquered barrel stays fixed. Only the spring, the button and the
+// graphite feed move, so the tip is a stable ruler against the other seats.
+function stylus(g, fx, s, t, shatter) {
+  const x = s.x, c = seatColor(s.p), hot = fever(s, t), age = t - s.click;
+  const press = Math.max(0, 1 - age * 11), jump = Math.sin(Math.PI * clamp((age - 0.04) / 0.16, 0, 1));
+  const cap = 128 + 8 * press, feet = cap - 2 - jump * 13;
+  const tip = guideY(s.score / 100), done = s.score === 100;
+  const metal = gradient(g, x - 23, 0, x + 23, 0, '#8D4619', '#FFD751', '#FFF6C7', '#F7AF23', '#A05017');
+  const enamel = gradient(g, x - 22, 0, x + 22, 0, '#201843', c, '#FFF9ED', c, c, '#342251');
+  const band = (y, w, h, paint) => {
+    line(g, '#281732', w + 3, x, y - 1, x, y + h + 1);
+    line(g, paint, w, x, y, x, y + h);
+    oval(g, x, y, w / 2, 3.5, paint, '#FFF1B1');
+    oval(g, x, y + h, w / 2, 3, paint, '#472031');
+  };
+  g.save(); g.lineCap = 'butt';
+  oval(g, x, SEAL + 3, 45, 7, '#25103673');
+  for (const side of [-1, 1]) {
+    line(g, '#54335285', 3, x + side * 16, NIB, x + side * 16, SEAL);
+    line(g, '#FFE9A5', 1, x + side * 16, NIB, x + side * 16, SEAL);
   }
-  star(g, -7, -10, 3 + Math.sin(t * 9) * 2, '#fff');
+  for (const k of [1, 2, 3, 4]) {
+    const y = guideY(k / 4);
+    if (k === 4 && done) continue;
+    oval(g, x, y, k === 4 ? 31 : 20, 6, '#2A132EBF', '#632E10', 5);
+    oval(g, x, y - 1, k === 4 ? 31 : 20, 6, null, tip >= y ? '#FFFAAA' : '#FFBE33', 3);
+  }
+  if (tip > NIB) {
+    line(g, '#110F25', 12, x, NIB - 5, x, tip);
+    line(g, '#545575', 7, x, NIB - 4, x, tip - 1);
+    line(g, '#C3D4F6', 2, x - 2, NIB - 4, x - 2, tip - 1);
+    oval(g, x, tip, 6, 2.5, '#17172B', '#867F97');
+  }
+  for (const k of [1, 2, 3, 4]) {
+    const y = guideY(k / 4), w = k === 4 ? 31 : 20, reached = tip >= y;
+    if (done && k === 4) continue;
+    line(g, '#7D3F13', 5, x - w, y, x - w * 0.62, y + 4, x, y + 6, x + w * 0.62, y + 4, x + w, y);
+    line(g, reached ? '#FFFCA3' : '#FFB526', 3, x - w, y - 1, x - w * 0.62, y + 3, x, y + 5, x + w * 0.62, y + 3, x + w, y - 1);
+    if (reached) star(g, x + w, y, 5, '#FFFFCF');
+  }
+  if (done) {
+    for (let i = 0; i < 16; i++) {
+      const u = shatter, a = i * 2.4, dx = Math.cos(a) * (17 + 43 * u), dy = u * (115 * u - 90 - 51 * Math.sin(a));
+      star(g, x + dx, SEAL + dy, 6 - 3 * u, ['#FFED79', '#FFFDF5', '#24203D', c][i % 4], 3, 0.45);
+    }
+  }
+  if (hot) {
+    halo(g, x, 160, 63, '#FF6000', 0.8, 74);
+    for (const side of [-1, 1]) for (let i = 0; i < 3; i++) {
+      const dx = x + side * (23 + 6 * i), y = 190 - i * 7;
+      const h = 54 - 10 * i + Math.sin(t * 38 + i * 2) * 7;
+      polygon(g, [[dx, y], [dx - 9, y - 17], [dx + 6 * side, y - h], [dx + 9, y - 16]], '#FF681A');
+      polygon(g, [[dx, y], [dx - 6, y - 14], [dx, y - h * 0.72], [dx + 6, y - 14]], '#FFED4C');
+    }
+  }
+  band(cap, 32, 20 - press * 8, enamel);
+  band(cap - 1, 45 + 4 * press, 7, metal);
+  oval(g, x, cap - 2, 19, 4, c, '#FFFCDF');
+  band(149, 45, 49, enamel);
+  band(147, 51, 6, metal);
+  for (const side of [-1, 1]) {
+    const dx = x + side * 20;
+    line(g, '#44294F', 3, dx, 155, dx, 199);
+    line(g, '#FFE389', 1.5, dx + 1, 155, dx + 1, 199);
+  }
+  polygon(g, [[x - 21, 205], [x + 21, 205], [x + 6, 228], [x - 6, 228]], metal);
+  band(198, 48, 7, metal);
+  band(225, 15, 7, metal);
+  for (const dy of [0, 4, 8]) line(g, '#684027', 1.5, x - 16 + dy / 2, 210 + dy, x + 16 - dy / 2, 210 + dy);
+  oval(g, x, 175, 16, 17, '#281B45', '#FEE188', 2);
+  star(g, x, 175, 13, c); star(g, x, 175, 7, '#FFFFFF');
+  if (hot) label(g, 'FEVER', x, 176, 13, '#FFF98B', '#891C1A');
+  fx.drawSprite(g, s.p, x, feet, { size: 42, frame: jump > 0.2 ? 3 : 0 });
+  seatTab(g, s.p, x, Math.round(feet) - 55);
+  pill(g, x - 55, 328, 110, 24, { border: c, lineWidth: 2 });
+  if (s.score) {
+    const w = Math.max(1, s.score);
+    line(g, hot ? '#FC8020' : c, 13, x - 50, 340, x - 50 + w, 340);
+    line(g, '#FFFFFF99', 2, x - 50, 335, x - 50 + w, 335);
+  }
+  label(g, `${s.score}%`, x, 341, 16);
   g.restore();
 }
 
-const PLAY = 25;
 export default {
-  id: 'token-rush', title: 'Coin Shower', kind: '4way', durationSec: PLAY + 4,
-  rules: 'Catch coins and +5 bags. Every third quick catch pays a bonus. Bump rivals to spill coins and dodge the red blast rings!',
-  controls: 'Move freely. A: Dash and bump',
+  id: 'token-rush', title: 'Lead Out!', kind: '4way', durationSec: PLAY + 4,
+  rules: 'Pop the seal first! Feed graphite through the gold rings. Five quick taps ignite Fever for a longer stroke.',
+  controls: 'A: Mash • ↑ or ↓ also pumps',
   create(ctx) {
-    const fx = makeJuice(ctx), rng = ctx.rng;
-    const team = ctx.players.map((p, i) => actor(p, 320 + (i - (ctx.players.length - 1) / 2) * 138, 272));
-    let drops = [], next = 0, serial = 0, wave = 0;
-    function spawn(time, initial = false) {
-      // A shuffled landing spot, but regular bags and hazards even on unlucky seeds.
-      const kind = wave % 7 === 2 ? 'bag' : wave % 4 === 1 ? 'bomb' : 'coin';
-      wave++;
-      let x, y;
-      for (let n = 0; n < 8; n++) {
-        x = 44 + 552 * rng(); y = 202 + 124 * rng();
-        if ((!initial || Math.abs(x - 85) > 42) && drops.every(o => Math.abs(x - o.x) > 46 || Math.abs(y - o.y) > 54)) break;
-      }
-      const duration = 1.12 + rng() * 0.38;
-      drops.push({ kind, x, y, id: serial++, duration, land: time + duration * (initial ? 0.31 + rng() * 0.6 : 1) });
-    }
-    for (let i = 0; i < 6; i++) spawn(0, true);
-    function spill(s, time, count) {
-      const lost = Math.min(count, s.score);
-      s.combo = 0;
-      if (!lost) return;
-      award(s, -lost, time);
-      fx.sfx('coin_lose', s.p.id);
-      for (let i = 0; i < lost; i++) {
-        const a = TAU * (i / lost + rng() * 0.15);
-        drops.push({ kind: 'coin', id: serial++, x: clamp(s.x + 51 * Math.cos(a), 36, 604),
-          y: clamp(s.y + 48 * Math.sin(a), 195, 331), ox: s.x, oy: s.y, duration: 0.37, land: time + 0.37 });
-      }
-    }
-    function cpu(s, time) {
-      if (time >= s.think) {
-        s.think = time + 0.14 + 0.13 * rng();
-        let best = -Infinity;
-        s.target = null;
-        for (const o of drops) {
-          if (o.kind === 'bomb') continue;
-          const d = dist(s, o), eta = o.land - time;
-          const danger = drops.some(b => b.kind === 'bomb' && dist(b, o) < 50 && b.land - time < 0.6);
-          const value = (o.kind === 'bag' ? 176 : 56) - d * 0.54 - Math.abs(eta - d / 150) * 55 - (danger ? 140 : 0) + 32 * rng();
-          if (value > best) { best = value; s.target = o; }
-        }
-      }
-      const danger = drops.find(o => o.kind === 'bomb' && o.land - time < 0.32 && dist(s, o) < 52);
-      const o = danger || s.target;
-      if (!o || (!danger && dist(s, o) < 6)) return { x: 0, y: 0 };
-      const d = danger ? unit(s.x - o.x, s.y - o.y) : unit(o.x - s.x, o.y - s.y);
-      const rival = team.some(q => q !== s && q.score > 0 && dist(q, s) < 82 && (q.x - s.x) * d.x + (q.y - s.y) * d.y > 20);
-      return { ...d, a: !!danger || (rival && s.think - time < 0.06) || dist(o, s) > 125 };
-    }
+    const fx = makeJuice(ctx);
+    const team = ctx.players.map((p, i) => ({ p, x: 320 + (i - (ctx.players.length - 1) / 2) * 154,
+      score: 0, chain: 0, click: -1, next: ctx.rng() * 0.18, pace: 0.155 + ctx.rng() * 0.065 }));
     return arena(ctx, fx, PLAY, {
-      title: 'Coin Shower', hint: 'Catch gold • Dodge bombs • A to bump and spill coins', layout: [85, 147],
+      title: 'Lead Out!', hint: 'Mash A or ↑ ↓  •  Five fast clicks ignite Fever!',
+      layout: [team.length % 2 ? 397 : 320, 210, 32],
       step(h, humans, flow) {
         const t = flow.st.playT;
-        if (t >= next) { spawn(t); next = t + 0.305 / flow.tempo; }
-        for (const [i, s] of team.entries()) run(s, humans[i] ? stick(humans[i]) : cpu(s, t), h, 156, 420, 0.17, 0.86, fx);
-        contacts(team, 35, (a, b, x, y, clash) => {
-          knock(a, b, x, y, clash, 305, fx);
-          if (!clash) spill(b, t, 2);
-        });
-        for (const s of team) { s.x = clamp(s.x, 30, 610); s.y = clamp(s.y, 193, 332); }
-        const falling = drops;
-        drops = []; // Collect bomb spills separately; filtering must not discard new drops.
-        const kept = falling.filter(o => {
-          const age = t - o.land;
-          if (o.kind === 'bomb') {
-            if (age < 0) return true;
-            fx.burst(o.x, o.y - 9, '#FF662C', 18);
-            for (const s of team) if (dist(s, o) < 40) {
-              const d = unit(s.x - o.x, s.y - o.y);
-              s.stun = 0.47; s.dash = 0; s.vx = d.x * 250; s.vy = d.y * 250;
-              spill(s, t, 3); fx.shake(0.28); fx.hitStop(55); fx.sfx('hit', s.p.id);
-            }
-            return false;
-          }
-          if (age < (o.ox ? 0 : -0.1)) return true;
-          const hits = team.filter(s => !s.stun && dist(s, o) <= 26);
-          if (!hits.length) return age < (o.ox ? 1.3 : 0.85);
-          const s = hits.length > 1 ? hits[Math.floor(rng() * hits.length)] : hits[0];
-          s.combo = s.until > t ? s.combo + 1 : 1; s.until = t + 1.25;
-          const bonus = s.combo % 3 === 0 ? 2 : 0;
-          award(s, (o.kind === 'bag' ? 5 : 1) + bonus, t);
-          fx.burst(o.x, o.y - 13, '#FFDA3E', bonus ? 16 : 8);
-          fx.sfx(bonus || o.kind === 'bag' ? 'coin_gain' : 'coin_one', s.p.id);
-          return false;
-        });
-        drops.push(...kept);
+        for (const [i, s] of team.entries()) {
+          const key = humans[i]?.pressed;
+          if (key ? !(key.a || key.up || key.down) : t < s.next) continue;
+          if (!key) s.next = t + (s.pace + (ctx.rng() - 0.5) * 0.09) / flow.tempo;
+          s.chain = t - s.click <= 0.21 ? s.chain + 1 : 1;
+          s.click = t;
+          const prev = s.score;
+          s.score = Math.min(100, prev + (fever(s, t) ? 3 : 2));
+          fx.squash(s.p.id, 'land');
+          fx.burst(s.x, 130, seatColor(s.p), 3);
+          if (s.score === 100) {
+            fx.shake(0.38); fx.sfx('hit', s.p.id);
+            for (const c of ['#FFF9AE', '#FFAE29', seatColor(s.p)]) fx.burst(s.x, SEAL, c, 18);
+          } else if (s.chain === 5 || Math.floor(prev / 25) < Math.floor(s.score / 25)) {
+            fx.sfx('bonus', 'gate'); fx.burst(s.x, guideY(s.score / 100), '#FFEE81', 10);
+          } else fx.sfx('tick', 'plunger');
+        }
+        // Resolve the whole tick first: simultaneous seal breaks are ties.
+        if (team.some(s => s.score === 100)) flow.finish();
       },
       result: () => rankBy(ctx.players, i => team[i].score),
-      summary: () => `${Math.max(...team.map(s => s.score))} coins`,
-      hud: (g, t) => scoreStrip(g, team, t),
-      draw(g, t) {
-        const bounds = [];
-        for (const o of drops) {
-          const left = o.land - t, u = clamp(left / o.duration, 0, 1), danger = o.kind === 'bomb';
-          const x = o.ox ? o.x + (o.ox - o.x) * u : o.x;
-          const y = o.ox ? o.y + (o.oy - o.y) * u - 13 - 42 * Math.sin(Math.PI * u) :
-            o.y - 13 - (o.y - 54) * u - (left < 0 ? Math.abs(Math.sin(left * 12)) * 6 : 0);
-          const phase = t + o.id;
-          if (danger) {
-            oval(g, o.x, o.y, 40, 21, '#FB3A3050', '#B8112B', 2.5);
-            oval(g, o.x, o.y, 38 - u * 31, 20 - u * 16, null, '#FFF1AD', 2);
-            line(g, '#FF4927AA', 2, o.x, y + 15, o.x, o.y);
-            bomb(g, x, y, 15, phase, false, left < 0.25 && Math.sin(t * 48) > 0);
-          } else {
-            oval(g, o.x, o.y, 12, 4, '#41243373', '#FFF8A590');
-            if (left > 0 && !o.ox) line(g, '#FFF6AE96', 2, x, y - 10, x, y - 27);
-            coin(g, x, y, phase, o.kind === 'bag');
-          }
-          bounds.push({ x, y, w: 15, h: 16 });
-        }
-        drawTeam(g, fx, team, t, bounds);
+      summary: () => `Graphite • ${Math.max(...team.map(s => s.score))}%`,
+      hud(g) { label(g, 'MASH  A   /   ↑ ↓', 554, 14, 13, '#FFED9A'); },
+      draw(g, t, flow) {
+        for (const s of team) stylus(g, fx, s, t, flow.st.slowT / 0.6);
       },
     });
   },
