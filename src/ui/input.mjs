@@ -26,23 +26,42 @@ export class Input {
     this.tapA = false          // '0:a' this frame came from a tap (not the P1 key)
     this.anyKey = false
     this.listeners = []
+    this.physical = new Map() // 실제 키 → 누른 시점의 좌석과 동작. Shift 등은 동작 없이 기록한다.
+    this.solo = false
   }
+
+  setHumanSeats(seats) {
+    const solo = seats.length === 1 && seats[0] === 0
+    if (solo === this.solo) return
+    this.solo = solo
+    this.physical.clear(); this.held.clear(); this.endStep()
+  }
+
+  codeDown(code) { return this.physical.has(code) }
 
   attach(target, toLogical) {
     const on = (type, fn, opts) => { target.addEventListener(type, fn, opts); this.listeners.push([target, type, fn]) }
     on('keydown', e => {
       this.anyKey = true
-      if (!e.repeat) this.codes.add(e.code)
-      for (let i = 0; i < 4; i += 1) {
-        const k = KEYMAP[i][e.code]
-        if (!k) continue
-        if (!this.held.has(`${i}:${k}`)) { this.fresh.add(`${i}:${k}`); if (i === 0 && k === 'a') this.tapA = false }
-        this.held.add(`${i}:${k}`)
-      }
-      if (e.code.startsWith('Arrow') || e.code === 'Space' || e.code === 'Backspace') e.preventDefault()
+      const code = e.code
+      if (code.startsWith('Arrow') || code === 'Space' || code === 'Backspace') e.preventDefault()
+      if (e.repeat || this.physical.has(code)) return
+      this.codes.add(code)
+      const seat = KEYMAP.findIndex(map => map[code])
+      const action = this.solo && (code === 'Space' || code === 'Enter') ? '0:a'
+        : seat < 0 ? null : `${seat}:${KEYMAP[seat][code]}`
+      this.physical.set(code, action)
+      if (!action) return
+      if (!this.held.has(action)) this.fresh.add(action)
+      if (action === '0:a') this.tapA = false
+      this.held.add(action)
     })
-    on('keyup', e => { for (let i = 0; i < 4; i += 1) { const k = KEYMAP[i][e.code]; if (k) this.held.delete(`${i}:${k}`) } })
-    on('blur', () => this.held.clear())
+    on('keyup', e => {
+      const action = this.physical.get(e.code)
+      this.physical.delete(e.code)
+      if (action && ![...this.physical.values()].includes(action)) this.held.delete(action)
+    })
+    on('blur', () => { this.physical.clear(); this.held.clear(); this.endStep() })
     on('pointerdown', e => this.pointer(toLogical ? toLogical(e.clientX, e.clientY) : {x: 0, y: 0}))
   }
 

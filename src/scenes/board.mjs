@@ -6,16 +6,90 @@ import {chooseAction} from '../engine/cpu.mjs'
 import {pickMinigame, KIND_LABEL, MinigameBag} from '../minigames/registry.mjs'
 import {C, SEAT, text, measure, coinIcon, starIcon, drawDiceCube, ordinal, card, pill, gradient, halo,
   polygon, drawRays, drawSparkles, roundRectPath, sweep, wings} from '../ui/draw.mjs'
-import {Speech, Menu, Banner, Float} from '../ui/widgets.mjs'
+import {Speech, Menu, Banner, Float, pop} from '../ui/widgets.mjs'
+import {createEventGame} from '../ui/event-games.mjs'
 import {Roulette} from '../ui/roulette.mjs'
 import {Camera} from '../ui/camera.mjs'
 import {KEYCAPS} from '../ui/input.mjs'
 import {Co, clamp, lerp, easeOut, easeOutBack, easeInOut, shuffle} from '../ui/util.mjs'
 
-export const ITEM_NAME = {'double-dice': 'Double Dice', 'triple-dice': 'Triple Dice', 'golden-pipe': 'Golden Pipe'}
+export const ITEM_NAME = {'double-dice': 'Double Dice', 'triple-dice': 'Triple Dice', 'golden-pipe': 'Golden Pipe',
+  'steal-item': 'Hermes Glove', 'trap-hex': 'Lightning Trap'}
+const ITEM_HELP = {'double-dice': 'Roll two dice', 'triple-dice': 'Roll three dice', 'golden-pipe': 'Warp to the step before the Star',
+  'steal-item': 'Steal an item from a rival', 'trap-hex': 'Take 5 coins when a rival lands'}
+
+function itemIcon(g, assets, item, x, y) {
+  g.save(); g.translate(x, y)
+  if (item.endsWith('-dice')) {
+    const n = item === 'double-dice' ? 2 : 3
+    for (let i = 0; i < n; i++) drawDiceCube(g, (i - (n-1)/2) * 10, i % 2 ? 4 : -3, 15, i + 2)
+  } else if (item === 'golden-pipe') {
+    const fill = gradient(g, -12, 0, 12, 0, '#B0781A', '#FFFDE0', C.gold, '#C4731D')
+    card(g,-10,-8,20,22,{fill,border: C.deep,r: 3}); card(g,-14,-13,28,10,{fill,border: C.deep,r: 3})
+    pill(g,-11,-13,22,5,{fill: C.navy,border: C.gold})
+  } else if (item === 'steal-item') {
+    wings(g,0,1,7,15,C.lilac)
+    polygon(g,[[-7,8],[-11,-3],[-8,-5],[-5,-1],[-6,-12],[-3,-13],[-1,-6],[0,-15],[3,-14],[4,-6],[7,-12],[10,-10],[9,1],[6,8]],C.marble)
+    g.strokeStyle = C.indigo; g.lineWidth = 1.5; g.stroke()
+    card(g,-8,6,16,7,{r: 2,top: C.lilac,bottom: C.peri2,border: C.deep})
+  } else {
+    const img = assets.img(spacePath('trap'))
+    if (img) g.drawImage(img,-16,-16,32,32)
+  }
+  g.restore()
+}
+
+class ShopMenu extends Menu {
+  constructor(app, v, stock, cpuPick) {
+    super(app, {title: 'Shop Shrine', seat: v.cpu ? null : v.seat, cpuPick, think: 0.45,
+      options: stock.map(o => ({...o, label: ITEM_NAME[o.item] ?? 'Leave'})), y: 180, w: 352})
+    this.buyer = v
+    this.cancel = stock.length - 1
+    this.tapRows = !v.cpu
+  }
+
+  tapRow(y) { return Math.floor((y - 103) / 45) }
+
+  draw(g) {
+    const {buyer: v, t, index, app, anim} = this
+    g.save(); g.globalAlpha *= anim.k; g.fillStyle = '#0D0D24AB'; g.fillRect(0,0,640,360); g.restore()
+    pop(g, anim.k, 320,180, () => {
+      card(g,134,54,372,255,{r: 24, border: '#82F7DB', lineWidth: 3, top: '#15546D', bottom: C.navy, rivets: true})
+      wings(g,320,49,107,45,'#65E7C4')
+      pill(g,213,28,214,41,{border: C.marble, top: '#0F9989', bottom: '#10445B', lineWidth: 2})
+      const icon = app.assets.img(spacePath('shop'))
+      if (icon) g.drawImage(icon,224,33,30,30)
+      text(g, this.title, 331,56,{size: 22, weight: 900, align: 'center', color: C.white})
+      text(g, `P${v.seat+1} · ${v.name}`,160,90,{size: 14,color: SEAT[v.seat],maxWidth: 164,outline: C.deep})
+      coinIcon(g, app.assets,339,76,1.25)
+      text(g, String(v.coins),359,89,{size: 14,color: C.gold})
+      text(g, `Bag ${v.items.length}/3`,475,89,{size: 13,align: 'right',color: C.white})
+      this.options.forEach(({item, label, cost, enabled}, i) => {
+        const y = 103 + i * 45, active = i === index
+        const accent = active ? C.green : '#9096CC'
+        card(g,150,y,340,40,{r: 14,border: accent,glow: active ? 0.5 : 0,lineWidth: active ? 2 : 1,
+          top: active ? '#18715F' : C.indigo,bottom: active ? '#153B51' : C.deep})
+        if (active) {
+          const x = 161 + Math.sin(t*6)*2
+          polygon(g,[[x,y+14],[x+7,y+20],[x,y+26]],C.green)
+        }
+        if (!item) {
+          text(g,label,320,y+26,{size: 16,align: 'center',color: C.marble}); return
+        }
+        itemIcon(g,app.assets,item,190,y+20)
+        text(g,label,216,y+18,{size: 15,color: enabled ? C.white : C.lilac})
+        text(g,ITEM_HELP[item],216,y+32,{size: 11,color: '#D7DAFA',maxWidth: 198})
+        pill(g,422,y+7,57,26,{border: enabled ? C.gold : C.red})
+        text(g,`${cost}c`,450,y+25,{size: 15,color: enabled ? C.gold : '#FF9898',align: 'center'})
+      })
+      const keys = KEYCAPS[v.seat]
+      text(g,v.cpu ? 'CPU' : `${keys.a} · Buy      ${keys.b} · Leave`,320,297,{align: 'center',size: 12,color: C.white})
+    })
+  }
+}
 const STEP_T = 0.18
 const SCALE = 0.76                 // ~73 px tall characters (sprites are ~96 px); khope: bigger
-const TILE = 48                    // space tiles, centred on the engine coordinate
+const TILE = 56                    // 엔진 좌표가 곧 타일 중심이다.
 const FAN = 52                     // x spacing of players sharing a space (73 px chars; 44 still overlapped 4-up)
 export const REACT_ZOOM = 1.3      // ?/star/duel/friend reaction close-up
 export const PUNCH = 0.15          // turn-start zoom punch (1.0 -> 1.15 -> 1.0)
@@ -31,20 +105,27 @@ const HUD_Y = 7
 const STAR_X = 43
 const STANDS = [-84, -28, 28, 84]
 
-// Spread the first few discs along the existing marble path to open a full plaza-width gap.
-// These are view coordinates only; the engine's edges, tolls, steps and star distances stay intact.
-function boardLayout() {
-  const spaces = new Map(OLYMPUS.spaces.map(s => [s.id, {...s}]))
-  const start = spaces.get(OLYMPUS.start)
+const REGIONAL = 0.5
+const spacePath = type => `assets/ui/spaces/${type}.png`
+
+// 청록색 차양과 대리석 기둥은 타일과 함께 한 번만 굽는다.
+function drawShopArch(g, {x, y}) {
+  g.save(); g.translate(x, y)
+  const marble = gradient(g, -8, 0, 8, 0, '#9B95BE', C.white, '#ADAAD6')
   for (const side of [-1, 1]) {
-    const arc = [[150, 2], [202, 15], [254, 31], [305, 49], [357, 71]]
-    arc.forEach(([dx, dy], i) => {
-      const s = spaces.get(`L${side < 0 ? i + 1 : GEOMETRY.loop - i - 1}`)
-      s.x = start.x + side * dx; s.y = start.y - dy
-    })
-    spaces.get(side < 0 ? 'TN1' : 'TS7').x += side * 17
+    const dx = side * 42
+    card(g, dx - 7, -70, 14, 79, {r: 4, border: C.navy, fill: marble})
+    for (const dy of [-68, -2]) card(g, dx - 11, dy, 22, 12, {r: 3, border: C.indigo, top: C.marble, bottom: C.lilac})
   }
-  return spaces
+  polygon(g, [[-57,-57],[-46,-87],[46,-87],[57,-57]], C.navy)
+  for (let i = -4; i <= 4; i++) {
+    const a = i * 10, b = i * 12
+    polygon(g, [[a-5,-85],[a+5,-85],[b+6,-59],[b+5,-54],[b,-51],[b-5,-54],[b-6,-59]],
+      i % 2 ? '#FFF8DA' : gradient(g, 0, -85, 0, -50, '#39EBCE', '#037D91'))
+  }
+  pill(g, -36, -100, 72, 26, {border: C.marble, lineWidth: 2, top: '#137B86', bottom: '#06394E'})
+  text(g, 'SHOP', 0, -81, {align: 'center', size: 17, weight: 900, color: C.white})
+  g.restore()
 }
 
 function stand(start, seat) {
@@ -155,11 +236,13 @@ export class BoardScene {
   /** players: [{id (login), name, seat, cpu}] in seat order. */
   constructor(app, players) {
     this.app = app
-    this.spaces = boardLayout()
+    this.spaces = new Map(OLYMPUS.spaces.map(s => [s.id, s]))
+    this.traps = new Map() // 엔진은 이동을 미리 계산하므로, 화면에서는 발동 연출까지 소유자를 유지한다.
     this.eventSpaces = [...this.spaces.values()].filter(s => s.type === 'event')
     this.bakedBoard = null
     const start = this.spaces.get(OLYMPUS.start)
     this.players = players
+    app.input.setHumanSeats?.(app.net ? [] : this.humanSeats())
     this.view = new Map(players.map(p => [p.id, {
       ...p, ...this.layoutSpace(start.id, p.seat), space: start.id, coins: 10, stars: 0, items: [],
       walk: 0, flip: false, alpha: 1, hop: 0, jumpT: 0, dice: null, counter: null,
@@ -241,8 +324,10 @@ export class BoardScene {
   *unzoom() { if (this.active && Math.abs(this.cam.base - 1) > 0.01) yield* this.shot(this.focusOf(this.active), {zoom: 1, dur: 0.6}) }
 
   *waitCam(max = 3) { const t0 = this.t; while (!this.cam.settled && this.t - t0 < max) yield 0 }
-  /** Deltarune-party lesson: hold ≥1.6 s after a reward and ≥0.8 s after a speech line before panning on. */
-  *waitHold() { while (this.t - this.lastReward < REWARD_HOLD || this.t - this.lastSpeech < SPEECH_HOLD) yield 0 }
+  *waitHold() {
+    const cpu = this.v(this.active)?.cpu
+    while (this.t - this.lastReward < (cpu ? 0.8 : REWARD_HOLD) || this.t - this.lastSpeech < (cpu ? 0.4 : SPEECH_HOLD)) yield 0
+  }
   *ui(w) { this.widgets.push(w); while (!w.done) yield 0; return w.result }
 
   *say(body, {seats, speaker, login} = {}) {
@@ -266,6 +351,7 @@ export class BoardScene {
     // Only optional choices have a safe Back action. Keep the shared Menu's close animation,
     // but bypass its affirmative confirm sound when backing out.
     m.cancel = cancel
+    m.tapRows = !v.cpu
     return yield* this.ui(m)
   }
 
@@ -365,9 +451,21 @@ export class BoardScene {
     v.jumpT = 0.45
     if (this.skipNextTurnBanner) this.skipNextTurnBanner = false
     else this.app.audio.sfx('turn_banner')
-    yield* this.banner(`${v.name}'s Turn!`, {sub: v.cpu ? `CPU · P${v.seat + 1}` : `P${v.seat + 1} · ${KEYS_SHORT[v.seat]}`, color: SEAT[v.seat], hold: 0.7})
-    while (this.game.state.phase === 'roll') {
+    yield* this.banner(`${v.name}'s Turn!`, {sub: v.cpu ? `CPU · P${v.seat + 1} · Hold Shift / Space for 2×` : `P${v.seat + 1} · ${KEYS_SHORT[v.seat]}`, color: SEAT[v.seat], hold: v.cpu ? 0.34 : 0.7})
+    // 강탈과 함정 선택은 주사위를 굴리기 전의 같은 턴 안에서 끝난다.
+    for (;;) {
       const s = this.game.state
+      if (s.phase === 'end') {
+        yield* this.waitHold()
+        yield* this.play(this.dispatch({type: 'end'}))
+        return
+      }
+      if (s.phase === 'minigame' || s.phase === 'results') return
+      if (s.phase !== 'roll') {
+        const action = yield* this.decide(s, v)
+        yield* this.play(this.dispatch(action))
+        continue
+      }
       if (v.cpu || this.app.params.auto) {
         const action = chooseAction(s, this.app.rng)
         if (action.type === 'use-item') { yield* this.play(this.dispatch(action)); continue }
@@ -382,17 +480,6 @@ export class BoardScene {
         }
       }
       yield* this.rollDice(v)
-    }
-    for (;;) {
-      const s = this.game.state
-      if (s.phase === 'end') {
-        yield* this.waitHold()
-        yield* this.play(this.dispatch({type: 'end'}))
-        return
-      }
-      if (s.phase === 'minigame' || s.phase === 'results' || s.phase === 'roll') return
-      const action = yield* this.decide(s, v)
-      yield* this.play(this.dispatch(action))
     }
   }
 
@@ -420,22 +507,30 @@ export class BoardScene {
   *viewBoard(s, v) {
     const input = this.app.input
     const target = {x: WORLD_W / 2, y: WORLD_H / 2}
-    this.mapView = {distance: s.starDistance, seat: v.seat}
-    this.aim(target, {zoom: OVERVIEW, dur: 0.62})
-    // The entire board fits at OVERVIEW: ease closer on the first directional input for real pan room.
+    const map = this.mapView = {distance: s.starDistance, seat: v.seat, zoom: OVERVIEW}
+    const zoomTo = zoom => {
+      map.zoom = zoom
+      this.aim(zoom === OVERVIEW ? {x: WORLD_W / 2, y: WORLD_H / 2} : target, {zoom, dur: 0.55})
+    }
+    zoomTo(OVERVIEW)
     const seats = [...new Set([v.seat, 0, 1])]
     const held = dir => Number(seats.some(i => input.down(i, dir) || input.pressed(i, dir)))
-    const inspect = 0.78
-    let moving = false
     for (;;) {
-      if (input.take(v.seat, 'back') || input.take(v.seat, 'a') || input.code('Escape') || input.code('KeyB') || input.takeTaps().length) break
+      const tap = input.takeTaps()[0]
+      if (input.take(v.seat, 'back') || input.code('Escape') || input.code('KeyB') || (tap?.y < 36 && tap.x >= 544)) break
       const dx = held('right') - held('left'), dy = held('down') - held('up')
-      if (dx || dy) {
-        if (!moving) this.aim(target, {zoom: inspect, dur: 0.5})
-        moving = true
-        const step = 360 * this.dt / Math.hypot(dx, dy)
-        target.x = clamp(target.x + dx * step, 320 / inspect, WORLD_W - 320 / inspect)
-        target.y = clamp(target.y + dy * step, 180 / inspect, WORLD_H - 180 / inspect)
+      if (tap || input.take(v.seat, 'a') || input.code('KeyZ')) {
+        if (tap && tap.y >= 36 && map.zoom === OVERVIEW) {
+          target.x = clamp(tap.x / OVERVIEW, 640, WORLD_W - 640)
+          target.y = clamp(tap.y / OVERVIEW, 360, WORLD_H - 360)
+        }
+        zoomTo(map.zoom === OVERVIEW ? REGIONAL : OVERVIEW)
+        this.app.audio.sfx('menu_move')
+      } else if (dx || dy) {
+        if (map.zoom === OVERVIEW) zoomTo(REGIONAL)
+        const step = 620 * this.dt / Math.hypot(dx, dy)
+        target.x = clamp(target.x + dx * step, 320 / REGIONAL, WORLD_W - 320 / REGIONAL)
+        target.y = clamp(target.y + dy * step, 180 / REGIONAL, WORLD_H - 180 / REGIONAL)
       }
       yield 0
     }
@@ -473,8 +568,50 @@ export class BoardScene {
   }
 
   *decide(s, v) {
+    const {audio, assets, input, hp} = this.app
+    if (s.phase === 'event') {
+      const {game, gameSeed} = s.encounter
+      hp.stage = 'event-game'
+      this.eventGame = createEventGame(game, {seed: gameSeed, seat: v.seat, cpu: v.cpu, coins: v.coins, input, audio, assets})
+      const result = yield* this.ui(this.eventGame)
+      this.eventGame = null
+      hp.stage = null
+      return {type: 'event-result', ...result}
+    }
     const cpu = v.cpu ? chooseAction(s, this.app.rng) : null
+    const pick = Math.max(0, s.options.findIndex(o => o.id === cpu?.option))
     switch (s.phase) {
+      case 'shop': {
+        const index = yield* this.ui(new ShopMenu(this.app, v, s.options, pick))
+        const {item} = s.options[index]
+        return item ? {type: 'shop-buy', item} : {type: 'choose', option: 'leave'}
+      }
+      case 'steal-item': {
+        const rows = s.options.map(({id}) => ({label: this.nameOf(id), sub: `${this.v(id).items.length} in bag`,
+          icon: (g,x,y) => this.app.sprites.head(g,id,x,y,16)}))
+        const index = yield* this.choose('Hermes Glove · Pick a rival', rows, v, pick)
+        return {type: 'choose', option: s.options[index].id}
+      }
+      case 'trap-place': {
+        const rows = s.options.map(o => {
+          const place = this.spaces.get(o.id)
+          const route = ({L: 'Ring', W: 'Temple', E: 'Market', C: 'Bridge'})[o.id[0]]
+          return {label: o.steps ? `${route} · ${o.steps} ahead` : 'Here', sub: o.id,
+            icon: (g,x,y) => {
+              const img = assets.img(spacePath(effectiveType(place, this.frenzy)))
+              if (img) g.drawImage(img,x,y,16,16)
+            }}
+        })
+        // 서쪽 가장자리에서는 카메라가 더 왼쪽으로 갈 수 없으므로 메뉴를 오른쪽에 둔다.
+        const west = s.options.some(o => this.spaces.get(o.id).x < 320)
+        const menu = new Menu(this.app, {title: 'Place Lightning Trap', options: rows, seat: this.seatOf(v),
+          x: west ? 519 : 121, y: 170, w: 214, color: SEAT[v.seat], cpuPick: pick, think: 0.4})
+        menu.tapRows = !v.cpu
+        this.trapAim = {menu, options: s.options}
+        const index = yield* this.ui(menu)
+        this.trapAim = null
+        return {type: 'choose', option: s.options[index].id}
+      }
       case 'branch': return yield* this.pickBranch(s, v, cpu)
       case 'star': {
         const can = s.options.find(o => o.id === 'buy')?.enabled
@@ -483,13 +620,6 @@ export class BoardScene {
         const opts = [{label: 'Buy a Star', sub: '20', enabled: !!can, icon: (g, x, y) => starIcon(g, this.app.assets, x, y)}, {label: "Don't buy"}]
         const idx = yield* this.choose('Star', opts, v, cpu?.option === 'buy' ? 0 : 1, 1)
         return {type: 'choose', option: idx === 0 ? 'buy' : 'skip'}
-      }
-      case 'event': {
-        const opts = s.options
-        if (opts.length === 1) return {type: 'choose', option: opts[0].id}
-        const idx = yield* this.choose(s.encounter?.title ?? 'Choose', opts.map(o => ({label: o.label, sub: o.cost ? `${o.cost}` : '', enabled: o.enabled})),
-          v, Math.max(0, opts.findIndex(o => o.id === cpu?.option)), opts.findIndex(o => o.id === 'decline' && o.enabled))
-        return {type: 'choose', option: opts[idx].id}
       }
       case 'friend': {
         const opts = s.options
@@ -602,6 +732,7 @@ export class BoardScene {
     const rest = events.slice(idx + 1)
     if (rest.some(e => e.type === 'results')) {
       yield* this.say("That was the last minigame! Let's head to the awards stage.")
+      this.app.input.setHumanSeats?.([]) // 다음 좌석 선택에서 Enter는 다시 P2의 키다.
       this.app.toResults({board: this, events: rest})
       return
     }
@@ -638,7 +769,7 @@ export class BoardScene {
           const len = Math.hypot(to.x - from.x, to.y - from.y) || 1
           this.cam.leadTarget = {x: (to.x - from.x) / len * LEAD, y: (to.y - from.y) / len * LEAD * 0.6}
         }
-        const duration = STEP_T * Math.max(1, Math.hypot(to.x - from.x, to.y - from.y) / 76)
+        const duration = STEP_T * Math.max(1, Math.hypot(to.x - from.x, to.y - from.y) / 130)
         let k = 0
         while (k < 1) {
           k = Math.min(1, k + this.dt / duration)
@@ -746,8 +877,44 @@ export class BoardScene {
         v.alpha = 1
         return
       }
-      case 'encounter':
-        for (const line of e.lines) yield* this.say(`${e.title}! ${line.text}`, {seats: this.turnSeats(e.player)})
+      case 'shop-offer':
+        this.cam.leadTarget = {x: 0, y: 0}
+        this.flash = {space: e.space, t: 0, color: C.green, dur: 0.6}
+        app.audio.sfx('menu_ok')
+        yield 0.38
+        return
+      case 'steal-item': {
+        const from = this.v(e.target), to = this.v(e.player)
+        const slot = from.items.indexOf(e.item)
+        if (slot >= 0) from.items.splice(slot, 1)
+        // 상대가 카메라 밖에 있어도 양쪽 가방은 항상 보인다.
+        const y = this.hudY() + 28
+        const bag = id => CARD_POS[this.order.indexOf(id)] + 112
+        this.flyers.push({item: e.item, x0: bag(e.target), x1: bag(e.player), y0: y, y1: y, t: 0, dur: 1.1})
+        app.audio.sfx('whoosh')
+        yield 1.1
+        to.items.push(e.item); to.jumpT = 0.45
+        app.audio.sfx('item')
+        yield 0.32
+        return
+      }
+      case 'trap-place': {
+        const s = this.spaces.get(e.space)
+        this.traps.set(e.space, e.player)
+        this.flash = {space: e.space, t: 0, color: SEAT[this.v(e.player).seat], dur: 0.85}
+        app.audio.sfx('power_shot')
+        yield* this.shot(s, {zoom: 1, dur: 0.55})
+        yield 0.36
+        yield* this.shot(this.focusOf(e.player), {zoom: 1, dur: 0.55})
+        return
+      }
+      case 'trap-trigger':
+        this.traps.delete(e.space)
+        this.lightning = {...e, start: this.t}
+        this.v(e.player).jumpT = 0.45
+        app.audio.sfx('hit')
+        yield 0.78
+        this.lightning = null
         return
       case 'event-resolved':
       case 'end':
@@ -767,7 +934,7 @@ export class BoardScene {
         yield* this.say(`${this.nameOf(e.player)} and ${this.nameOf(e.friend)} are friends! +5 coins each.`, {seats: this.turnSeats(e.player)})
         return
       case 'duel-pick':
-        yield* this.say('A Duel Space! Pick a rival and a stake, then settle it in a duel minigame.', {seats: this.turnSeats(e.player)})
+        yield* this.banner('DUEL CHALLENGE', {sub: 'Pick a rival and a stake!', color: C.red, hold: 0.9})
         return
       case 'duel':
         yield* this.say(`${this.nameOf(e.player)} challenges ${this.nameOf(e.rival)} for ${e.stake} coins!`, {seats: this.turnSeats(e.player)})
@@ -810,24 +977,31 @@ export class BoardScene {
 
   // ---------------- per-frame ----------------
   update(dt) {
+    const input = this.app.input
+    if (this.v(this.active)?.cpu && ['ShiftLeft','ShiftRight','Space'].some(c => input.codeDown?.(c))) dt *= 2
     this.dt = dt
     this.t += dt
     this.co.update(dt)
     for (const w of this.widgets) {
       if (w instanceof Menu && w.seat !== null && w.chosen === null && w.anim.v >= 1 &&
-          w.cancel >= 0 && this.app.input.take(w.seat, 'back')) {
+          w.cancel >= 0 && input.take(w.seat, 'back')) {
         w.chosen = w.index = w.cancel
         this.app.audio.sfx('menu_back')
       }
       if (w.tapRows && w.anim.v === 1 && w.chosen === null) {
-        for (const {x, y} of this.app.input.takeTaps()) {
-          const row = Math.floor((y - Math.round(w.y - w.height / 2) - 28) / 20)
+        for (const {x, y} of input.takeTaps()) {
+          const row = w.tapRow?.(y) ?? Math.floor((y - Math.round(w.y - w.height / 2) - 28) / 20)
           if (Math.abs(x - w.x) <= w.w / 2 && w.options[row]?.enabled) {
             w.index = row; w.confirm(); break
           }
         }
       }
       const r = w.update(dt)
+      if (w === this.trapAim?.menu && w.index !== this.trapAim.index) {
+        this.trapAim.index = w.index
+        const {x, y} = this.spaces.get(this.trapAim.options[w.index].id)
+        this.aim({x: x + (w.x < 320 ? -100 : 100), y}, {zoom: 1, dur: 0.5})
+      }
       if (w instanceof Menu && r !== null && r !== undefined) { w.result = r; w.done = true }
     }
     this.widgets = this.widgets.filter(w => !w.done)
@@ -863,6 +1037,7 @@ export class BoardScene {
     this.drawSpaces(g)
     this.drawPlayers(g)
     this.drawBranch(g)
+    if (this.lightning) this.drawLightning(g)
     for (const f of this.floats) f.draw(g, app)
     g.restore()
     if (this.teamReveal) this.drawTeamReveal(g)
@@ -871,8 +1046,18 @@ export class BoardScene {
     for (const f of this.flyers) {
       const k = easeInOut(f.t / f.dur)
       const s = 1.5 - k * 0.5
-      const x = lerp(f.x0, f.x1, k), y = lerp(f.y0, f.y1, k) - Math.sin(k * Math.PI) * 50
-      starIcon(g, app.assets, x - 8 * s, y - 8 * s, s)
+      const lift = f.item ? (f.y0 < 180 ? 114 : -114) : -50
+      const x = lerp(f.x0, f.x1, k), y = lerp(f.y0, f.y1, k) + Math.sin(k * Math.PI) * lift
+      if (f.item) {
+        halo(g,x,y,55,C.gold,0.95)
+        drawRays(g,x,y,64,f.t,{color: C.gold,alpha: 0.8})
+        wings(g,x,y,19,25,C.lilac)
+        pill(g,x-22,y-22,44,44,{top: C.peri2,bottom: C.deep,border: C.gold,lineWidth: 2})
+        itemIcon(g,app.assets,f.item,x,y)
+        const labelY = f.y0 < 180 ? 291 : 79
+        pill(g,189,labelY-20,262,30,{border: C.gold, pulse: true, t: this.t})
+        text(g,`Stole ${ITEM_NAME[f.item]}!`,320,labelY,{size: 16,color: C.white,align: 'center'})
+      } else starIcon(g, app.assets, x - 8 * s, y - 8 * s, s)
     }
     if (this.prompt) {
       const w = Math.min(540, measure(g, this.prompt, 12) + 32)
@@ -888,29 +1073,60 @@ export class BoardScene {
     const board = this.app.assets.img(BOARD_ART.image)
     if (board) g.drawImage(board, 0, 0)
     else { g.fillStyle = C.bg; g.fillRect(0, 0, WORLD_W, WORLD_H) }
-    // Subtle marble stone bridge connecting the moved fork spaces without bulbous white capsules.
-    for (const [a, b] of [['L2', 'TN1'], ['L34', 'TS7']]) {
-      const from = this.spaces.get(a), to = this.spaces.get(b)
-      g.save(); g.lineCap = 'butt'
-      for (const [width, color] of [[24, C.indigo], [18, '#D7D5EC'], [12, '#F7F3E6']]) {
-        g.beginPath(); g.moveTo(from.x, from.y); g.lineTo(to.x, to.y)
-        g.strokeStyle = color; g.lineWidth = width; g.stroke()
-      }
-      g.restore()
-    }
     drawPlaza(g, this.spaces.get(OLYMPUS.start))
     for (const s of this.spaces.values()) {
       if (s.id === OLYMPUS.start) continue
-      const type = effectiveType(s, this.frenzy)
-      const img = this.app.assets.img(`assets/ui/spaces/${type}.png`)
+      if (s.shop) drawShopArch(g, s)
+      const type = s.shop ? 'shop' : effectiveType(s, this.frenzy)
+      const img = this.app.assets.img(spacePath(type))
       if (img) g.drawImage(img, s.x - TILE / 2, s.y - TILE / 2, TILE, TILE)
     }
+  }
+
+  drawLightning(g) {
+    const {space, owner, amount, start} = this.lightning
+    const {x, y} = this.spaces.get(space), seat = this.v(owner).seat, color = SEAT[seat]
+    const age = this.t - start, k = age / 0.78
+    g.save(); g.translate(x, y)
+    halo(g, 0, -30, 107, color, 1 - k)
+    ring(g, 0, 0, 26 + 57 * k, color, 1 - k, 6)
+    g.save(); g.globalAlpha *= Math.max(0, 1 - k * k)
+    g.scale(Math.sin(age * 32) * 0.2 + 1, 1)
+    polygon(g, [[17,-219],[-32,-75],[-7,-79],[-22,-27],[5,-50],[0,0],[40,-89],[12,-75],[31,-115],[4,-102],[43,-219]], C.white)
+    g.strokeStyle = color; g.lineWidth = 4; g.stroke(); g.restore()
+    drawSparkles(g, age, {x: -72, y: -90, w: 144, h: 108}, {size: 3, speed: 65})
+    pill(g,-87,33,174,29,{border: color, lineWidth: 2})
+    text(g,`Trap!  −${amount}c  →  P${seat+1}`,0,53,{size: 16,color: C.white,align: 'center'})
+    g.restore()
   }
 
   drawSpaces(g) {
     const app = this.app, h = TILE / 2
     const visible = s => Math.abs(s.x - this.cam.x) < 320 / this.cam.zoom + 150 &&
       Math.abs(s.y - this.cam.y) < 180 / this.cam.zoom + 150
+    for (const [id, owner] of this.traps) {
+      const space = this.spaces.get(id)
+      if (!visible(space)) continue
+      const {x,y} = space, seat = this.v(owner).seat, color = SEAT[seat]
+      const pulse = 2 * Math.sin(this.t * 6)
+      ring(g,x,y,33+pulse,C.navy,1,8); ring(g,x,y,33+pulse,color,1,5)
+      const trap = app.assets.img(spacePath('trap'))
+      if (trap) g.drawImage(trap,x-h,y-h,TILE,TILE)
+      for (const sign of [-1,1]) {
+        const dx = x + sign * (34+pulse)
+        polygon(g,[[dx+2,y-15],[dx-9,y+1],[dx-1,y+1],[dx-5,y+15],[dx+9,y-4],[dx+1,y-4]],color)
+        g.strokeStyle = C.navy; g.lineWidth = 1.5; g.stroke()
+      }
+      pill(g,x-15,y+24,30,17,{border: color})
+      text(g,`P${seat+1}`,x,y+37,{align: 'center',size: 12,color: C.white})
+    }
+    if (this.trapAim) {
+      const {menu, options} = this.trapAim
+      const {x,y} = this.spaces.get(options[menu.index].id)
+      ring(g,x,y,36+Math.sin(this.t*8)*3,C.navy,1,8)
+      ring(g,x,y,36+Math.sin(this.t*8)*3,menu.color,1,5)
+      itemIcon(g,app.assets,'trap-hex',x,y+36)
+    }
     const start = this.spaces.get(OLYMPUS.start)
     if (visible(start)) {
       const next = this.spaces.get(start.next[0].to)
@@ -1001,8 +1217,9 @@ export class BoardScene {
         const k = clamp((this.t - (v.stepT ?? 0)) / STEP_T, 0, 1)
         const pop = Math.sin(k * Math.PI), accent = SEAT[v.seat]
         const nearTop = this.cam.toScreen(x, top).y < 47
-        const dx = nearTop ? (x < WORLD_W / 2 ? 54 : -54) : 0
-        g.save(); g.translate(x + dx, top + (nearTop ? 20 : -20) - pop * 5)
+        const beside = this.spaces.get(v.space).shop ? 83 : nearTop ? 54 : 0
+        const dx = x < WORLD_W / 2 ? beside : -beside
+        g.save(); g.translate(x + dx, top + (beside ? 20 : -20) - pop * 5)
         g.scale(1 + pop * 0.13, 1 + pop * 0.13)
         pill(g, -19, -16, 38, 32, {top: C.indigo, border: accent, lineWidth: 2.5})
         text(g, String(v.counter), 0, 8, {size: 23, weight: 900, color: C.white, align: 'center', outline: C.deep})
@@ -1133,15 +1350,17 @@ export class BoardScene {
     pill(g, 8, 6, 173, 26, {border: C.gold})
     starIcon(g, this.app.assets, 17, 10, 1.1)
     text(g, `Star · ${distance} ${distance === 1 ? 'step' : 'steps'} away`, 41, 24, {size: 13, color: C.white})
-    pill(g, 270, 6, 362, 26, {border: SEAT[seat]})
-    text(g, `WASD / Arrows  Pan      ${keys.a} / ${keys.b} / Esc  Back`, 451, 23, {size: 12, align: 'center', color: C.white})
+    for (const [x,w,label] of [[245,154,'WASD / Arrows · Pan'],[404,135,`${keys.a} / Z · ${this.mapView.zoom === OVERVIEW ? 'Zoom in' : 'Full map'}`],[544,89,`${keys.b} / Esc · Back`]]) {
+      pill(g, x, 6, w, 26, {border: SEAT[seat]})
+      text(g, label, x + w / 2, 23, {size: 12, align: 'center', color: C.white, maxWidth: w - 10})
+    }
     const n = this.frenzy ? 6 : 3
     const legend = [['blue', `+${n} coins`], ['red', `−${n} coins`], ['event', 'Event'], ['item', 'Item'],
-      this.frenzy ? ['duel', 'Duel'] : ['friend', 'Friend'], ['star', 'Shrine']]
-    pill(g, 78, 332, 484, 24, {border: C.marble})
+      this.frenzy ? ['duel', 'Duel'] : ['friend', 'Friend'], ['star', 'Shrine'], ['shop', 'Shop'], ['trap', 'Trap']]
+    pill(g, 25, 332, 590, 24, {border: C.marble})
     legend.forEach(([type, label], i) => {
-      const img = this.app.assets.img(`assets/ui/spaces/${type}.png`)
-      const x = 89 + i * 80
+      const img = this.app.assets.img(spacePath(type))
+      const x = 38 + i * 73
       if (img) g.drawImage(img, x, 335, 18, 18)
       text(g, label, x + 21, 348, {size: 11, color: C.white})
     })
