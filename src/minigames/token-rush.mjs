@@ -3,7 +3,7 @@
 import { createFlow, makeJuice, rankBy, seatOf, drawHud, drawFinish } from './lib-a/common.mjs';
 import { seatColor } from './lib-fx/juice.mjs';
 import { countdown } from './lib-fx/olympus.mjs';
-import { gradient, polygon, halo, pill, text } from '../ui/draw.mjs';
+import { card, gradient, polygon, halo, pill, text } from '../ui/draw.mjs';
 
 export const TAU = 2 * Math.PI;
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -193,15 +193,20 @@ export function arena(ctx, fx, seconds, options) {
       if (ctx.bg) g.drawImage(ctx.bg, 0, 0, 640, 360);
       else polygon(g, [[0, 0], [640, 0], [640, 360], [0, 360]], gradient(g, 0, 0, 0, 360, '#70AEEB', '#DEECFF', '#7071AB'));
       if (flow.carding) { drawFinish(g, fx, flow, ctx.players, options.summary?.() || options.title); return; }
+      // 실제 좌석이 없는 관전자도 공유 화면으로 돌아간다. 개인 시점은
+      // 공유 레인 좌표에 쌓인 입자 대신 각 카메라 안에서 효과를 그린다.
+      const seat = ctx.viewerSeat;
+      const viewer = seat == null ? null : options.roster?.find(s => seatOf(s.p) === seat);
       fx.beginWorld(g);
-      options.draw(g, t, flow);
+      options.draw(g, t, flow, viewer);
       fx.endWorld(g);
-      fx.drawOverlay(g);
+      if (!viewer) fx.drawOverlay(g);
       drawHud(g, options.title, fx, flow);
-      options.hud?.(g, t, flow);
+      options.hud?.(g, t, flow, viewer);
       if (flow.st.phase === 'count' || (flow.playing && t < 0.38)) {
-        const [numX, numY, y = 31] = options.layout;
-        countdown(g, flow.st.countT + t, 1.8, options.hint, { y, numX, numY, numSize: 38, w: 410 });
+        const [numX, numY, y = 31] = viewer && options.personalLayout || options.layout;
+        const hint = viewer && options.personalHint || options.hint;
+        countdown(g, flow.st.countT + t, 1.8, hint, { y, numX, numY, numSize: 38, w: 410 });
       }
     },
     dispose() {},
@@ -222,7 +227,7 @@ const fever = (s, t) => s.chain >= 5 && t - s.click < 0.22;
 
 // The lacquered barrel stays fixed. Only the spring, the button and the
 // graphite feed move, so the tip is a stable ruler against the other seats.
-function stylus(g, fx, s, t, shatter) {
+function stylus(g, fx, s, t, shatter, close = false) {
   const x = s.x, c = seatColor(s.p), hot = fever(s, t), age = t - s.click;
   const press = Math.max(0, 1 - age * 11), jump = Math.sin(Math.PI * clamp((age - 0.04) / 0.16, 0, 1));
   const cap = 128 + 8 * press, feet = cap - 2 - jump * 13;
@@ -293,6 +298,20 @@ function stylus(g, fx, s, t, shatter) {
   star(g, x, 175, 13, c); star(g, x, 175, 7, '#FFFFFF');
   if (hot) label(g, 'FEVER', x, 176, 13, '#FFF98B', '#891C1A');
   fx.drawSprite(g, s.p, x, feet, { size: 42, frame: jump > 0.2 ? 3 : 0 });
+  if (close) {
+    if (s.score) {
+      halo(g, x, tip, 19, '#FFF896', 0.82);
+      star(g, x - 3, tip, 6 + 4 * press, '#FFFCEE');
+    }
+    for (const side of [-1, 1]) {
+      const burst = clamp(age * 7, 0, 1);
+      if (burst < 1) for (let i = 0; i < 3; i++) {
+        const dx = side * (24 + burst * (12 + i * 7)), dy = cap + (i - 1) * burst * 25;
+        star(g, x + dx, dy, (1 - burst) * 6, i === 1 ? c : '#FFFA9B');
+      }
+    }
+    g.restore(); return;
+  }
   seatTab(g, s.p, x, Math.round(feet) - 55);
   pill(g, x - 55, 328, 110, 24, { border: c, lineWidth: 2 });
   if (s.score) {
@@ -304,6 +323,55 @@ function stylus(g, fx, s, t, shatter) {
   g.restore();
 }
 
+// 마지막 한 획만 시간으로 보간한다. 그리기 간격과 무관하게 같은 시각에
+// 같은 구도를 얻고, 피버 중에도 버튼과 심 끝을 화면 안에 남긴다.
+function followLead(g, fx, s, t, shatter, bg) {
+  const age = t - s.click + shatter * 0.6, hot = fever(s, t);
+  const recoil = Math.max(0, 1 - age * 9), stroke = hot ? 3 : 2;
+  const p = clamp((s.score - stroke * recoil ** 2) / 100, 0, 1);
+  const pulse = hot ? clamp((s.chain - 4) / 3, 0, 1) * clamp((0.22 - age) * 9, 0, 1) : 0;
+  const zoom = 1.58 - 0.40 * p + 0.04 * pulse;
+  const x = 288 + recoil * Math.sin(age * 105) * 5, tipY = 317 + 13 * p + recoil * 4;
+  if (bg) g.drawImage(bg, -64, -64 * p, 768, 432);
+  halo(g, x, 205, 161, hot ? '#FFB23C' : '#FFF5BC', 0.61);
+  g.save(); g.translate(x, tipY); g.scale(zoom, zoom); g.translate(-s.x, -guideY(p));
+  stylus(g, fx, s, t, shatter, true);
+  g.restore();
+  // 25%마다 만나는 고리와 같은 속도로 움직이는 눈금.
+  for (let k = 0; k <= 20; k++) {
+    const y = tipY + (guideY(k / 20) - guideY(p)) * zoom;
+    if (y > 356) break;
+    line(g, k % 5 ? '#FFF7DA' : '#FFE467', k % 5 ? 1 : 3, 369, y, k % 5 ? 376 : 386, y);
+    if (k && !(k % 5)) label(g, `${k * 5}`, 406, y, 12, '#FFF4A0');
+  }
+  polygon(g, [[366, tipY], [356, tipY - 5], [356, tipY + 5]], '#FFF9A8');
+}
+
+function standings(g, team, viewer, t) {
+  const accent = seatColor(viewer.p), hot = fever(viewer, t);
+  pill(g, 28, 85, 130, 32, { border: accent, lineWidth: 2 });
+  label(g, `P${seatOf(viewer.p) + 1}  •  YOU`, 93, 102, 16, accent, null);
+  label(g, `${viewer.score}%`, 93, 148, 37, hot ? '#FFF287' : '#FFF');
+  if (viewer.chain && t - viewer.click < 0.22) {
+    label(g, `${viewer.chain} TAP${viewer.chain === 1 ? '' : 'S'}`, 93, 257, 18, hot ? '#FFF494' : '#FFF');
+  }
+  card(g, 445, 75, 182, 252, { r: 19, border: '#D0C6FF', top: '#32306E', bottom: '#0E1032', rivets: true });
+  label(g, 'RACE', 536, 95, 14, '#FFE489');
+  for (const [i, s] of team.entries()) {
+    const x = 536 + (i - (team.length - 1) / 2) * 42, y = 131 + s.score * 1.48;
+    const c = seatColor(s.p);
+    if (s === viewer) pill(g, x - 17, 106, 34, 19, { border: c, lineWidth: 2 });
+    label(g, `P${seatOf(s.p) + 1}`, x, 116, 12, c, null);
+    line(g, '#080A24', 20, x, 130, x, 281);
+    if (s.score) {
+      line(g, gradient(g, x - 8, 0, x + 8, 0, c, '#FFFCED', c), 16, x, 131, x, y);
+      line(g, '#FFFFB1', 2, x - 10, y, x + 10, y);
+    }
+    for (let k = 1; k <= 4; k++) line(g, '#FFF7D683', 1, x - 12, 131 + k * 37, x + 12, 131 + k * 37);
+    label(g, `${s.score}%`, x, 301, 13, s === viewer ? '#FFF492' : '#FFF', null);
+  }
+}
+
 export default {
   id: 'token-rush', title: 'Lead Out!', kind: '4way', durationSec: PLAY + 4,
   rules: 'Pop the seal first! Feed graphite through the gold rings. Five quick taps ignite Fever for a longer stroke.',
@@ -313,6 +381,7 @@ export default {
     const team = ctx.players.map((p, i) => ({ p, x: 320 + (i - (ctx.players.length - 1) / 2) * 154,
       score: 0, chain: 0, click: -1, next: ctx.rng() * 0.18, pace: 0.155 + ctx.rng() * 0.065 }));
     return arena(ctx, fx, PLAY, {
+      roster: team, personalLayout: [93, 204], personalHint: 'Mash Click / A or ↑ ↓  •  Five quick taps ignite Fever!',
       title: 'Lead Out!', hint: 'Mash A or ↑ ↓  •  Five fast clicks ignite Fever!',
       layout: [team.length % 2 ? 397 : 320, 210, 32],
       step(h, humans, flow) {
@@ -339,9 +408,14 @@ export default {
       },
       result: () => rankBy(ctx.players, i => team[i].score),
       summary: () => `Graphite • ${Math.max(...team.map(s => s.score))}%`,
-      hud(g) { label(g, 'MASH  A   /   ↑ ↓', 554, 14, 13, '#FFED9A'); },
-      draw(g, t, flow) {
-        for (const s of team) stylus(g, fx, s, t, flow.st.slowT / 0.6);
+      hud(g, t, flow, viewer) {
+        label(g, viewer ? 'MASH  CLICK / A  /  ↑ ↓' : 'MASH  A   /   ↑ ↓', 543, 14, 13, '#FFED9A');
+        if (viewer) standings(g, team, viewer, t);
+      },
+      draw(g, t, flow, viewer) {
+        const shatter = flow.st.slowT / 0.6;
+        if (viewer) return followLead(g, fx, viewer, t, shatter, ctx.bg);
+        for (const s of team) stylus(g, fx, s, t, shatter);
       },
     });
   },

@@ -19,7 +19,29 @@ function atlas(lat, lon) {
 }
 const coast = [[-42, -4], [-33, -15], [-21, -15], [-16, -27], [3, -22], [12, -27], [26, -16],
   [28, -8], [42, -3], [22, 3], [17, 15], [2, 18], [-9, 30], [-18, 21], [-20, 7], [-36, 9]];
-function globe(g, t) {
+// 관찰자의 반지름을 +Z로 보내는 최소 회전. 이동에 쓰는 동서·남북 접선과
+// 축을 맞춰, 극점을 지날 때도 화면이 갑자기 뒤집히지 않는다.
+function camera(s) {
+  if (!s) return (x, y, z) => [x, y, z];
+  const nx = s.x / R, ny = s.y / R, nz = depth(s.x, s.y) / R;
+  return (x, y, z) => {
+    const dot = x * nx + y * ny, k = z + dot / (1 + nz);
+    return [x - nx * k, y - ny * k, dot + nz * z];
+  };
+}
+
+// 각 플레이어의 포인터는 그 플레이어의 접평면 좌표다. 기존 shell()이
+// 수평 벡터를 접평면에 투영하므로 그 단축을 입력에서 역변환한다.
+function mouseHeading(s, pointer) {
+  if (!pointer) return null;
+  const dx = pointer.x - X, dy = pointer.y - Y;
+  if (!(Math.hypot(dx, dy) > 6)) return null;
+  const z = depth(s.x, s.y), k = (dx * s.x + dy * s.y) / (z * (R + z));
+  return unit(dx + k * s.x, dy + k * s.y);
+}
+
+function globe(g, t, rotate) {
+  const project = (lat, lon) => rotate(...atlas(lat, lon));
   g.save(); g.translate(X, Y);
   halo(g, 0, 0, 222, '#FFC041', 0.85);
   g.save(); g.rotate(-0.25);
@@ -37,9 +59,9 @@ function globe(g, t) {
   const spin = t * 0.31;
   for (let i = 0; i < 10; i++) {
     const lon = spin + i * 2.4, lat = (i % 3 - 1) * 0.64 + 0.13;
-    const [x, y, z] = atlas(lat, lon);
+    const [x, y, z] = project(lat, lon);
     if (z < -35) continue;
-    const land = coast.map(([dx, dy]) => atlas(lat + dy * 0.012, lon + dx * (i % 2 ? 0.014 : -0.013)).slice(0, 2));
+    const land = coast.map(([dx, dy]) => project(lat + dy * 0.012, lon + dx * (i % 2 ? 0.014 : -0.013)));
     g.save(); g.globalAlpha *= clamp(z / 45 + 0.2, 0, 1);
     polygon(g, land, '#91451E66');
     g.translate(0, -2); polygon(g, land, gradient(g, x, y - 28, x, y + 23, '#FFF499BB', '#FFB539AA'));
@@ -54,7 +76,7 @@ function globe(g, t) {
     for (let i = -5; i <= (meridian ? 6 : 5); i++) {
       let visible = false;
       for (let j = -24; j <= 24; j++) {
-        const [x, y, z] = meridian ? atlas(j * Math.PI / 48, spin + i * TAU / 12) : atlas(i * TAU / 24, j * TAU / 48);
+        const [x, y, z] = meridian ? project(j * Math.PI / 48, spin + i * TAU / 12) : project(i * TAU / 24, j * TAU / 48);
         if (z >= 0) { if (visible) g.lineTo(x, y); else g.moveTo(x, y); }
         visible = z >= 0;
       }
@@ -117,10 +139,11 @@ function point(shot, a) {
   const sin = Math.sin(a), cos = Math.cos(a);
   return shot.u.map((e, i) => e * cos + shot.v[i] * sin);
 }
-function missile(g, shot) {
+function missile(g, shot, rotate) {
   const color = seatColor(shot.owner.p);
   for (let i = 6; i >= 0; i--) {
-    const a = Math.max(0, shot.angle - i * 0.055), [x, y] = point(shot, a);
+    const a = Math.max(0, shot.angle - i * 0.055), [x, y, z] = rotate(...point(shot, a));
+    if (z < 0) continue;
     const lift = 11 * Math.sin(a * 1.65);
     if (!i) {
       oval(g, X + x, Y + y, 7, 3, '#4B193474');
@@ -131,8 +154,13 @@ function missile(g, shot) {
   }
 }
 
-function badge(g, s, i, fx, t, leader) {
-  const x = i % 2 ? 563 : 77, y = i < 2 ? 123 : 253, c = seatColor(s.p);
+function badge(g, s, i, fx, t, leader, viewer) {
+  const x = i % 2 ? 563 : 77, c = seatColor(s.p);
+  const y = viewer ? (i < 2 ? 101 : 279) : (i < 2 ? 123 : 253);
+  if (s === viewer) {
+    pill(g, x - 58, y - 25, 116, 50, { border: '#FFF4AB', lineWidth: 2 });
+    label(g, 'YOU', x - 35, y - 35, 12, '#FFF8AA');
+  }
   wings(g, x, y, 45, 23, c);
   pill(g, x - 53, y - 20, 106, 40, { border: c, lineWidth: 2, top: '#3B3471', bottom: '#0B0B2D' });
   oval(g, x - 32, y, 13, 13, c, '#FFFFE0', 1.5);
@@ -141,6 +169,43 @@ function badge(g, s, i, fx, t, leader) {
   for (let k = 0; k < 3; k++) star(g, x + 13 + (k - 1) * 15, y + 10, 6, k < s.hp ? c : '#5C526E', 4, 0.63);
   if (leader) { g.save(); g.translate(x, y - 21); g.scale(3, 3); fx.drawCrown(g, 0, 0); g.restore(); }
   if (s.deltaUntil > t) label(g, s.delta === '+3' ? 'KO +3' : '+1', x, y + 35, 17, '#FFF07B');
+}
+
+// 각도 거리를 반지름으로 쓰면 지평선을 넘어간 상대도 방향과 전후를
+// 구분할 수 있다. 바깥 고리의 화살촉은 뒤쪽, 안쪽 점은 보이는 상대다.
+function radar(g, pilots, viewer) {
+  const cx = 562, cy = 193;
+  oval(g, cx, cy, 35, 35, '#151335ED', '#FFDC80', 2);
+  oval(g, cx, cy, 24, 24, '#36346B', '#D8D5FD', 1);
+  for (let i = 0; i < 16; i++) {
+    const a = i * TAU / 16, dx = Math.cos(a), dy = Math.sin(a), r = i % 4 ? 32 : 26;
+    line(g, '#FFE995', i % 4 ? 1 : 2, cx + dx * r, cy + dy * r, cx + dx * 35, cy + dy * 35);
+  }
+  star(g, cx, cy, 8, seatColor(viewer.p), 4, 0.54);
+  for (const s of pilots) if (s.p !== viewer.p) {
+    const a = Math.atan2(s.y, s.x), r = Math.acos(clamp(s.z / R, -1, 1)) * 48 / Math.PI;
+    g.save(); g.translate(cx + r * Math.cos(a), cy + r * Math.sin(a)); g.rotate(a);
+    if (s.z <= 0) polygon(g, [[6, 0], [-4, -5], [-3, 5]], seatColor(s.p));
+    else oval(g, 0, 0, 3.6, 3.6, seatColor(s.p), '#17152D', 1);
+    g.restore();
+  }
+}
+
+function onGlobe(s, rotate) {
+  const z0 = depth(s.x, s.y), [x, y, z] = rotate(s.x, s.y, z0);
+  const { x: dx, y: dy } = s.face;
+  const radial = (dx * s.x + dy * s.y) / (R * R);
+  const [tx, ty] = rotate(dx - radial * s.x, dy - radial * s.y, -radial * z0);
+  return { ...s, x, y, z, face: unit(tx, ty) };
+}
+
+function bearing(g, s) {
+  const { x, y } = s.face;
+  g.save(); g.translate(X, Y); g.rotate(Math.atan2(y, x));
+  for (let d = 40; d < 106; d += 14) oval(g, d, 0, 2, 2, '#FFFCEE', '#632642', 1);
+  polygon(g, [[117, 0], [103, -8], [106, 0], [103, 8]], '#241633');
+  polygon(g, [[114, 0], [105, -5], [108, 0], [105, 5]], '#FFFACA');
+  g.restore();
 }
 
 export default {
@@ -175,11 +240,11 @@ export default {
       }
       s.move = !!(input.x || input.y) && t >= s.stun && t >= s.dash;
       if (t >= s.stun && t >= s.dash) {
-        s.face = human && s.move ? unit(input.x, input.y) : aim;
+        const cursor = human && mouseHeading(s, ctx.input?.pointer?.(s.p.index));
+        s.face = cursor || (human && s.move ? unit(input.x, input.y) : aim);
         if (input.a && t >= s.cool) {
-          // A narrow assist cone makes eight keyboard headings practical;
-          // steering outside it still permits leading a moving target.
-          let lock = target && aim.x * s.face.x + aim.y * s.face.y > 0.92 ? target : null;
+          // 키보드의 조준 보정이 정확한 포인터 입력을 덮어쓰지 않는다.
+          let lock = !cursor && target && aim.x * s.face.x + aim.y * s.face.y > 0.92 ? target : null;
           if (!human) {
             const error = (rng() - 0.5) * 0.54;
             s.face = unit(aim.x - aim.y * error, aim.y + aim.x * error);
@@ -221,6 +286,7 @@ export default {
       return false;
     }
     return arena(ctx, fx, PLAY, {
+      roster: team, personalLayout: [77, 193, 326], personalHint: 'Mouse to aim • Click / A to fire • Hit +1 / KO +3',
       title: 'Globe Gunners', hint: 'Move to aim • A fires & kicks back • Hit +1 / KO +3', layout: [77, 193],
       step(h, humans, flow) {
         const t = flow.st.playT;
@@ -242,26 +308,46 @@ export default {
       },
       result: () => rankBy(ctx.players, i => team[i].score),
       summary: () => `${Math.max(...team.map(s => s.score))} pts`,
-      hud(g, t) {
-        label(g, 'A  FIRE    •    KO +3', 548, 14, 12, '#FFF0AB');
-        team.forEach((s, i) => badge(g, s, i, fx, t, s === leader));
+      hud(g, t, flow, viewer) {
+        label(g, viewer ? 'CLICK / A  FIRE   •   KO +3' : 'A  FIRE    •    KO +3', 543, 14, 12, '#FFF0AB');
+        team.forEach((s, i) => badge(g, s, i, fx, t, s === leader, viewer));
       },
-      draw(g, t) {
-        globe(g, t);
+      draw(g, t, flow, viewer) {
+        const rotate = camera(viewer);
+        globe(g, t, rotate);
+        const pilots = viewer ? team.map(s => onGlobe(s, rotate)) : team;
+        if (viewer) {
+          radar(g, pilots, viewer);
+          bearing(g, pilots.find(s => s.p === viewer.p));
+        }
         for (const b of bursts) {
+          const [x, y, z] = rotate(b.x - X, b.y - Y, depth(b.x - X, b.y - Y));
+          if (z < 0) continue;
           const u = (t - b.born) / 0.29, radius = (b.ko ? 46 : 33) * (0.65 + u * 0.6);
           g.save(); g.globalAlpha *= 1 - u;
-          star(g, b.x, b.y, radius, '#FE441E', 11, 0.52);
-          star(g, b.x, b.y, radius * 0.86, '#FFEF35', 9, 0.4);
-          oval(g, b.x, b.y, radius, radius, null, '#FFF', 2); g.restore();
+          star(g, X + x, Y + y, radius, '#FE441E', 11, 0.52);
+          star(g, X + x, Y + y, radius * 0.86, '#FFEF35', 9, 0.4);
+          oval(g, X + x, Y + y, radius, radius, null, '#FFF', 2); g.restore();
         }
-        for (const o of shots) missile(g, o);
-        const sorted = [...team].sort((a, b) => a.y - b.y);
+        for (const o of shots) missile(g, o, rotate);
+        const sorted = pilots.filter(s => !viewer || s.z > 0).sort((a, b) => a.y - b.y);
         const blocks = sorted.map(s => ({ x: X + s.x, y: Y + s.y - 10, w: 25, h: 26 }));
+        const floor = !viewer && flow.st.phase === 'count' ? 62 : 34;
         for (const s of sorted) {
+          g.save();
+          if (viewer) g.globalAlpha *= clamp(s.z / 26, 0, 1);
           chariot(g, fx, s, t);
-          const pos = openSlot(X + s.x, Y + s.y - sizeOf(s) - 12, 13, 7, blocks, 34);
+          g.restore();
+          const pos = openSlot(X + s.x, Y + s.y - sizeOf(s) - 12, 13, 7, blocks, floor);
           if (pos) seatTab(g, s.p, ...pos);
+        }
+        if (viewer) for (const s of pilots) if (s.z <= 0) {
+          const { x, y } = unit(s.x, s.y);
+          const pos = openSlot(X + x * (R - 12), Y + y * (R - 12), 13, 7, blocks, floor);
+          if (pos) {
+            line(g, seatColor(s.p), 3, ...pos, X + x * R, Y + y * R);
+            seatTab(g, s.p, ...pos);
+          }
         }
       },
     });

@@ -235,6 +235,34 @@ for (const id of IDS) {
   });
 }
 
+test('token-rush: the personal camera follows the lead, keeping four race gauges on the right', async () => {
+  const { default: mod } = await import('../src/minigames/token-rush.mjs');
+  const ctx = makeCtx(9, 4);
+  ctx.viewerSeat = 2;
+  ctx.players.forEach(p => { p.cpu = false; });
+  let tap = false;
+  ctx.input.pressed = (i, key) => tap && i === 2 && key === 'a';
+  const game = mod.create(ctx);
+  function frame() {
+    const g = recG(); game.draw(g);
+    const sprites = g.log.filter(e => e.op === 'img');
+    const gauges = g.log.filter(e => /^\d+%$/.test(e.s) && e.x > 440);
+    assert.equal(sprites.length, 1);
+    assert.equal(gauges.length, 4);
+    return { pilot: sprites[0], gauges: gauges.map(e => e.s) };
+  }
+  game.update(108 * DT);
+  const start = frame();
+  for (let i = 0; i < 14; i++) {
+    tap = true; game.update(DT); tap = false; game.update(8 * DT);
+  }
+  game.update(18 * DT);
+  const mid = frame();
+  assert.ok(mid.pilot.y < start.pilot.y - 20);
+  assert.deepEqual(mid.gauges, ['0%', '0%', '38%', '0%']);
+  game.dispose();
+});
+
 test('token-rush: all four tags remain distinct above the bouncing clickers', async () => {
   const { default: mod } = await import('../src/minigames/token-rush.mjs');
   const game = mod.create(makeCtx(7, 4));
@@ -248,6 +276,25 @@ test('token-rush: all four tags remain distinct above the bouncing clickers', as
     for (const [i, a] of tags.entries()) for (const b of tags.slice(i + 1)) {
       assert.ok(Math.abs(a.y - b.y) >= 11 || Math.abs(a.x - b.x) >= 22, `${frame}: ${a.s} covers ${b.s}`);
     }
+  }
+  game.dispose();
+});
+
+test('rate-limit-dash: a local scrub equals one relay edge, including batched steps and simultaneous clicks', async () => {
+  const { default: mod } = await import('../src/minigames/rate-limit-dash.mjs');
+  const ctx = makeCtx(7, 2);
+  ctx.players.forEach((p, i) => { p.cpu = false; p.seat = i * 2 + 1; });
+  let swipe = 0, edge;
+  ctx.input.swipe = i => i === 1 ? swipe : 0;
+  ctx.input.pressed = (i, key) => i === 1 && key === edge;
+  const game = mod.create(ctx);
+  game.update(108 * DT);
+  for (const [dx, key, expected] of [[13, null, 0], [14, null, 3], [-32, null, 6], [36, 'right', 9],
+    [-50, 'a', 12], [0, 'right', 15], [0, 'left', 18]]) {
+    swipe = dx; edge = key;
+    game.update(2 * DT);
+    const g = recG(); game.draw(g);
+    assert.deepEqual(g.log.filter(e => /^\d+%$/.test(e.s)).map(e => e.s), ['0%', `${expected}%`]);
   }
   game.dispose();
 });

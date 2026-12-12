@@ -17,8 +17,14 @@ function rig(mod, n = 4, seed = 7, cpu = false, values = [], juice = true) {
   const keys = new Set(), held = new Set(), sounds = [];
   const players = Array.from({ length: n }, (_, i) => ({ id: `s${i}`, index: i, seat: i, cpu,
     frames: [0, 1, 2, 3].map(f => ({ pid: i, f, width: 100, height: 100 })) }));
+  const view = { seat: null }, pointers = [];
   const game = mod.create({ width: 640, height: 360, players, speed: 1, juice, bg: { bg: true },
-    input: { pressed: (i, k) => keys.has(`${i}:${k}`), down: (i, k) => held.has(`${i}:${k}`) },
+    get viewerSeat() {
+      if (mod === globe || mod === sky || mod === lead) assert.ok(drawing, 'viewerSeat is render-only');
+      return view.seat;
+    },
+    input: { pressed: (i, k) => keys.has(`${i}:${k}`), down: (i, k) => held.has(`${i}:${k}`),
+      pointer: i => pointers[i] ?? null },
     sfx: name => { assert.ok(Object.hasOwn(manifest, name), name); sounds.push(name); },
     rng() {
       assert.ok(!drawing, 'draw must not touch rng');
@@ -57,8 +63,48 @@ function rig(mod, n = 4, seed = 7, cpu = false, values = [], juice = true) {
     return { words, sprites, curves, player: i => sprites.find(s => s.i === i),
       tags: words.filter(e => /^P[1-4]$/.test(e.word)) };
   }
-  return { game, tick, draw, sounds, held, players };
+  return { game, tick, draw, sounds, held, players, view, pointers, rngCalls: () => index };
 }
+
+test('Globe Gunners: mouse bearing overrides auto-aim, including a target across the curved surface', () => {
+  const miss = rig(globe, 2);
+  miss.tick(108); miss.pointers[0] = { x: 320, y: 50 };
+  miss.tick(48, '0:a');
+  assert.ok(miss.sounds.includes('throw') && !miss.sounds.includes('hit'));
+  const r = rig(globe);
+  r.view.seat = 0; r.tick(108);
+  const target = r.draw().player(1);
+  r.pointers[0] = { x: target.x, y: target.y };
+  r.tick(45, '0:a');
+  assert.deepEqual(valuesOnScreen(r, /^\d+ pts$/), [1, 0, 0, 0]);
+  assert.ok(r.draw().player(1).x > target.x);
+});
+
+test('Globe Gunners: countdown instructions clear the horizon pilots in every personal view', () => {
+  const r = rig(globe);
+  for (let seat = 0; seat < 4; seat++) {
+    r.view.seat = seat;
+    const { words, sprites } = r.draw(), hint = words.find(w => w.word.startsWith('Mouse'));
+    assert.equal(sprites.length, 4);
+    for (const s of sprites) assert.ok(s.y + 16 < hint.y - 14 || s.y - s.h - 3 > hint.y + 14);
+  }
+});
+
+test('Globe Gunners: the viewer stays at the pole; rivals cross the limb and remain on radar', () => {
+  const r = rig(globe, 2);
+  r.players[1].seat = 3; r.view.seat = 3; r.tick(108);
+  const start = r.draw();
+  assert.ok(Math.abs(start.player(1).x - 320) <= 1);
+  r.held.add('0:left'); r.held.add('1:right'); r.tick(55);
+  const far = r.draw();
+  assert.equal(far.player(1).x, start.player(1).x);
+  assert.equal(far.player(1).y, start.player(1).y);
+  assert.ok(!far.player(0));
+  assert.ok(far.tags.some(e => e.word === 'P1'));
+  r.view.seat = null; assert.equal(r.draw().sprites.length, 2);
+  r.view.seat = 3; r.held.clear(); r.held.add('1:left'); r.tick(48);
+  assert.ok(r.draw().player(0));
+});
 
 for (const [mod, id, name] of [[globe, 'grounding-check', 'Globe Gunners'], [crumble, 'cache-eviction', 'Crumble Temple']]) {
   test(`${name}: contract, seeded draws and time budget at 1x and 8x`, () => {
@@ -111,6 +157,58 @@ for (const mod of [lead, island, sky, potato, globe, crumble]) {
     }
   });
 }
+
+for (const mod of [globe, sky, lead]) {
+  test(`${mod.title}: five render POVs replay identical human inputs, CPU RNG, events and finish tick`, () => {
+    function replay(seat) {
+      const r = rig(mod, 4, 31);
+      r.players[1].cpu = r.players[3].cpu = true;
+      r.view.seat = seat;
+      r.held.add('0:left'); r.held.add('2:up');
+      r.pointers[0] = { x: 430, y: 193 };
+      r.pointers[2] = { x: 313, y: 95 };
+      const events = [], trace = [];
+      for (let frame = 0; frame < mod.durationSec * 60; frame++) {
+        const press = [];
+        if (frame % 11 === 0) press.push('0:a');
+        if (frame % 8 === 0) press.push('2:a');
+        const result = r.tick(1, ...press);
+        if (r.sounds.length) events.push([frame, r.sounds.splice(0)]);
+        if (frame % 19 === 0) {
+          const local = r.draw();
+          if (frame === 152 && seat != null) {
+            if (mod === globe) assert.ok(Math.abs(local.player(seat).x - 320) < 2);
+            else assert.deepEqual(local.sprites.map(s => s.i), [seat]);
+          }
+          // Sample the same overview on every peer to compare intermediate state too.
+          r.view.seat = null;
+          const { sprites, words } = r.draw();
+          trace.push([r.rngCalls(), sprites, words.map(w => w.word)]);
+          r.view.seat = seat;
+        }
+        if (result) { r.game.dispose(); return { result, frame, events, trace, calls: r.rngCalls() }; }
+      }
+      assert.fail('no result');
+    }
+    const shared = replay(null);
+    for (let seat = 0; seat < 4; seat++) assert.deepEqual(replay(seat), shared);
+  });
+}
+
+test('Sky Launch: personal rail, locked dial and flight focus the real seat, not its compact index', () => {
+  const r = rig(sky, 2);
+  r.players[1].seat = 3; r.view.seat = 3;
+  r.tick(108); r.tick(1, '1:a');
+  assert.deepEqual(r.draw().sprites.map(s => s.i), [1]);
+  r.tick(317); r.tick(25, '1:a');
+  assert.ok(r.draw().words.some(w => /45°/.test(w.word)));
+  r.tick(183);
+  const flight = r.draw();
+  assert.deepEqual(flight.sprites.map(s => s.i), [1]);
+  assert.ok(flight.words.some(w => /m behind/.test(w.word)));
+  r.tick(80);
+  assert.equal(r.draw().player(1).x, flight.player(1).x);
+});
 
 test('Globe Gunners: the globe has a full circular surface, not just an outer orbit', () => {
   const r = rig(globe);
