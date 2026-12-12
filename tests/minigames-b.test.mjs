@@ -183,14 +183,15 @@ for (const id of IDS) {
 }
 
 // ---- D6: draw(g) never consumes ctx.rng and never changes the outcome ----
-function runDraw(mod, seed, players, drawEvery) {
+function runDraw(mod, seed, players, drawEvery, viewerSeat = null) {
   const sfxLog = [];
   const base = mulberry32(seed);
-  let inDraw = false, drawRng = 0;
+  let inDraw = false, drawRng = 0, rngCalls = 0;
   const ctx = {
     width: 640, height: 360, players,
+    get viewerSeat() { assert.ok(inDraw, '시점은 그릴 때만 읽는다'); return viewerSeat; },
     input: { down: () => false, pressed: () => false },
-    sfx: (n) => sfxLog.push(n), rng: () => { if (inDraw) drawRng++; return base(); }, speed: 1,
+    sfx: (n) => sfxLog.push(n), rng: () => { if (inDraw) drawRng++; rngCalls++; return base(); }, speed: 1,
   };
   const game = mod.create(ctx);
   const g = fakeG();
@@ -201,7 +202,7 @@ function runDraw(mod, seed, players, drawEvery) {
     ticks++;
   }
   game.dispose();
-  return { res, ticks, sfxLog, drawRng };
+  return { res, ticks, sfxLog, drawRng, rngCalls };
 }
 
 const TEAMS = { '1v3': ['A', 'B', 'B', 'B'], '2v2': ['A', 'A', 'B', 'B'], battle: null };
@@ -353,6 +354,13 @@ for (const id of ['gpu-heist', 'pair-programming'].filter(id => mods[id])) {
       checkResult(mod, a, players);
       const b = run(mod, seed, makePlayers(4, TEAMS[mod.kind]), {dt: 8 / 60});
       assert.deepEqual(b.res, a.res, `${id}: inconsistent seed ${seed}`);
+      const shared = runDraw(mod, seed, players, 227, null);
+      assert.equal(shared.drawRng, 0);
+      assert.deepEqual(shared.res, a.res);
+      for (const viewerSeat of [0,1,2,3]) {
+        const pov = runDraw(mod, seed, makePlayers(4, TEAMS[mod.kind]), 211, viewerSeat);
+        assert.deepEqual(pov, shared, `${id}: 시드 ${seed}, 시점 ${viewerSeat}`);
+      }
       if (a.res.winners.includes('p0')) wins++;
     }
     t.diagnostic(`${id}: ${mod.kind === '1v3' ? 'guard' : 'blue'} ${wins}/200`);
@@ -370,14 +378,17 @@ function humanRig(mod, n = 4) {
   const sfx = [], labels = [], images = [], bg = { width: 640, height: 360 };
   const key = (i, k) => keys.includes(i + k);
   let fresh = [];
-  const game = mod.create({ width: 640, height: 360, players, speed: 1, bg,
-    input: { down: key, pressed: (i, k) => fresh.includes(i + k) }, rng: mulberry32(7), sfx: s => sfx.push(s) });
-  const g = fakeG();
+  const ctx = { width: 640, height: 360, players, speed: 1, bg,
+    input: { down: key, pressed: (i, k) => fresh.includes(i + k) }, rng: mulberry32(7), sfx: s => sfx.push(s) };
+  const game = mod.create(ctx);
+  const g = fakeG(), scales = [];
   g.globalAlpha = 1;
+  g.scale = (x,y) => { if (x === y && x > 1) scales.push(x); };
   g.fillText = (s, x, y) => labels.push([s, g.fillStyle, x, y]);
   g.drawImage = (img, x, y) => images.push([img, x, y]);
-  function draw() {
-    labels.length = images.length = 0;
+  function draw(seat = null) {
+    ctx.viewerSeat = seat;
+    labels.length = images.length = scales.length = 0;
     game.draw(g);
     assert.equal(images[0][0], bg);
     assert.doesNotMatch(labels.map(([s]) => s).join(' '), /\b(BANK|CI|DESYNC|NaN|H100|GPU|INJECTOR|EVICT)\b/i);
@@ -391,7 +402,7 @@ function humanRig(mod, n = 4) {
     return result;
   }
   step(180);
-  return { step, sfx, draw, labels };
+  return { step, sfx, draw, labels, scales };
 }
 
 for (const id of IDS) {
@@ -425,6 +436,17 @@ if (mods['jailbreak-dodge']) {
 }
 
 if (mods['gpu-heist']) {
+  test('Treasure: 경비와 도둑은 실제 좌석을 추적하고 도둑에게만 금고·경비 방향을 표시한다', () => {
+    const rig = humanRig(mods['gpu-heist'], 3);
+    rig.step(60);
+    assert.ok(!rig.draw(1).includes('VAULT'));
+    assert.ok(rig.scales.includes(1.5));
+    const thief = rig.draw(3);
+    assert.ok(thief.includes('VAULT') && thief.includes('GUARD'));
+    assert.ok(rig.scales.includes(1.5));
+    assert.ok(!rig.draw().includes('VAULT'));
+    assert.ok(!rig.scales.includes(1.5));
+  });
   test('Treasure: diamond relocates four times while idle; guard tackles with A', () => {
     const { step, sfx, draw } = humanRig(mods['gpu-heist']);
     step(1, '0a');
@@ -480,6 +502,21 @@ if (mods['pair-programming']) {
   const mash = (rig, n, ...buttons) => {
     for (let i=0; i<n; i++) { rig.step(1,...buttons); rig.step(9); }
   };
+  test('Pump: 내 팀만 확대하고 팽창하면 줌을 줄이되 상대 압력도 보인다', () => {
+    const rig = humanRig(pump);
+    rig.step(60);
+    const tags = seat => rig.draw(seat).filter(s => /^P[1-4]$/.test(s));
+    assert.deepEqual(tags(2), ['P3','P4']);
+    const initial = rig.scales[0];
+    assert.ok(initial > 1);
+    mash(rig, 20, '2a', '3a');
+    const own = rig.draw(3);
+    assert.ok(rig.scales[0] > 1 && rig.scales[0] < initial);
+    assert.ok(own.includes('SYNC FEVER ×2!') && own.includes('RIVAL'));
+    assert.deepEqual(tags(0), ['P1','P2']);
+    assert.ok(rig.draw(1).includes('38%'));
+    assert.deepEqual(tags(null), ['P1','P2','P3','P4']);
+  });
   test('Pump: A, up or down pump on edges only; idle teammate cannot trigger fever', () => {
     for (const button of ['a','up','down']) {
       const rig = humanRig(pump);

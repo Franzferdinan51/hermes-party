@@ -78,6 +78,43 @@ function dust(g,a) {
   }
 }
 
+// 손전등은 경비가 마지막으로 향한 쪽을 비춘다. 조명은 충돌이나 도둑의 무적 시간과 무관하다.
+function lantern(g,guard,t) {
+  g.fillStyle='#090C32A6'; g.fillRect(-220,-125,1080,610);
+  g.save(); g.translate(guard.x,guard.y+4); g.rotate(Math.atan2(guard.dy,guard.dx));
+  halo(g,0,0,80,gold,0.85);
+  const width=112+4*Math.sin(t*5);
+  const beam=gradient(g,8,0,236,0,'#FFFED2EC','#FFDD66A6','#FFBF3D5E','#FFC24900');
+  polygon(g,[[8,-4],[240,-width],[240,width],[8,4]],beam);
+  for (const s of [-1,1]) polygon(g,[[10,0],[238,s*width],[238,s*(width-6)]],beam);
+  halo(g,105,0,122,'#FFDA67',0.44,42);
+  card(g,15,-7,15,14,{r:4,fill:light,border:brass});
+  for (const x of [15,27]) pill(g,x,-9,4,18,{fill:gold,border:brass});
+  g.restore();
+}
+
+function ping(g,a) {
+  const age=DODGE-a.dash;
+  g.save(); g.translate(a.x-12*a.dx,a.y+17-12*a.dy); g.scale(1,0.48);
+  for (const r of [11,21]) {
+    g.beginPath(); g.arc(0,0,r+age*80,0,Math.PI*2);
+    g.strokeStyle=light; g.lineWidth=2; g.stroke();
+  }
+  g.restore();
+}
+
+// 모서리에 고정한 두 나침반은 목표가 같은 방향에 겹쳐도 따로 읽을 수 있다.
+function bearing(g,x,label,from,to,color,near,t) {
+  const y=330;
+  pill(g,x-58,y-16,116,32,{border:color,lineWidth:2,pulse:near,t});
+  text(g,label,x+13,y+1,{color,size:14});
+  g.save(); g.translate(x-37,y); g.rotate(Math.atan2(to.y-from.y,to.x-from.x));
+  disc(g,0,0,13,near?'#932738':'#101127');
+  polygon(g,[[11,0],[-8,-8],[-4,0],[-8,8]],color);
+  polygon(g,[[11,0],[-8,-8],[-4,0]],light);
+  g.restore();
+}
+
 function actor(p,x,y) {
   return { p,x,y,dx:1,dy:0,think:0,stun:0,safe:0,rest:0,dash:0,loot:null,haul:0 };
 }
@@ -213,10 +250,18 @@ export default {
     }
 
     function draw(g) {
-      const t = Math.max(0,flow.sinceGo);
+      const t = Math.max(0,flow.sinceGo), seat=ctx.viewerSeat;
+      const camera=!flow.carding && (seat===seatOf(solo) ? guard : thieves.find(a=>seatOf(a.p)===seat));
+      const zoom=1.5;
+      if (camera) {
+        g.save(); g.translate(320,180); g.scale(zoom,zoom);
+        g.save(); g.translate(-clamp(camera.x,320/zoom,640-320/zoom),-clamp(camera.y,180/zoom,360-180/zoom));
+      }
       drawBg(g,ctx,640,360,() => disc(g,320,180,390,'#17315A'));
       if (!flow.carding) {
+        if (camera) { g.restore(); g.translate(-camera.x,-camera.y); }
         fx.beginWorld(g); vault(g,t,pulse);
+        if (camera===guard) lantern(g,guard,t);
         for (const q of loot) {
           const bounce = q.air > 0 ? (60*q.air + 36*Math.abs(Math.sin(q.air*10.83))) : 3*Math.sin(t*5+q.x);
           shadow(g,q.x,q.y+10,21); treasure(g,q.x,q.y-6-bounce,q.mega,t);
@@ -231,25 +276,33 @@ export default {
             halo(g,x,y+16,50,'#FF2244',1,16);
             for (let i=1;i<=4 && a.dash>0;i++) disc(g,x-i*11*a.dx,y-i*11*a.dy,19-i*3,'#FF8E5E88');
           }
-          if (!boss && a.dash > 0) dust(g,a);
+          if (!boss && a.dash > 0) {
+            dust(g,a);
+            if (camera===guard) ping(g,a);
+          }
           shadow(g,x,y+20,31);
           drawActor(g,fx,a.p,x,y+20,{h:boss ? 50 : 42,moving:a.moving && a.stun<=0,flip:a.dx<0,t,air:a.dash>0});
           // Fan contested tags to opposite sides; bodies stay on their exact collision positions.
           const near = actors.find(b => b!==a && Math.abs(b.x-x)<37 && Math.abs(b.y-y)<45);
           const side = near ? Math.sign(x-near.x) || Math.sign(a.p.index-near.p.index) : 0;
           const [u,v] = slot(clamp(x+side*42,22,618),y-(boss ? 39 : a.stun>0 ? 46 : 30),28);
-          if (Math.abs(u-x)>20) {
+          // 상단 점수판까지 올라간 이름표는 얼굴 옆에 붙인다. 화면 밖의 주인 없는 표시는 생략한다.
+          const beside=camera && v-6 < camera.y-85;
+          const tagX=beside ? x+(x<camera.x ? 37 : -37) : u;
+          const tagY=beside ? Math.max(y,camera.y-85) : v-6;
+          const visible=!camera || (Math.abs(x-camera.x)<320/zoom && Math.abs(y-camera.y)<180/zoom);
+          if (visible && !beside && Math.abs(u-x)>20) {
             const sign = Math.sign(u-x);
             g.beginPath(); g.moveTo(u-sign*10,v-4); g.lineTo(x+sign*16,y-18);
             g.strokeStyle = tagColor(a.p); g.lineWidth = 1.5; g.stroke();
           }
-          badge(g,a.p,u,v-6);
-          if (!boss) {
+          if (visible) badge(g,a.p,tagX,tagY);
+          if (visible && !boss) {
             const ready = a.rest <= 1e-9;
-            disc(g,u+11,v-11,4,'#191831');
-            if (ready) disc(g,u+11,v-11,2.7,'#65FFDE');
+            disc(g,tagX+11,tagY-5,4,'#191831');
+            if (ready) disc(g,tagX+11,tagY-5,2.7,'#65FFDE');
             else {
-              g.beginPath(); g.arc(u+11,v-11,2.6,-Math.PI/2,Math.PI*(1.5-2*a.rest/COOLDOWN));
+              g.beginPath(); g.arc(tagX+11,tagY-5,2.6,-Math.PI/2,Math.PI*(1.5-2*a.rest/COOLDOWN));
               g.strokeStyle = '#65FFDE'; g.lineWidth = 1.5; g.stroke();
             }
           }
@@ -267,7 +320,12 @@ export default {
           }
         }
         fx.endWorld(g); fx.drawOverlay(g);
+        if (camera) g.restore();
         if (flow.phase !== 'slow') {
+          if (camera && camera!==guard) {
+            bearing(g,76,'VAULT',camera,{x:62,y:clamp(camera.y,157,295)},gold,!!camera.loot,t);
+            bearing(g,564,'GUARD',camera,guard,'#FF9081',distance(camera,guard)<100,t);
+          }
           fx.drawTimer(g,320,18,flow.clockLeft);
           pill(g,15,6,127,26,{border:gold,pulse:pulse>0,t}); treasure(g,35,19,false,t);
           text(g,`${total} / ${goal}`,91,19,{size:16,color:light});
@@ -276,9 +334,12 @@ export default {
           text(g,`Guard P${seatOf(solo)+1}`,583,19,{color:'#FFAD97',size:12});
         }
       }
-      drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,'Thieves: A dodge-dash   •   Guard: A tackle',
-        [{s:`Thieves: carry ${goal} gold left!     Guard: tackle the carriers!`}],
-        {x:125,y:42,w:390,numX:320,numY:flow.playing ? 65 : 218,numSize:36});
+      const thiefView=camera && camera!==guard;
+      drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,
+        thiefView ? 'Dash to dodge the guard!' : 'Thieves: A dodge-dash   •   Guard: A tackle',
+        [{s:thiefView ? `Carry ${goal} gold to the vault!` : `Thieves: carry ${goal} gold left!     Guard: tackle the carriers!`}],
+        thiefView ? {x:385,y:66,w:235,numX:501,numY:149,numSize:36} :
+          {x:125,y:42,w:390,numX:camera ? 460 : 320,numY:flow.playing ? 65 : 218,numSize:36});
     }
     return { update(dt) { flow.update(dt,step); return flow.done ? flow.result : null; }, draw, dispose() { loot.length = 0; } };
   },

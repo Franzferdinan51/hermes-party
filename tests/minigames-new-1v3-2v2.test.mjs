@@ -39,13 +39,17 @@ function makePlayers(n, teams) {
 function run(mod, seed, players, opts = {}) {
   const sfxLog = [];
   const base = mulberry32(seed);
-  let inDraw = false, drawRng = 0, tick = 0;
+  let inDraw = false, drawRng = 0, rngCalls = 0, tick = 0;
   let keys = { down: new Set(), pressed: new Set() };
   const ctx = {
     width: 640, height: 360, players,
     input: { down: (i, k) => keys.down.has(i + k), pressed: (i, k) => keys.pressed.has(i + k) },
-    sfx: (n) => sfxLog.push(n), rng: () => { if (inDraw) drawRng++; return base(); }, speed: 1,
+    sfx: (n) => sfxLog.push(n), rng: () => { if (inDraw) drawRng++; rngCalls++; return base(); }, speed: 1,
   };
+  if ('viewerSeat' in opts) Object.defineProperty(ctx, 'viewerSeat', {get() {
+    assert.ok(inDraw, '시점은 그릴 때만 읽는다');
+    return opts.viewerSeat;
+  }});
   if (opts.juice === false) ctx.juice = false;
   if (opts.bg) ctx.bg = opts.bg;
   const game = mod.create(ctx);
@@ -60,7 +64,7 @@ function run(mod, seed, players, opts = {}) {
     t += dt; tick++;
   }
   game.dispose();
-  return { res, t, ticks: tick, sfxLog, drawRng, drawCalls: g.calls.n };
+  return { res, t, ticks: tick, sfxLog, drawRng, rngCalls, drawCalls: g.calls.n };
 }
 
 function checkResult(mod, out, players) {
@@ -160,8 +164,14 @@ if (mods['branch-prediction']) {
       for (let seed = 1; seed <= 50; seed++) {
         const ps = makePlayers(4, layout);
         const trial = seed + 50 * layout.indexOf('A');
-        const out = run(mod, trial, ps, { draw: 47 });
+        const out = run(mod, trial, ps, { draw: 47, viewerSeat:null });
         checkResult(mod, out, ps);
+        for (const viewerSeat of [0,1,2,3]) {
+          const pov = run(mod, trial, makePlayers(4, layout), {draw:227, viewerSeat});
+          assert.equal(pov.drawRng, 0);
+          assert.deepEqual([pov.res,pov.ticks,pov.sfxLog,pov.rngCalls], [out.res,out.ticks,out.sfxLog,out.rngCalls],
+            `시드 ${trial}, 시점 ${viewerSeat}`);
+        }
         const replay = run(mod, trial, makePlayers(4, layout), {dt:8/60,draw:0});
         assert.deepEqual(out.res, replay.res, `speed-8 replay: ${layout} / ${seed}`);
         const w = [...out.res.winners].sort();
@@ -198,15 +208,18 @@ if (mods['all-reduce']) {
 
 }
 
-function controls(mod) {
-  const players = makePlayers(4, DEF_TEAMS[mod.kind]);
-  for (const p of players) p.cpu = false;
-  const sounds = [], labels = [], frames = [], bg = { width:640, height:360 };
+function controls(mod, {seats = [0,1,2,3], pointer} = {}) {
+  const players = makePlayers(seats.length, DEF_TEAMS[mod.kind]);
+  for (const p of players) { p.cpu = false; p.seat = seats[p.index]; }
+  const sounds = [], labels = [], frames = [], scales = [], bg = { width:640, height:360 };
   let keys = [];
   const key = (i,k) => keys.includes(i+k);
-  const game = mod.create({ width:640, height:360, speed:1, players, bg, rng:mulberry32(7),
-    input: {down:key, pressed:key}, sfx:n => sounds.push(n) });
+  const ctx = { width:640, height:360, speed:1, players, bg, rng:mulberry32(7),
+    input: {down:key, pressed:key, pointer}, sfx:n => sounds.push(n) };
+  const game = mod.create(ctx);
   const g = fakeG();
+  g.globalAlpha = 1;
+  g.scale = (x,y) => { if (x === y) scales.push(x); };
   g.fillText = s => labels.push(String(s));
   g.drawImage = img => frames.push(img);
   const step = (ticks, ...buttons) => {
@@ -216,17 +229,42 @@ function controls(mod) {
     return result;
   };
   step(180);
-  const draw = () => {
-    labels.length = frames.length = 0;
+  const draw = (seat = null) => {
+    ctx.viewerSeat = seat;
+    labels.length = frames.length = scales.length = 0;
     game.draw(g);
     assert.equal(frames[0], bg);
     assert.doesNotMatch(labels.join(' '), /\b(BANK|CI|DESYNC|NaN|EVICT|SLIP)\b/i);
     return labels;
   };
-  return {step, draw, sounds};
+  return {step, draw, sounds, frames, players, scales};
 }
 
 if (mods['branch-prediction']) {
+  test('Temple: 포인터는 헌터의 내부 인덱스로 읽고, 방향키로 전환할 수 있다', () => {
+    const pointer = i => { assert.equal(i, 0); return {x:140,y:221}; };
+    for (const seat of [null,1,2,3]) {
+      const rig = controls(mods['branch-prediction'], {seats:[1,2,3], pointer});
+      rig.draw(seat); rig.step(45); rig.step(1,'0a');
+      assert.equal(rig.sounds.filter(s => s === 'hit').length, 1);
+      assert.ok(!rig.draw(seat).includes('P3'));
+      rig.step(36,'0right'); rig.step(20); rig.step(1,'0a');
+      assert.deepEqual(rig.step(1800).winners, ['p0']);
+    }
+  });
+  test('Temple: 같은 엄폐 장면에서 헌터에게만 주자와 이름표를 숨긴다', () => {
+    const rig = controls(mods['branch-prediction']);
+    rig.step(1,'2up','2a'); rig.step(60);
+    const tucked = rig.players[2].frames[0];
+    assert.ok(!rig.draw(0).includes('P3'));
+    assert.ok(!rig.frames.includes(tucked));
+    assert.ok(rig.scales.includes(2.1));
+    assert.ok(rig.draw(2).includes('P3') && rig.frames.includes(tucked));
+    assert.ok(rig.scales.includes(1.55));
+    assert.ok(rig.draw(null).includes('P3') && rig.frames.includes(tucked));
+    rig.step(120);
+    assert.ok(rig.draw(0).includes('P3') && rig.frames.includes(tucked));
+  });
   test('Temple: camera sweeps both axes; one snap per 0.9 s; a survivor saves everyone', () => {
     const mod = mods['branch-prediction'];
     const {step, draw, sounds} = controls(mod);

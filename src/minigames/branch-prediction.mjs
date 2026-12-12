@@ -135,6 +135,71 @@ function reticle(g,lens,focused) {
   g.restore();
 }
 
+const MAG = 2.1;
+
+// 사진기 안쪽의 고정된 황동 테두리. 렌즈를 움직여도 눈금과 초점은 화면 중앙에 남는다.
+function viewfinder(g,lens,focused,t) {
+  g.save(); g.translate(320,180);
+  const metal=gradient(g,-128,-125,115,154,'#AD5D24',ivory,gold,'#945027','#FFE496','#AA6335');
+  const glass=g.createRadialGradient?.(0,0,83,0,0,169);
+  if (glass?.addColorStop) {
+    glass.addColorStop(0,'#172C4E00'); glass.addColorStop(0.76,'#14264535'); glass.addColorStop(1,'#060D28CC');
+    disc(g,0,0,169,glass);
+  }
+  g.beginPath(); g.rect(-320,-180,640,360); g.arc(0,0,164,0,TAU,true);
+  g.fillStyle='#090C20F5'; g.fill('evenodd');
+  ring(g,0,0,171,13,ink); ring(g,0,0,170,9,metal); ring(g,0,0,163,1.5,ivory);
+  ring(g,0,0,178,1,'#D89C5B'); ring(g,0,0,151,2,'#FAFFFF99',3.65,4.36);
+  ring(g,0,0,148,1,'#FAFFFFAA',3.78,4.32);
+  g.save();
+  for (let i=0;i<60;i++) {
+    g.rotate(TAU/60);
+    const major=i%5===4;
+    g.fillStyle=major?ivory:gold; g.fillRect(-1,-162,2,major?11:5);
+  }
+  g.restore();
+  const r=FOCUS*MAG;
+  for (let i=0;i<4;i++) {
+    g.rotate(TAU/4);
+    g.fillStyle=ink; g.fillRect(-2,-162,4,155-r);
+    g.fillStyle=gold; g.fillRect(-1,-162,2,155-r);
+    for (const y of [-84,-101,-118,-135]) g.fillRect(-4,y,8,1.5);
+    polygon(g,[[-5,-r-10],[5,-r-10],[0,-r]],ivory);
+    polygon(g,[[-7,-170],[0,-176],[7,-170],[0,-162]],ink);
+    disc(g,0,-170,2.5,gold);
+  }
+  ring(g,0,0,r,4,ink);
+  ring(g,0,0,r,2.2,focused?'#FF6451':gold);
+  if (lens.reload>0) ring(g,0,0,r+5,4,aqua,-TAU/4,TAU*(0.75-lens.reload/RELOAD));
+  disc(g,0,0,4,ink); disc(g,0,0,2.3,focused?'#FF6451':ivory);
+  wings(g,-236,0,23,30,gold);
+  pill(g,-264,-13,56,26,{border:gold}); text(g,`${MAG}×`,-236,1,{size:16,color:ivory});
+  halo(g,119,-121,19,ivory,0.7+0.2*Math.sin(t*5));
+  g.restore();
+}
+
+function spotlight(g,lens,t) {
+  const {x,y}=lens;
+  polygon(g,[[318,-60],[322,-60],[x+30,y],[x-30,y]],gradient(g,0,0,0,y,'#FF433410','#FA331A66','#FFCA4F99'));
+  polygon(g,[[319,-60],[321,-60],[x+3,y],[x-3,y]],'#FF253E');
+  polygon(g,[[320,-60],[x+1,y],[x-1,y]],ivory);
+  halo(g,x,y,65,'#FF3838',0.8);
+  ring(g,x,y,FOCUS,5,'#CA1D36'); ring(g,x,y,FOCUS,2,gold);
+  ring(g,x,y,FOCUS+4,2,ivory,t*5,t*5+1.2);
+  disc(g,x,y,3,ivory);
+}
+
+function footsteps(g,r,t) {
+  const d=Math.hypot(r.dx,r.dy)||1;
+  for (let i=0;i<3;i++) {
+    const a=(t*4+i/3)%1, len=a*(r.dash>0?63:27);
+    const u=r.x-r.dx/d*len, v=r.y+21-r.dy/d*len;
+    disc(g,u,v-4,6*(1-a),r.hidden?'#FFEEC34D':'#FFEEC3B3');
+    g.save(); g.translate(u,v); g.scale(1,0.36);
+    ring(g,0,0,3+a*9,1.7,r.hidden?'#FFFDDA52':'#FFFDDA80'); g.restore();
+  }
+}
+
 export default {
   id:'branch-prediction', kind:'1v3', title:'Temple Sniper', durationSec:PLAY+5.2,
   rules:'Snap all runners before time runs out! Hide until the shield fades, then reach new cover. One survivor saves the team.',
@@ -146,6 +211,7 @@ export default {
       dash:0, rest:0, cover:null, shield:0, goal:null, wait:0, caught:0}));
     const lens = {x:320,y:166,reload:0};
     let focus = null, nextLook = 0.4, captured = 0;
+    let lastPointer = null, aim = null;
 
     // Reserve distinct hiding places. A runner commits to the next crossing before dashing.
     function flee(r) {
@@ -189,8 +255,17 @@ export default {
       lens.reload = lens.reload <= dt+1e-9 ? 0 : lens.reload-dt;
       let snap = false;
       if (key) {
+        // 호스트가 확정한 논리 좌표만 사용한다. 방향키를 놓아도 멈춘 커서로 되돌아가지 않는다.
+        const pointer = ctx.input?.pointer?.(solo.index);
+        if (!Number.isFinite(pointer?.x) || !Number.isFinite(pointer?.y)) lastPointer = aim = null;
+        else if (pointer.x !== lastPointer?.x || pointer.y !== lastPointer?.y) {
+          lastPointer = {x:pointer.x,y:pointer.y};
+          aim = {x:clamp(pointer.x,30,610), y:clamp(pointer.y,117,312)};
+        }
         const [dx,dy] = axis(key);
-        move(lens,dx,dy,300*dt);
+        if (dx || dy) aim = null;
+        if (aim) move(lens,aim.x-lens.x,aim.y-lens.y,Math.min(distance(aim,lens),300*dt));
+        else move(lens,dx,dy,300*dt);
         snap = key.pA;
       } else {
         // Track the last visible position, not an invisible runner or a future movement.
@@ -231,40 +306,48 @@ export default {
     // Cache the intricate stonework separately so ctx.bg is always the first draw.
     let scenery = null;
     function draw(g) {
-      const t=Math.max(0,flow.sinceGo);
+      const t=Math.max(0,flow.sinceGo), seat=ctx.viewerSeat;
+      const hunter=seat===seatOf(solo), runner=runners.find(r=>seatOf(r.p)===seat);
+      const follow=runner?.caught ? runners.find(r=>!r.caught) || runner : runner;
+      const camera=!flow.carding && (hunter ? lens : follow);
+      const zoom=hunter ? MAG : 1.55;
+      if (camera) {
+        // 배경만 양 끝에 고정한다. 인물과 초점은 벽에 닿아도 화면 중앙을 유지한다.
+        g.save(); g.translate(320,180); g.scale(zoom,zoom);
+        g.save(); g.translate(-clamp(camera.x,320/zoom,640-320/zoom),-clamp(camera.y,180/zoom,360-180/zoom));
+      }
       drawBg(g,ctx,640,360,()=>disc(g,320,180,390,'#62736F'));
       if (!flow.carding) {
+        if (camera) { g.restore(); g.translate(-camera.x,-camera.y); }
         fx.beginWorld(g);
         if (!scenery && typeof OffscreenCanvas!=='undefined') {
           scenery = new OffscreenCanvas(640,360);
           courtyard(scenery.getContext('2d'));
         }
         if (scenery) g.drawImage(scenery,0,0); else courtyard(g);
-        const bodies = runners.filter(r=>!r.caught).sort((a,b)=>a.y-b.y).map(r=>({r,x:r.x,y:r.y+21,h:r.hidden?38:48}));
-        const focused = bodies.some(({r})=>!r.hidden && distance(r,lens)<=FOCUS);
-        scope(g,lens,focused,t);
-        const slot = tagSlots(bodies);
+        // 은신 중인 주자는 이름표 배치와 초점 판정에도 흔적을 남기지 않는다.
+        const alive=runners.filter(r=>!r.caught);
+        if (hunter) for (const r of alive) {
+          if (r.hidden && (r.dash>0 || r.moving)) footsteps(g,r,t);
+        }
+        const bodies=alive.filter(r=>!hunter || !r.hidden).sort((a,b)=>a.y-b.y)
+          .map(r=>({r,x:r.x,y:r.y+21,h:r.hidden?38:48}));
+        const focused=bodies.some(({r})=>!r.hidden && distance(r,lens)<=FOCUS);
+        if (runner) spotlight(g,lens,t);
+        else if (!hunter) scope(g,lens,focused,t);
+        const slot=tagSlots(bodies);
         for (const {r,x,y,h} of bodies) {
           const dash=r.dash>0;
           if (!r.hidden) {
             shadow(g,x,y,32);
-            if (dash || r.moving) {
-              const d=Math.hypot(r.dx,r.dy)||1;
-              for (let i=0;i<3;i++) {
-                const a=(t*4+i/3)%1, len=a*(dash?63:27);
-                const u=x-r.dx/d*len, v=y-r.dy/d*len;
-                disc(g,u,v-4,6*(1-a),'#FFEEC3B3');
-                g.save(); g.translate(u,v); g.scale(1,0.36);
-                ring(g,0,0,3+a*9,1.7,'#FFFDDA80'); g.restore();
-              }
-            }
+            if (dash || r.moving) footsteps(g,r,t);
           } else {
             ring(g,x,y-18,23,4,ink);
             ring(g,x,y-18,23,2.5,r.shield<0.5?'#FF7558':aqua,-TAU/4,TAU*(r.shield/HIDE-0.25));
           }
           drawActor(g,fx,r.p,x,y,{h:h-4,t,flip:r.dx<0,alpha:r.hidden?0.56:1,moving:r.moving,air:dash});
         }
-        reticle(g,lens,focused);
+        if (!camera) reticle(g,lens,focused);
         for (const {r,x,y,h} of bodies) {
           const [u,v]=slot(x,y-h-4,26);
           badge(g,r.p,u,v-6);
@@ -277,20 +360,35 @@ export default {
           ring(g,lens.x,lens.y,41+u*87,6,ivory); g.restore();
         }
         fx.endWorld(g); fx.drawOverlay(g);
+        if (camera) g.restore();
+        if (hunter) {
+          viewfinder(g,lens,focused,t);
+          // 좁은 시야 바깥의 노출된 주자만 안내한다. 엄폐한 주자는 지도에도 없다.
+          card(g,505,147,126,65,{fill:'#121936',border:gold,r:9});
+          for (const c of covers) disc(g,515+c.x/6,144+c.y/6,3,'#6B6A7C');
+          for (const {r} of bodies) disc(g,515+r.x/6,144+r.y/6,3.5,tagColor(r.p));
+          ring(g,515+lens.x/6,144+lens.y/6,13,1.5,ivory);
+        } else if (runner && flow.phase!=='slow') {
+          const state=runner.caught ? `Watching P${seatOf(follow.p)+1}` : runner.hidden ? 'IN COVER' : 'EXPOSED';
+          const color=runner.caught ? ivory : runner.hidden ? aqua : '#FF9986';
+          pill(g,247,322,146,28,{border:color});
+          text(g,state,320,337,{size:14,color});
+        }
         if (flow.phase!=='slow') {
           fx.drawTimer(g,320,18,flow.clockLeft);
           pill(g,10,6,167,33,{border:gold,lineWidth:1.5});
           drawActor(g,fx,solo,30,37,{h:30}); badge(g,solo,62,22);
-          text(g,lens.reload>0?'RELOAD':'A   SNAP',124,17,{size:11,color:ivory});
+          text(g,lens.reload>0?'RELOAD':runner?'HUNTER':hunter?'SNAP':'A   SNAP',124,17,{size:11,color:ivory});
           pill(g,85,25,76,7,{border:gold,fill:ink});
           pill(g,87,27,Math.max(3,72*(1-lens.reload/RELOAD)),3,{lineWidth:0,fill:aqua,border:aqua});
           pill(g,483,6,145,28,{border:gold});
           text(g,`Photos   ${captured} / ${team.length}`,555,20,{color:ivory,size:15});
         }
       }
-      drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,'Hunter: A snap    •    Runners: A dash to cover',
+      const hint=hunter?'Mouse or arrows to aim    •    Click to snap':runner?'Dodge the beam    •    Dash to fresh cover':'Hunter: A snap    •    Runners: A dash to cover';
+      drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,hint,
         [{s:'Snap every runner!    One survivor saves the team.'}],
-        {x:130,y:44,w:380,numY:flow.playing?64:111,numSize:37});
+        {x:130,y:44,w:380,numX:runner?490:320,numY:flow.playing?64:111,numSize:37});
     }
     return {update(dt) { flow.update(dt,step); return flow.done ? flow.result : null; }, draw, dispose() { scenery=null; }};
   },

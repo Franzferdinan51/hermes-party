@@ -94,22 +94,23 @@ function envelope(g,c,r,hot,t) {
   g.restore();
 }
 
-function airship(g,b,t,endT,fx) {
-  const x=mid(b.side), c=paints[b.side], f=b.air/CAPACITY;
+function airship(g,b,t,endT,fx,close) {
+  const x=mid(b.side), c=paints[b.side], swell=Math.sqrt(b.air/CAPACITY);
   const pressure=b.pumps.reduce((sum,a)=>sum+Math.max(0,1-(t-a.last)/0.16),0);
   const wobble=Math.sin(t*(b.fever?25:9))*(b.fever?0.035:0.012)+pressure*0.019;
-  const r=39+55*Math.sqrt(f), y=194-54*Math.sqrt(f)+Math.sin(t*3+b.side)*3;
+  const r=39+55*swell, y=194-(close?17:54)*swell+Math.sin(t*3+b.side)*3;
+  const valve=close?282:259;
   const metal=gradient(g,x-30,0,x+30,0,brass,gold,cream,'#D08028',brass);
   shadow(g,x,297,54);
   for (const a of b.pumps) {
     const s=Math.sign(a.x-x);
-    for (const [w,color] of [[12,ink],[8,brass],[5,gold],[2,cream]]) tube(g,a.x-s*26,282,x+s*14,259,316,color,w);
+    for (const [w,color] of [[12,ink],[8,brass],[5,gold],[2,cream]]) tube(g,a.x-s*26,282,x+s*14,valve,316,color,w);
     if (b.fever) bolt(g,x+s*50,288+Math.sin(t*30)*3,0.63);
     bellows(g,a,fx,c,t,b.fever);
   }
   if (!b.popped) {
     for (const s of [-1,1]) {
-      for (const [w,color] of [[5,ink],[2,gold]]) tube(g,x+s*20,253,x+s*0.52*r,y+0.72*r,248,color,w);
+      for (const [w,color] of [[5,ink],[2,gold]]) tube(g,x+s*20,valve-6,x+s*0.52*r,y+0.72*r,valve-11,color,w);
     }
     halo(g,x,y,r*1.6,b.fever?gold:c.mid,0.7);
     g.save(); g.translate(x,y); g.scale(1+wobble,1-wobble);
@@ -124,14 +125,28 @@ function airship(g,b,t,endT,fx) {
     }
     text(g,'POP!',x,y,{size:34,color:cream});
   }
-  card(g,x-23,249,46,24,{fill:metal,r:8,border:ink,lineWidth:2});
-  pill(g,x-28,246,56,9,{fill:metal,border:ink});
-  wings(g,x,262,7,23,gold); disc(g,x,262,8,ink); disc(g,x,262,5,c.light);
-  const label=b.fever?'SYNC FEVER ×2!':'A   •   ↑   •   ↓';
+  card(g,x-23,valve-10,46,24,{fill:metal,r:8,border:ink,lineWidth:2});
+  pill(g,x-28,valve-13,56,9,{fill:metal,border:ink});
+  wings(g,x,valve+3,7,23,gold); disc(g,x,valve+3,8,ink); disc(g,x,valve+3,5,c.light);
+  if (!close) promptBar(g,b,x,326);
+}
+
+function promptBar(g,b,x,y) {
+  const c=paints[b.side], label=b.fever?'SYNC FEVER ×2!':'A   •   ↑   •   ↓';
   const width=b.fever?168:120;
-  pill(g,x-width/2,310,width,31,{border:b.fever?gold:c.light,top:b.fever?'#B7431A':c.dark,bottom:ink,lineWidth:2});
-  text(g,label,x,326,{color:b.fever?cream:'#FFFFFF',size:15});
-  if (b.fever) for (const s of [-1,1]) bolt(g,x+s*86,325,0.8);
+  pill(g,x-width/2,y-16,width,31,{border:b.fever?gold:c.light,top:b.fever?'#B7431A':c.dark,bottom:ink,lineWidth:2});
+  text(g,label,x,y,{color:b.fever?cream:'#FFFFFF',size:15});
+  if (b.fever) for (const s of [-1,1]) bolt(g,x+s*86,y-1,0.8);
+}
+
+function pressureBar(g,b,x,rival) {
+  const c=paints[b.side], f=b.air/CAPACITY;
+  pill(g,x-111,6,222,29,{border:c.light,lineWidth:2});
+  text(g,rival?'RIVAL':c.name.toUpperCase(),x-80,21,{size:13,color:c.sky});
+  pill(g,x-51,14,103,13,{fill:ink,border:c.light});
+  if (f) pill(g,x-49,16,Math.max(4,99*f),9,{fill:b.fever?gold:c.mid,border:cream});
+  const pct=percent(b);
+  text(g,`${pct}%`,x+79,21,{size:Number.isInteger(pct)?16:13,color:cream,shadow:false});
 }
 
 export default {
@@ -191,28 +206,39 @@ export default {
     }
 
     function draw(g) {
-      const t=Math.max(0,flow.sinceGo);
+      const t=Math.max(0,flow.sinceGo), seat=ctx.viewerSeat;
+      const own=teams.find(b=>b.pumps.some(a=>seatOf(a.p)===seat));
       drawBg(g,ctx,640,360,()=>disc(g,320,180,390,'#161F56'));
       if (!flow.carding) {
+        if (own) {
+          // 펌프 받침을 고정하고 풍선이 자랄수록 뒤로 물러난다. 피버 진동은 시계와 압력계에 전달하지 않는다.
+          const zoom=1.72-0.47*Math.sqrt(own.air/CAPACITY);
+          const shake=own.fever && ctx.juice!==false ? 3.5 : 0;
+          g.save(); g.translate(320+shake*Math.sin(t*57),327+shake*Math.cos(t*74));
+          g.scale(zoom,zoom); g.translate(-mid(own.side),-302);
+        }
         fx.beginWorld(g);
-        for (const team of teams) airship(g,team,t,flow.endT,fx);
-        fx.endWorld(g); fx.drawOverlay(g);
+        if (own) airship(g,own,t,flow.endT,fx,true);
+        else for (const team of teams) airship(g,team,t,flow.endT,fx,false);
+        fx.endWorld(g);
+        if (own) {
+          // 공용 효과 목록 중 상대 쪽 펌프에서 솟는 입자는 화면 밖에 둔다.
+          g.beginPath(); g.rect(mid(own.side)-160,0,320,360); g.clip();
+        }
+        fx.drawOverlay(g);
+        if (own) g.restore();
         if (flow.phase!=='slow') {
           fx.drawTimer(g,320,18,flow.clockLeft);
-          for (const b of teams) {
-            const c=paints[b.side], x=mid(b.side)+(b.side?23:-23), f=b.air/CAPACITY;
-            pill(g,x-111,6,222,29,{border:c.light,lineWidth:2});
-            text(g,c.name.toUpperCase(),x-80,21,{size:13,color:c.sky});
-            pill(g,x-51,14,103,13,{fill:ink,border:c.light});
-            if (f) pill(g,x-49,16,Math.max(4,99*f),9,{fill:b.fever?gold:c.mid,border:cream});
-            const pct = percent(b);
-            text(g,`${pct}%`,x+79,21,{size:Number.isInteger(pct)?16:13,color:cream,shadow:false});
-          }
+          if (own) {
+            pressureBar(g,own,124,false);
+            pressureBar(g,teams[1-own.side],516,true);
+            promptBar(g,own,320,338);
+          } else for (const b of teams) pressureBar(g,b,mid(b.side)+(b.side?23:-23),false);
         }
       }
       drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,'Mash A, ↑ or ↓    •    Both pumping fast? Double air!',
         [{s:'Pop yours first!    Pump together for SYNC FEVER ×2!'}],
-        {x:136,y:48,w:368,numY:133,numSize:43});
+        {x:136,y:own ? 45 : 48,w:368,numX:own ? 53 : 320,numY:own ? 102 : 133,numSize:43});
     }
     return {update(dt) { flow.update(dt,step); return flow.done ? flow.result : null; }, draw, dispose() {}};
   },
