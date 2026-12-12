@@ -34,7 +34,7 @@ const DT = 1 / 60;
 // Drive the public game loops, including their shared countdown/finish and last-five clocks.
 test('minigames: three ticks, one start/finish, only gameplay cues', async () => {
   const { MINIGAMES } = await import('../src/minigames/registry.mjs');
-  const allowed = new Set(['tick', 'start', 'finish', 'throw', 'power_shot', 'hit', 'wrong', 'coin_lose', 'jump', 'coin_one', 'coin_gain', 'bonus']);
+  const allowed = new Set(['tick', 'start', 'finish', 'throw', 'power_shot', 'hit', 'wrong', 'coin_lose', 'jump', 'coin_one', 'coin_gain', 'coin_big', 'bonus']);
   for (const mod of MINIGAMES) {
     const ctx = makeCtx();
     if (mod.kind === 'duel') ctx.players.length = 2;

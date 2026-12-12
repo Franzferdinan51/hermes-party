@@ -27,7 +27,7 @@ const SCROLLS_X = new Set(['rate-limit-dash'])
 // team tower), gradient-descent (a finished run restarts every lane), tug-of-weights (one shared crate and rope).
 // There the first frame where idle and pressed runs differ must show the P3 character moving (cause before effect);
 // a seat mix-up (seat 2 keys driving P1/P4) fails that check.
-const COUPLED = new Set(['grounding-check', 'cache-eviction', 'branch-prediction', 'all-reduce', 'gradient-descent', 'tug-of-weights',
+const COUPLED = new Set(['token-rush', 'grounding-check', 'cache-eviction', 'branch-prediction', 'all-reduce', 'gradient-descent', 'tug-of-weights',
   // rate-limit-dash: cutting into an occupied lane bumps that runner back 20 px (plan 5 #3), so one seat's keys move another
   'rate-limit-dash'])
 // Tag check: a sprite counts when some tag is drawn within TAG_R px of its head; it passes when one of its own tags
