@@ -6,6 +6,12 @@ import {MINIGAMES, BY_KIND, BY_ID, pickMinigame, MinigameBag} from '../src/minig
 import {buildRoster} from '../src/ui/roster.mjs'
 import {equalPowerCurve, DUCK_DB, DUCK_GAIN, DUCK_RAMP, XFADE, AudioDirector} from '../src/audio.mjs'
 import {Co, rngFrom} from '../src/ui/util.mjs'
+import {Speech, Menu, Banner, Float, Anim} from '../src/ui/widgets.mjs'
+import {Input} from '../src/ui/input.mjs'
+import {TitleScene} from '../src/scenes/title.mjs'
+import {SelectScene} from '../src/scenes/select.mjs'
+import {ResultsScene} from '../src/scenes/results.mjs'
+import * as ui from '../src/ui/draw.mjs'
 import {Transition} from '../src/ui/transition.mjs'
 
 const IDS = {
@@ -96,4 +102,135 @@ test('transitions: covered (opaque) for at most 0.15 s, onCovered fires once', (
       assert.ok(tr.coveredFor <= 0.15, `${kind} dt=${dt} covered ${tr.coveredFor}`)
     }
   }
+})
+
+// The board and the headless runners share this intentionally small canvas surface.
+// No roundRect, arc, arcTo, quadraticCurveTo, gradients, ellipse or strokeText.
+function canvasRig() {
+  const calls = [], stack = []
+  const g = {globalAlpha: 1, calls,
+    save() { stack.push(g.globalAlpha) }, restore() { g.globalAlpha = stack.pop() },
+    measureText(s) { return {width: String(s).length * 6} },
+  }
+  for (const op of ['beginPath', 'closePath', 'moveTo', 'lineTo', 'fill', 'stroke', 'fillText', 'fillRect', 'translate', 'scale']) {
+    g[op] = (...args) => calls.push([op, ...args])
+  }
+  return g
+}
+
+test('Olympus: cards, controls and deterministic light render without extended Canvas APIs', () => {
+  const draw = t => {
+    const g = canvasRig()
+    for (const name of ['roundRectPath', 'card', 'pill', 'button', 'keyCap', 'drawRays', 'drawSparkles']) {
+      assert.equal(typeof ui[name], 'function', name)
+    }
+    ui.roundRectPath(g, 0, 0, 6, 10, 50)
+    ui.card(g, 0, 0, 120, 80, {rivets: true})
+    ui.pill(g, 10, 20, 50, 16, {color: ui.SEAT[3], pulse: true, t})
+    ui.keyCap(g, 'Q', 0, 0, ui.C.peri)
+    ui.button(g, 0, 40, 100, 24, 'Start', {key: 'F', active: true, t})
+    ui.drawRays(g, 150, 90, 100, t)
+    ui.drawSparkles(g, t, {x: 20, y: 20, w: 100, h: 100})
+    assert.equal(g.globalAlpha, 1)
+    assert.ok(g.calls.some(([op, label]) => op === 'fillText' && label === 'Start'))
+    return g.calls
+  }
+  assert.equal(ui.SEAT[3], '#F28DC8')
+  assert.deepEqual(draw(1), draw(1))
+  assert.notDeepEqual(draw(1), draw(2))
+})
+
+test('Olympus: widgets and both wipes tolerate a path-only canvas, speech keeps its two presses', () => {
+  const input = new Input(), sounds = [], g = canvasRig()
+  const app = {input, audio: {sfx: name => sounds.push(name), blip() {}}, assets: new ui.Assets(), sprites: {draw() {}}}
+  const line = new Speech(app, {text: 'Two presses to advance.', seats: [0], top: true})
+  input.pointer({x: 320, y: 100}); line.update(0.1); line.draw(g); input.endStep()
+  assert.equal(line.complete, true); assert.equal(line.done, false)
+  input.pointer({x: 320, y: 100}); line.update(0.1); input.endStep(); line.update(0.3)
+  assert.equal(line.done, true)
+  assert.deepEqual(sounds, ['dialog_ok'])
+  const menu = new Menu(app, {title: 'Star', options: [{label: 'Buy a Star', sub: '20'}, {label: 'Pass'}]})
+  const banner = new Banner('Ready!', {sub: 'Olympus'})
+  const amount = new Float('+3', 0, 100, {icon: 'coin'})
+  for (const w of [menu, banner, amount, new Transition('iris'), new Transition('stripe')]) {
+    w.update(0.35); w.draw(g, app)
+  }
+  assert.equal(g.globalAlpha, 1)
+  for (const label of ['Two presses to advance.', 'Buy a Star', 'Ready!', '+3']) {
+    assert.ok(g.calls.some(([op, value]) => op === 'fillText' && value === label), label)
+  }
+})
+
+function shellApp() {
+  const roster = buildRoster(JSON.parse(readFileSync(new URL('../assets/sprites/roster.source.json', import.meta.url))))
+  const assets = new ui.Assets(), audio = new AudioDirector({muted: true})
+  const cast = [], actions = []
+  const sprites = new ui.Sprites(assets)
+  sprites.draw = (_, id) => cast.push(id)
+  return {assets, roster, sprites, cast, actions, audio, params: {}, hp: {}, rng: rngFrom(3), input: new Input(),
+    startSelect() { actions.push('select') }, startTitle() { actions.push('title') },
+    startGame(players) { actions.push(players.map(p => p.seat)) },
+  }
+}
+
+test('title: host and four guests are live before unlock; the first press never skips to Select', () => {
+  const app = shellApp(), scene = new TitleScene(app), g = canvasRig()
+  scene.draw(g)
+  assert.equal(new Set(app.cast).size, 5)
+  assert.ok(app.cast.includes('nous-girl') && app.cast.includes('teknium1'))
+  app.input.pointer({x: 320, y: 300}); scene.update(0.02); app.input.endStep()
+  scene.update(1.2); scene.draw(g)
+  assert.deepEqual(app.actions, [])
+  assert.ok(g.calls.some(([op, s]) => op === 'fillText' && s === 'PRESS START'))
+  app.input.pointer({x: 320, y: 300}); scene.update(0.02)
+  assert.deepEqual(app.actions, ['select'])
+})
+
+test('select: solo via the original tap boxes; labelled previews do not spend game RNG or lock on first move', () => {
+  const app = shellApp(), scene = new SelectScene(app), g = canvasRig()
+  const tap = (x, y) => { app.input.pointer({x, y}); scene.update(1 / 60); app.input.endStep() }
+  scene.update(0.4)
+  for (const x of [200, 376, 564]) tap(x, 28)
+  assert.equal(scene.on.length, 1)
+  scene.draw(g)
+  assert.ok(g.calls.some(([op, value]) => op === 'fillText' && value === 'OFF'))
+  tap(191, 319)
+  assert.equal(scene.stage, 'pick')
+  tap(205, 96)
+  assert.equal(scene.seats[0].locked, null)
+  scene.draw(g)
+  assert.ok(g.calls.some(([op, value]) => op === 'fillText' && value === '@jquesnelle'))
+  assert.equal(app.rng(), rngFrom(3)())
+  tap(205, 96); assert.equal(scene.seats[0].locked, 'jquesnelle')
+  tap(58, 29); assert.equal(scene.seats[0].locked, null)
+  tap(205, 96); scene.update(0.6); scene.update(1.5)
+  assert.deepEqual(app.actions, [[0]])
+})
+
+test('results: joint champions keep both places, replays and Title respond to distinct taps', () => {
+  for (const [x, dest] of [[250, 'select'], [388, 'title']]) {
+    const app = shellApp(), g = canvasRig()
+    const board = {nameOf: id => id, humanSeats: () => [], v: id => ({seat: id === 'a' ? 0 : 3})}
+    const scene = new ResultsScene(app, {board, events: []})
+    scene.stage = 'menu'; scene.menuAnim = new Anim()
+    scene.rows = ['a', 'b'].map(id => ({id, rank: 1, name: id, stars: 2, coins: 999}))
+    scene.revealed = 2
+    scene.update(0.3); scene.draw(g)
+    assert.deepEqual(app.cast, ['a', 'b'])
+    app.input.pointer({x: 18, y: 98}); scene.update(0.02); app.input.endStep()
+    assert.deepEqual(app.actions, [])
+    app.input.pointer({x, y: 332}); scene.update(0.02)
+    assert.deepEqual(app.actions, [dest]); assert.equal(app.input.pressed(0, 'a'), false)
+  }
+})
+
+test('select: preview follows a human even when the first seat is a CPU', () => {
+  const app = shellApp(), scene = new SelectScene(app), g = canvasRig()
+  scene.update(0.4)
+  for (const x of [80, 205, 205]) {
+    app.input.pointer({x, y: 30}); scene.update(0.02); app.input.endStep()
+  }
+  app.input.pointer({x: 256, y: 328}); scene.update(0.02); app.input.endStep()
+  scene.update(0.1); scene.draw(g)
+  assert.ok(g.calls.some(([op, value]) => op === 'fillText' && value === `@${app.roster[6].login}`))
 })

@@ -2,8 +2,8 @@
 
 export const C = {
   bg: '#191930', deep: '#0D0D24', text: '#E6E6EF', white: '#FAFAFF', peri: '#8585F9', peri2: '#5C5CC8',
-  blue: '#0000F2', navy: '#000091', gold: '#F5C542', red: '#F26D6D', green: '#6DF2A4', dim: '#5E5E8A',
-  marble: '#C9C9DE', ink: '#1C1C44',
+  blue: '#0000F2', navy: '#171740', gold: '#F5C842', red: '#F26D6D', green: '#6DF2A4', dim: '#5E5E8A',
+  marble: '#F2EEE4', stone: '#E0DACC', ink: '#1C1C44', indigo: '#242466', lilac: '#B2B2FF',
 }
 // Seat colours (gold is reserved for coins and stars).
 export const SEAT = ['#8585F9', '#F26D6D', '#6DF2A4', '#F28DC8']
@@ -11,16 +11,20 @@ export const FONT = '"Mona Sans","Helvetica Neue",Arial,sans-serif'
 export const MONO = 'ui-monospace,Menlo,Consolas,monospace'
 
 export function text(g, s, x, y, {size = 10, color = C.text, align = 'left', base = 'alphabetic', weight = 'bold',
-  mono = false, shadow = C.deep, alpha = 1} = {}) {
+  mono = false, shadow = C.deep, alpha = 1, maxWidth, outline} = {}) {
   g.save()
   g.globalAlpha *= alpha
   g.font = `${weight} ${size}px ${mono ? MONO : FONT}`
   g.textAlign = align
   g.textBaseline = base
   x = Math.round(x); y = Math.round(y)
-  if (shadow) { g.fillStyle = shadow; g.fillText(s, x + 1, y + 1) }
+  if (outline && g.strokeText) {
+    g.strokeStyle = outline; g.lineJoin = 'round'; g.lineWidth = 3
+    g.strokeText(s, x, y, maxWidth)
+  }
+  if (shadow) { g.fillStyle = shadow; g.fillText(s, x + 1, y + 1, maxWidth) }
   g.fillStyle = color
-  g.fillText(s, x, y)
+  g.fillText(s, x, y, maxWidth)
   g.restore()
 }
 
@@ -38,6 +42,182 @@ export function strokeRect(g, x, y, w, h, color, lw = 1) {
   g.strokeStyle = color
   g.lineWidth = lw
   g.strokeRect(Math.round(x) + lw / 2, Math.round(y) + lw / 2, Math.round(w) - lw, Math.round(h) - lw)
+}
+
+// Olympus surfaces use top-left coordinates. All clocks are seconds, owned by update(), never draw().
+export function roundRectPath(g, x, y, w, h, r = 8) {
+  r = Math.max(0, Math.min(r, w / 2, h / 2))
+  g.beginPath?.()
+  if (g.roundRect) { g.roundRect(x, y, w, h, r); return }
+  const corner = (a, b, c, d) => {
+    if (g.arcTo) g.arcTo(a, b, c, d, r)
+    else g.lineTo?.(c, d)
+  }
+  g.moveTo?.(x + r, y)
+  g.lineTo?.(x + w - r, y); corner(x + w, y, x + w, y + r)
+  g.lineTo?.(x + w, y + h - r); corner(x + w, y + h, x + w - r, y + h)
+  g.lineTo?.(x + r, y + h); corner(x, y + h, x, y + h - r)
+  g.lineTo?.(x, y + r); corner(x, y, x + r, y)
+  g.closePath?.()
+}
+
+export function polygon(g, points, color) {
+  g.beginPath?.()
+  g.moveTo?.(...points[0])
+  for (let i = 1; i < points.length; i++) g.lineTo?.(...points[i])
+  g.closePath?.()
+  g.fillStyle = color
+  g.fill?.()
+}
+
+export function gradient(g, x1, y1, x2, y2, ...colors) {
+  const paint = g.createLinearGradient?.(x1, y1, x2, y2)
+  if (!paint?.addColorStop) return colors[0]
+  colors.forEach((color, i) => paint.addColorStop(i / (colors.length - 1), color))
+  return paint
+}
+
+/** Feathered light pool. Use a smaller ry for floor lights and contact shadows. */
+export function halo(g, x, y, r, color = C.peri, alpha = 0.5, ry = r) {
+  if (!g.createRadialGradient || r <= 0 || ry <= 0) return
+  const paint = g.createRadialGradient(0, 0, 0, 0, 0, r)
+  if (!paint?.addColorStop) return
+  paint.addColorStop(0, color); paint.addColorStop(1, 'transparent')
+  g.save()
+  g.globalAlpha *= alpha
+  g.translate?.(x, y); g.scale?.(1, ry / r)
+  g.fillStyle = paint
+  g.fillRect(-r, -r, r * 2, r * 2)
+  g.restore()
+}
+
+/** Moving gloss; caller clips the highlight to its own silhouette. */
+export function sweep(g, x, y, w, h, t, period = 3.6) {
+  const k = (t % period) / period
+  if (k > 0.35 || !g.createLinearGradient) return
+  const u = x - h * 2 + (w + h * 4) * k / 0.35
+  g.fillStyle = gradient(g, u - h, y, u + h, y + h, 'transparent', '#FFFFFF4D', 'transparent')
+  g.fillRect(x, y, w, h)
+}
+
+/** A deep bevel, marble glint and optional inlaid corner gems. */
+export function card(g, x, y, w, h, opts = {}) {
+  const {r = 12, reward = false, color = C.peri, border = color,
+    top = C.indigo, bottom = C.deep, glow = reward ? 0.5 : 0, shadow = true, rivets = false, lineWidth = 1.5} = opts
+  g.save()
+  roundRectPath(g, x, y, w, h, r)
+  g.fillStyle = opts.fill ?? gradient(g, x, y, x, y + h, top, bottom)
+  if (glow || shadow) {
+    g.shadowColor = glow ? (reward ? C.gold : border) : '#07071BD9'
+    g.shadowBlur = glow ? 6 + 10 * glow : 5
+    g.shadowOffsetY = glow ? 0 : 3
+  }
+  g.fill?.()
+  g.shadowBlur = g.shadowOffsetY = 0
+  g.strokeStyle = border; g.lineWidth = lineWidth
+  g.stroke?.()
+  if (w > 6 && h > 6 && g.createLinearGradient) {
+    roundRectPath(g, x + 2, y + 2, w - 4, h - 4, r - 2)
+    g.strokeStyle = gradient(g, x, y, x, y + h, '#FFFFFF66', 'transparent', '#09092255')
+    g.lineWidth = 1; g.stroke?.()
+  }
+  if (rivets) for (const a of [x + 10, x + w - 10]) for (const b of [y + 10, y + h - 10]) {
+    polygon(g, [[a - 2, b], [a, b - 3], [a + 2, b], [a, b + 3]], border)
+  }
+  g.restore()
+}
+
+export function pill(g, x, y, w, h, opts = {}) {
+  const {pulse = false, t = 0, gloss = true} = opts
+  const glow = pulse ? 0.5 + 0.35 * Math.sin(t * 4) : 0
+  card(g, x, y, w, h, {glow, shadow: false, lineWidth: 1, ...opts, r: h / 2})
+  if (!gloss || h < 10) return
+  g.save()
+  roundRectPath(g, x + 3, y + 2, w - 6, h * 0.36, h / 4)
+  g.fillStyle = gradient(g, x, y, x, y + h * 0.4, '#FFFFFF30', 'transparent')
+  g.fill?.(); g.restore()
+}
+
+export function keyCap(g, label, x, y, color = C.lilac, {w = 18, h = 18, size = 11} = {}) {
+  card(g, x, y + 2, w, h - 2, {r: 4, fill: C.dim, border: C.deep, shadow: false})
+  card(g, x, y, w, h - 3, {r: 4, top: C.white, bottom: color, border: C.white, lineWidth: 1, shadow: false})
+  text(g, label, x + w / 2, y + (h - 3) / 2, {size, color: C.deep, align: 'center', base: 'middle', shadow: null, maxWidth: w - 3})
+}
+
+export function button(g, x, y, w, h, label, opts = {}) {
+  const {t = 0, color = C.lilac, active = false, hover = false, disabled = false,
+    pressed = false, key, size = 12, pulse = false} = opts
+  const lit = (active || hover) && !disabled
+  const lip = pressed ? 1 : 3
+  const face = h - 3
+  g.save()
+  if (disabled) g.globalAlpha *= 0.62
+  pill(g, x, y + 3, w, face, {border: C.deep, fill: lit ? C.peri2 : C.deep, gloss: false})
+  y += 3 - lip
+  pill(g, x, y, w, face, {border: lit ? C.white : disabled ? C.dim : color, lineWidth: lit ? 1.5 : 1,
+    pulse: !disabled && (lit || pulse), t, top: lit ? C.white : C.indigo, bottom: lit ? color : C.deep})
+  if (!disabled && g.clip) {
+    g.save(); roundRectPath(g, x, y, w, face, face / 2); g.clip()
+    sweep(g, x, y, w, face, t); g.restore()
+  }
+  const cap = Math.min(20, face - 4), reserve = key ? cap + 6 : 0
+  if (key) keyCap(g, key, x + 6, y + (face - cap) / 2, color, {w: cap, h: cap})
+  text(g, label, x + (w + reserve) / 2, y + face / 2 + 0.5, {size, weight: 900, base: 'middle',
+    align: 'center', color: lit ? C.deep : C.white, shadow: lit ? null : C.deep, maxWidth: w - reserve - 14})
+  g.restore()
+}
+
+/** Paired, tapered Hermes feathers, pointing away from the title or crest. */
+export function wings(g, x, y, gap, size, color = C.lilac) {
+  g.save()
+  for (const side of [-1, 1]) {
+    const point = (dx, dy) => [x + side * (gap + dx * size), y + dy * size]
+    for (let i = 0; i < 3; i++) {
+      const w = 1 - i * 0.22, d = i * 0.14
+      const feather = [point(0, d - 0.13), point(w * 0.64, d - 0.18), point(w, d - 0.3),
+        point(w * 0.84, d - 0.095), point(w * 0.58, d - 0.05), point(0.04, d - 0.025)]
+      polygon(g, feather.map(([a, b]) => [a, b + 1.5]), C.deep)
+      polygon(g, feather, i === 0 ? C.marble : color)
+    }
+  }
+  g.restore()
+}
+
+export function drawRays(g, x, y, r, t, {color = C.marble, count = 18, alpha = 0.13,
+  speed = 0.08, angle = 0, spread = 2 * Math.PI} = {}) {
+  g.save()
+  const beam = g.createRadialGradient?.(x, y, 0, x, y, r)
+  beam?.addColorStop?.(0, color); beam?.addColorStop?.(1, 'transparent')
+  const base = (g.globalAlpha ?? 1) * alpha, step = spread / count
+  const point = a => [x + r * Math.cos(a), y + r * Math.sin(a)]
+  for (let i = 0; i < count; i++) {
+    const a = angle + speed * t + step * i
+    const b = a + step * (0.28 + 0.16 * Math.sin(i * 53 + t * 0.6))
+    g.globalAlpha = base * (0.72 + 0.28 * Math.cos(i * 7 + t))
+    polygon(g, [[x, y], point(a), point(b)], beam?.addColorStop ? beam : color)
+  }
+  g.restore()
+}
+
+/** Index-only phases: drawing the same clock twice produces the same sky, independent of game RNG. */
+export function drawSparkles(g, t, {x = 0, y = 0, w = 640, h = 360} = {},
+  {color = C.white, count = 36, alpha = 0.85, speed = 8, size = 1} = {}) {
+  const fract = n => n - Math.floor(n)
+  g.save()
+  g.fillStyle = color
+  const base = (g.globalAlpha ?? 1) * alpha
+  for (let i = 0; i < count; i++) {
+    const phase = 19.73 * i
+    const u = fract(0.618034 * i + 0.04 * Math.sin(phase + t * 0.6))
+    const v = fract(0.3713 * i - t * speed * (0.8 + fract(0.317 * i)) / h)
+    const glint = (0.5 + 0.5 * Math.sin(phase + 2.3 * t)) ** 2
+    const a = Math.round(x + u * w), b = Math.round(y + v * h)
+    g.globalAlpha = base * glint * Math.min(1, 12 * v, 12 * (1 - v))
+    const d = i % 4 === 0 ? Math.round(3 * glint * size) : 0
+    g.fillRect(a, b - d, size, size + 2 * d)
+    if (d) g.fillRect(a - d, b, size + 2 * d, size)
+  }
+  g.restore()
 }
 
 /** 9-slice of assets/ui/frame.png (48x48, 16 px corners). */
@@ -117,12 +297,13 @@ export const spritePaths = login => [0, 1, 2, 3].map(k => `assets/sprites/${logi
 export class Sprites {
   constructor(assets) { this.assets = assets; this.meta = new Map() }
   frames(login) { return spritePaths(login).map(p => this.assets.img(p)).filter(Boolean) }
-  box(login) {
-    if (!this.meta.has(login)) {
-      const img = this.assets.img(spritePaths(login)[0])
-      this.meta.set(login, img ? alphaBox(img) : {x0: 0, y0: 0, x1: 99, y1: 99})
+  box(login, frame = 0) {
+    const key = frame ? `${login}:${frame}` : login
+    if (!this.meta.has(key)) {
+      const img = this.assets.img(spritePaths(login)[frame])
+      this.meta.set(key, img ? alphaBox(img) : {x0: 0, y0: 0, x1: 99, y1: 99})
     }
-    return this.meta.get(login)
+    return this.meta.get(key)
   }
   /** Solid-colour silhouette of `img` (cached per image + colour); null where no canvas exists (headless tests). */
   silhouette(img, color) {
@@ -172,7 +353,10 @@ export class Sprites {
     g.restore()
   }
   /** Height in px of the drawn figure (feet to top of hair) at `scale`. */
-  height(login, scale = 0.5) { const b = this.box(login); return (b.y1 - b.y0 + 1) * scale }
+  height(login, scale = 0.5, frame = 0) {
+    // draw() anchors every pose at the idle heel, but a raised jump frame can extend above idle hair.
+    return (this.box(login).y1 - this.box(login, frame).y0 + 1) * scale
+  }
   /** Square head crop of the idle frame into a size x size box at (x, y). */
   head(g, login, x, y, size) {
     const img = this.assets.img(spritePaths(login)[0])

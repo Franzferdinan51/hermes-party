@@ -1,6 +1,6 @@
 // Scene transitions. Nothing cuts: every change covers the screen with a wipe, swaps while covered
 // (≤ 0.08 s fully covered), then uncovers. Iris = board<->minigame, diagonal stripes = menu scenes.
-import {C} from './draw.mjs'
+import {C, gradient, drawSparkles, wings, polygon} from './draw.mjs'
 import {clamp, easeIn, easeOut} from './util.mjs'
 
 export const WIPE_IN = 0.45
@@ -63,6 +63,10 @@ export class Transition {
     const f = this.phase === 'out' ? this.focusOut : this.focusIn
     const far = Math.hypot(Math.max(f.x, 640 - f.x), Math.max(f.y, 360 - f.y)) + 8
     const r = Math.max(0, far * (1 - p))
+    if (!g.arc || !g.rect || !g.beginPath || !g.fill || !g.stroke) {
+      g.save(); g.globalAlpha *= p; g.fillStyle = C.deep; g.fillRect(0, 0, 640, 360); g.restore()
+      return
+    }
     g.save()
     g.beginPath()
     g.rect(0, 0, 640, 360)
@@ -94,22 +98,24 @@ export class Transition {
     if (this.phase === 'out') { left = -slant - 20 + span * (1 - p); right = 680 + slant }
     else { left = -slant - 20; right = -slant - 20 + span * p }
     g.save()
+    if (!g.clip || !g.moveTo || !g.lineTo || !g.closePath || !g.stroke) {
+      g.globalAlpha *= p; g.fillStyle = C.deep; g.fillRect(0, 0, 640, 360); g.restore(); return
+    }
     g.beginPath()
     g.moveTo(left + slant, 0); g.lineTo(right + slant, 0); g.lineTo(right, 360); g.lineTo(left, 360)
     g.closePath()
     g.clip()
-    g.fillStyle = C.navy
+    g.fillStyle = gradient(g, 0, 0, 0, 360, C.deep, C.indigo, C.navy)
     g.fillRect(0, 0, 640, 360)
-    // Diagonal bands: periwinkle / deep navy, chunky 24 px.
-    const band = 24
-    for (let k = -30; k < 60; k += 1) {
-      const x = k * band * 2
-      g.beginPath()
-      g.moveTo(x + slant, 0); g.lineTo(x + slant + band, 0); g.lineTo(x + band, 360); g.lineTo(x, 360)
-      g.closePath()
-      g.fillStyle = k % 3 === 0 ? C.peri : C.deep
-      g.fill()
+    const edge = this.phase === 'out' ? left : right
+    for (let k = -12; k <= 12; k++) {
+      const x = edge + k * 86
+      polygon(g, [[x + slant, 0], [x + slant + 30, 0], [x + 30, 360], [x, 360]], '#B2B2FF12')
     }
+    drawSparkles(g, p, {}, {count: 48})
+    wings(g, 320, 182, 13, 48)
+    polygon(g, [[320, 163], [330, 180], [320, 197], [310, 180]], C.marble)
+    polygon(g, [[320, 169], [326, 180], [320, 191], [314, 180]], C.peri)
     g.restore()
     // Leading edges: bright periwinkle line.
     g.save()

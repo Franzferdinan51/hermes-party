@@ -1,9 +1,9 @@
 // Character select: 4 seat slots (HUMAN / CPU / OFF), then every seat picks one of the 35 developers.
-// Stage 'seats': any keys or the mouse edit seats; START (needs ≥1 human) or WATCH CPUS (all CPU), ≥2 seats on.
+// Stage 'seats': any keys or the mouse edit seats; START (needs ≥1 human) or WATCH CPUS (all CPU), 1–4 seats on.
 // Stage 'pick': humans move their own colour cursor with their own keys, A locks (jump frame + menu_ok),
 // Back key or holding Down while locked cancels (menu_back). CPU seats roll a short "thinking" animation.
-import {C, SEAT, nine, text, measure} from '../ui/draw.mjs'
-import {KEY_HELP} from '../ui/input.mjs'
+import {C, SEAT, text, card, pill, button, keyCap, drawRays, drawSparkles, gradient, halo, polygon, wings, roundRectPath} from '../ui/draw.mjs'
+import {KEY_HELP, KEYCAPS} from '../ui/input.mjs'
 import {Banner} from '../ui/widgets.mjs'
 import {clamp, easeOut, pick, shuffle} from '../ui/util.mjs'
 
@@ -31,13 +31,33 @@ export class SelectScene {
     this.stage = auto ? 'pick' : 'seats'
     this.cursor = 0          // seats-stage cursor: 0..3 seats, 4 START, 5 WATCH
     this.banner = null
-    this.readyT = 0
     this.done = false
     this.enterT = 0
+    this.hover = null
+    this.focus = 0
+    this.zoom = new Map()
     if (auto) this.beginPick()
   }
 
-  enter() { this.app.audio.bgm('select'); this.app.audio.prefetch('board') }
+  enter() {
+    this.app.audio.bgm('select'); this.app.audio.prefetch('board')
+    // Hover is a visual preview. Only takeTaps() and physical keys can change a seat's pick.
+    const canvas = this.app.canvas
+    this.preview = e => {
+      if (e.pointerType === 'touch') return
+      const bounds = canvas.getBoundingClientRect()
+      const p = {x: (e.clientX - bounds.left) * 640 / bounds.width, y: (e.clientY - bounds.top) * 360 / bounds.height}
+      this.hover = this.stage === 'seats' ? this.hitSeats(p) : this.hitCell(p)
+    }
+    this.clearPreview = () => { this.hover = null }
+    canvas?.addEventListener?.('pointermove', this.preview)
+    canvas?.addEventListener?.('pointerleave', this.clearPreview)
+  }
+
+  leave() {
+    this.app.canvas?.removeEventListener?.('pointermove', this.preview)
+    this.app.canvas?.removeEventListener?.('pointerleave', this.clearPreview)
+  }
 
   get on() { return this.seats.filter(s => s.mode !== 'off') }
   // D1: 1-4 seats; a lone HUMAN (all others OFF) is a valid game.
@@ -53,6 +73,9 @@ export class SelectScene {
   }
 
   beginPick() {
+    this.focus = Math.max(0, this.seats.findIndex(s => s.mode === 'human'))
+    this.hover = null
+    this.zoom.clear()
     this.stage = 'pick'
     const rng = this.app.rng
     let stagger = 0.4
@@ -74,6 +97,7 @@ export class SelectScene {
   }
 
   moveCursor(s, dx, dy) {
+    this.focus = this.seats.indexOf(s)
     if (s.cell === RANDOM) {
       if (dx < 0) s.cell = 2 * COLS + COLS - 1
       this.app.audio.sfx('menu_move')
@@ -92,6 +116,7 @@ export class SelectScene {
   update(dt) {
     this.t += dt
     this.enterT += dt
+    if (this.app.input.anyKey) this.hover = null
     const inp = this.app.input
     if (this.banner) {
       this.banner.update(dt)
@@ -106,6 +131,15 @@ export class SelectScene {
     }
     if (this.stage === 'seats') return this.updateSeats(dt, inp)
     this.updatePick(dt, inp)
+    const active = this.seats.map((s, i) => s.mode !== 'off' && !s.locked ? i : -1).filter(i => i >= 0)
+    const human = active.find(i => this.seats[i].mode === 'human')
+    if (!active.includes(this.focus) || this.seats[this.focus].mode !== 'human') this.focus = human ?? active[0] ?? this.focus
+    const targets = new Set(active.map(i => this.seats[i].cell))
+    if (this.hover !== null) targets.add(this.hover)
+    for (let n = RANDOM; n < this.roster.length; n++) {
+      const z = (this.zoom.get(n) ?? 0) + (targets.has(n) ? 1 : -1) * dt / 0.16
+      this.zoom.set(n, clamp(z, 0, 1))
+    }
   }
 
   updateSeats(dt, inp) {
@@ -157,6 +191,7 @@ export class SelectScene {
         continue
       }
       if (!who) continue
+      this.focus = who.i
       if (who.s.cell === cell) this.tryLock(who.s)
       else { who.s.cell = cell; this.app.audio.sfx('menu_move') }
     }
@@ -198,7 +233,6 @@ export class SelectScene {
         this.lock(s, choice.login)
       }
     }
-    for (const s of this.seats) if (s.locked && s.mode === 'human') s.lockT += 0
     const on = this.on
     if (on.length >= 1 && on.every(s => s.locked) && on.every(s => s.lockT > 0.5)) {
       this.banner = new Banner('Ready!', {sub: 'To the Olympus Colosseum', hold: 0.9})
@@ -229,139 +263,159 @@ export class SelectScene {
 
   // ---------- drawing ----------
   draw(g) {
-    const app = this.app
-    const bg = app.assets.img('assets/bg/select.png')
+    const bg = this.app.assets.img('assets/bg/select.png')
     if (bg) g.drawImage(bg, 0, 0)
-    g.fillStyle = 'rgba(13,13,36,0.45)'
+    g.fillStyle = gradient(g, 0, 0, 0, 360, '#0D0D2477', '#17174048', '#0D0D24ED')
     g.fillRect(0, 0, 640, 360)
+    drawRays(g, 320, 50, 420, this.t, {alpha: 0.1})
+    drawSparkles(g, this.t, {y: 60, h: 232}, {count: 48})
+    if (this.stage === 'seats') this.drawStage(g)
+    else { this.drawGrid(g); this.drawPreview(g) }
     this.drawSeats(g)
-    const k = this.stage === 'pick' ? 1 : 0.35
-    g.save()
-    g.globalAlpha = k
-    this.drawGrid(g)
-    g.restore()
     this.drawBottom(g)
     this.banner?.draw(g)
   }
 
   drawSeats(g) {
-    const app = this.app
-    const frame = app.assets.img('assets/ui/frame.png')
+    const picking = this.stage === 'pick'
     this.seats.forEach((s, i) => {
       const x = 8 + i * 158, y = 6
-      const sel = this.stage === 'seats' && this.cursor === i
       const off = s.mode === 'off'
-      g.save()
-      if (off) g.globalAlpha = 0.5
-      nine(g, frame, x, y, 150, 56)
-      g.fillStyle = SEAT[i]
-      g.fillRect(x + 6, y + 6, 3, 44)
-      text(g, `P${i + 1}`, x + 14, y + 17, {size: 12, color: SEAT[i]})
+      const sel = picking ? !off && !s.locked && s.mode === 'human' : (this.hover ?? this.cursor) === i
+      const color = SEAT[i], tint = off ? C.dim : color
+      const dev = picking && !off ? this.roster[s.cell] : null
       const label = s.mode.toUpperCase()
-      text(g, label, x + 38, y + 17, {size: 11, color: off ? C.dim : C.white})
-      if (s.mode === 'human') text(g, KEY_HELP[i], x + 142, y + 17, {size: 8, color: C.peri, align: 'right'})
-      const login = s.locked ?? (this.stage === 'pick' && !off ? this.cellLogin(s.cell) : null)
-      if (login) {
-        const r = app.roster.find(e => e.login === login)
-        app.sprites.head(g, login, x + 12, y + 22, 26)
-        text(g, fit(g, r?.name ?? login, 100, 10), x + 42, y + 33, {size: 10, color: s.locked ? C.white : C.text})
-        text(g, fit(g, r?.role ?? '', 100, 8, 'normal'), x + 42, y + 46, {size: 8, weight: 'normal', color: C.peri})
-        if (s.locked) text(g, 'OK!', x + 142, y + 47, {size: 10, color: SEAT[i], align: 'right'})
-      } else if (s.cell === RANDOM && this.stage === 'pick' && !off) {
-        text(g, 'Random', x + 42, y + 38, {size: 10, color: C.text})
-      } else if (this.stage === 'seats') {
-        text(g, off ? 'press A to join' : s.mode === 'cpu' ? 'computer player' : 'local player', x + 14, y + 40, {size: 9, weight: 'normal', color: C.text})
+      card(g, x, y, 150, 56, {r: 15, border: sel ? C.marble : tint, glow: sel ? 0.55 + 0.3 * Math.sin(5 * this.t) : 0,
+        top: off ? C.navy : C.indigo, bottom: C.deep, lineWidth: sel ? 2 : 1})
+      halo(g, x + 24, y + 22, 42, tint, sel ? 0.42 : 0.18, 25)
+      if (dev) {
+        this.app.sprites.draw(g, dev.login, s.locked && s.lockT < 0.45 ? 3 : 0, x + 25, y + 49, 0.43,
+          {outline: tint, outlineW: 1})
+      } else {
+        text(g, `P${i + 1}`, x + 24, y + 35, {size: 21, weight: 900, align: 'center', color: off ? C.lilac : C.white})
       }
+      const badge = dev ? `P${i + 1}  ${s.locked ? 'READY' : label}` : label
+      const w = dev ? 80 : 70
+      pill(g, x + 49, y + 7, w, 16, {color: tint, fill: tint, gloss: false})
+      text(g, badge, x + 49 + w / 2, y + 19, {size: 10, color: off ? C.white : C.deep, shadow: null, align: 'center', maxWidth: w - 4})
+      const line = off ? (picking ? 'Not playing' : 'Tap to join') : !picking ? (s.mode === 'human' ? KEY_HELP[i] : 'Computer') : dev?.name ?? 'Random'
+      text(g, line, x + 49, y + 41, {size: 11, color: off ? C.lilac : C.white, maxWidth: 94})
+      if (sel && !picking) polygon(g, [[x + 66, 59], [x + 84, 59], [x + 75, 69]], C.marble)
+    })
+  }
+
+  drawStage(g) {
+    const t = this.t
+    const active = this.hover ?? this.cursor
+    halo(g, 320, 101, 196, C.deep, 0.85, 46)
+    wings(g, 320, 103, 102, 44)
+    text(g, 'Choose players', 320, 109, {size: 23, weight: 900, color: C.white, align: 'center', outline: C.navy})
+    const preview = ['teknium1', 'kshitijk4poor', 'BearHuddleston', 'helix4u']
+    this.seats.forEach((s, i) => {
+      const x = 83 + i * 158, off = s.mode === 'off', sel = active === i
+      const color = off ? C.dim : SEAT[i]
+      const wave = Math.sin(3 * t + i * 1.8)
+      const feet = 256
+      const light = gradient(g, x, 130, x, feet, 'transparent', color)
+      g.save(); g.globalAlpha *= sel ? 0.47 : 0.22
+      polygon(g, [[x - 23, 130], [x + 23, 130], [x + 56, feet], [x - 56, feet]], light)
       g.restore()
-      if (sel) {
-        const p = 0.5 + 0.5 * Math.sin(this.t * 8)
-        g.strokeStyle = C.white
-        g.globalAlpha = 0.6 + 0.4 * p
-        g.lineWidth = 2
-        g.strokeRect(x - 1, y - 1, 152, 58)
-        g.globalAlpha = 1
+      halo(g, x, feet, 78, color, 0.9, 25)
+      pill(g, x - 54, feet - 8, 108, 17, {border: color, top: C.navy, bottom: C.indigo, pulse: sel, t})
+      halo(g, x, feet - 1, 49, color, 0.85, 7)
+      if (off) {
+        text(g, '+', x, feet - 29, {size: 38, color: C.marble, align: 'center', outline: C.navy})
+        return
       }
+      const frame = sel && t % 3 < 0.4 ? 3 : 0
+      this.app.sprites.draw(g, preview[i], frame, x, feet - 3 + wave * 2 - (frame ? 5 : 0), sel ? 1.2 : 0.95,
+        {outline: color, outlineW: sel ? 3 : 2, flip: i > 1})
     })
   }
 
   drawGrid(g) {
-    const app = this.app
-    const hovered = new Map()
-    this.seats.forEach((s, i) => { if (s.mode !== 'off' && this.stage === 'pick') hovered.set(s.cell, [...(hovered.get(s.cell) ?? []), i]) })
-    const cells = this.roster.map((r, n) => ({n, r}))
-    // Normal cells first, hovered on top.
-    const order = [...cells.filter(c => !hovered.has(c.n)), ...cells.filter(c => hovered.has(c.n))]
-    for (const {n, r} of order) {
-      const cx = GX + (n % COLS) * STEP, cy = GY + Math.floor(n / COLS) * STEP
-      const hov = hovered.get(n)
-      const owner = this.seats.findIndex(s => s.mode !== 'off' && s.locked === r.login)
-      const scale = hov ? 1.25 : 1
-      const size = Math.round(CELL * scale)
-      const x = Math.round(cx + CELL / 2 - size / 2), y = Math.round(cy + CELL / 2 - size / 2)
-      g.fillStyle = owner >= 0 ? '#22224A' : C.deep
-      g.fillRect(x, y, size, size)
-      g.fillStyle = hov ? SEAT[hov[0]] : '#3A3A66'
-      g.fillRect(x, y + size - 2, size, 2)
-      g.save()
-      g.beginPath(); g.rect(x, y, size, size); g.clip()
-      const locked = owner >= 0 ? this.seats[owner] : null
-      const frame = locked && locked.lockT < 0.6 ? 3 : hov && !locked ? 1 + (Math.floor(this.t * 6) % 2) : 0
-      const sc = (size - 4) / Math.max(40, app.sprites.height(r.login, 1))
-      app.sprites.draw(g, r.login, frame, x + size / 2, y + size - 2, sc, {alpha: owner >= 0 && !hov ? 0.45 : 1})
-      g.restore()
-      if (owner >= 0) {
-        g.fillStyle = SEAT[owner]
-        g.fillRect(x, y, 14, 10)
-        text(g, `P${owner + 1}`, x + 1, y + 8, {size: 7, color: C.deep, shadow: null})
+    const cells = [RANDOM, ...this.roster.keys()]
+    // Curved portrait niches; paint magnified cursors last so their rims stay legible.
+    cells.sort((a, b) => (this.zoom.get(a) ?? 0) - (this.zoom.get(b) ?? 0))
+    for (const n of cells) {
+      const random = n === RANDOM
+      const x = (random ? RX : GX + n % COLS * STEP) + CELL / 2
+      const y = (random ? RY : GY + Math.floor(n / COLS) * STEP) + CELL / 2
+      const seats = this.seats.flatMap((s, i) => s.mode !== 'off' && s.cell === n ? [i] : [])
+      const owner = seats.find(i => this.seats[i].locked)
+      const color = SEAT[owner ?? seats[0]] ?? (this.hover === n ? C.marble : C.lilac)
+      const z = easeOut(this.zoom.get(n) ?? 0)
+      const d = 19 + 3 * z
+      if (z) halo(g, x, y, 36, color, 0.85 * z)
+      roundRectPath(g, x - d, y - d, 2 * d, 2 * d, random ? d : 13)
+      g.fillStyle = gradient(g, x, y - d, x, y + d, random ? C.peri2 : C.indigo, C.deep)
+      g.fill?.(); g.lineWidth = seats.length || this.hover === n ? 2 : 1
+      g.strokeStyle = seats.length || this.hover === n || random ? color : '#B2B2FF99'; g.stroke?.()
+      if (random) {
+        text(g, '?', x, y + 8, {size: 24, color: C.white, align: 'center'})
+        text(g, 'Random', x, y + 35, {size: 10, color: C.white, align: 'center', outline: C.deep})
+      } else {
+        const login = this.roster[n].login
+        const frame = owner !== undefined ? (this.seats[owner].lockT < 0.55 ? 3 : 0) : z ? 1 + Math.floor(this.t * 5) % 2 : 0
+        this.app.sprites.draw(g, login, frame, x, y + d - 2, (2 * d - 5) / Math.max(40, this.app.sprites.height(login, 1)))
       }
-      if (hov) {
-        hov.forEach((i, k) => {
-          g.strokeStyle = SEAT[i]
-          g.lineWidth = 2
-          const d = k * 3
-          g.strokeRect(x - 1 - d, y - 1 - d, size + 2 + 2 * d, size + 2 + 2 * d)
-          text(g, `P${i + 1}`, x + size - 1 - k * 13, y - 3 - d, {size: 8, color: SEAT[i], align: 'right'})
-        })
-      }
+      seats.forEach((i, j) => {
+        const xx = x + (j % 2 ? 6 : -22), yy = y + (j < 2 ? -22 : 10)
+        pill(g, xx, yy, 17, 11, {color: this.seats[i].locked ? C.white : C.deep, fill: SEAT[i], gloss: false})
+        text(g, `P${i + 1}`, xx + 8, yy + 8, {size: 8, color: C.deep, align: 'center', shadow: null})
+      })
     }
-    // Random tile.
-    const hovR = hovered.get(RANDOM)
-    const size = hovR ? 50 : CELL
-    const x = RX + CELL / 2 - size / 2, y = RY + CELL / 2 - size / 2
-    g.fillStyle = C.navy
-    g.fillRect(x, y, size, size)
-    text(g, '?', x + size / 2, y + size / 2 + 8, {size: 22, color: C.peri, align: 'center'})
-    text(g, 'Random', x + size / 2, y + size + 10, {size: 8, color: C.text, align: 'center'})
-    if (hovR) hovR.forEach((i, k) => { g.strokeStyle = SEAT[i]; g.lineWidth = 2; g.strokeRect(x - 1 - k * 3, y - 1 - k * 3, size + 2 + k * 6, size + 2 + k * 6) })
+  }
+
+  drawPreview(g) {
+    const seat = this.seats[this.focus], tint = SEAT[this.focus]
+    const dev = this.roster[this.hover ?? seat.cell]
+    const x = 68, t = this.t
+    halo(g, x, 169, 78, tint, 0.68)
+    drawRays(g, x, 168, 96, t, {count: 12, alpha: 0.27})
+    halo(g, x, 226, 62, C.deep, 1, 11)
+    if (dev) {
+      this.app.sprites.draw(g, dev.login, seat.locked ? 3 : 0, x, 224 + Math.sin(t * 3) * 2, 1.04, {outline: tint})
+    } else text(g, '?', x, 197, {size: 65, align: 'center', color: C.marble, outline: C.deep})
+    card(g, 7, 235, 122, 43, {r: 16, color: tint})
+    text(g, dev?.name ?? 'Random', x, 252, {size: 12, color: C.white, align: 'center', maxWidth: 110})
+    text(g, dev ? `@${dev.login}` : 'Surprise me!', x, 268, {size: 10, mono: true, color: C.lilac, align: 'center', maxWidth: 110})
+    const ready = this.on.filter(s => s.locked).length
+    const right = 563
+    halo(g, right, 185, 72, C.deep, 0.95, 120)
+    this.app.sprites.draw(g, 'nous-girl', 3, right, 190 + 2 * Math.sin(t * 3), 0.73, {outline: C.marble, outlineW: 1})
+    pill(g, right - 45, 199, 90, 21, {color: C.lilac})
+    text(g, `${ready} / ${this.on.length} ready`, right, 214, {size: 11, align: 'center', color: C.white})
+    const thinking = this.on.some(s => s.mode === 'cpu' && !s.locked)
+    if (thinking) text(g, 'CPU picking…', right, 239, {size: 10, color: C.white, align: 'center', outline: C.deep})
   }
 
   drawBottom(g) {
     if (this.stage === 'seats') {
-      const items = [['START', this.canStart], ['WATCH CPUS', this.canWatch]]
-      items.forEach(([label, ok], k) => {
-        const x = 190 + k * 140, y = 318
-        const sel = this.cursor === 4 + k
-        g.fillStyle = sel ? C.peri : C.navy
-        g.fillRect(x, y, 120, 26)
-        g.strokeStyle = ok ? C.peri : C.dim
-        g.lineWidth = 1
-        g.strokeRect(x + 0.5, y + 0.5, 119, 25)
-        text(g, label, x + 60, y + 17, {size: 11, color: sel ? C.deep : ok ? C.white : C.dim, align: 'center', shadow: sel ? null : C.deep})
-      })
-      text(g, 'Choose players: A toggles HUMAN / CPU / OFF  ·  1-4 seats  ·  START needs a human', 320, 306, {size: 9, weight: 'normal', color: C.text, align: 'center'})
+      const cursor = this.hover ?? this.cursor
+      const help = this.canStart ? 'Tap a seat or press F to switch between Human, CPU and Off.' : 'Add a human to start, or watch the CPUs play.'
+      text(g, help, 320, 300, {size: 12, align: 'center', color: C.white, outline: C.deep})
+      button(g, 190, 318, 120, 26, 'START', {active: cursor <= 4 && this.canStart, disabled: !this.canStart, t: this.t})
+      button(g, 330, 318, 120, 26, 'WATCH CPUS', {active: cursor === 5, disabled: !this.canWatch, t: this.t, pulse: true})
+      if (cursor >= 4) {
+        const x = cursor === 4 ? 250 : 390
+        polygon(g, [[x - 5, 307], [x + 5, 307], [x, 313]], C.marble)
+      }
       return
     }
-    text(g, 'Your keys: move · A: pick · Back / hold Down: cancel · Click: move, click again: pick', 300, 316, {size: 9, weight: 'normal', color: C.text, align: 'center'})
-    const cpu = this.seats.filter(s => s.mode === 'cpu' && !s.locked).length
-    if (cpu) text(g, 'CPUs are thinking…', 320, 334, {size: 9, color: C.peri, align: 'center', alpha: 0.6 + 0.4 * Math.sin(this.t * 6)})
+    const humans = this.seats.flatMap((s, i) => s.mode === 'human' ? [i] : [])
+    if (humans.length) {
+      humans.forEach((i, j) => {
+        const x = 320 + (j - (humans.length - 1) / 2) * 149
+        const {move, a, b} = KEYCAPS[i]
+        text(g, `P${i + 1}`, x - 52, 320, {size: 11, color: SEAT[i], align: 'right', outline: C.deep})
+        ;[...move, a, b].forEach((key, k) => keyCap(g, key, x - 47 + k * 18 + (k >= 4 ? 5 : 0), 307,
+          k === 4 ? SEAT[i] : C.lilac, {w: 16, h: 18}))
+      })
+      text(g, 'Move  ·  Pick  ·  Cancel    /    Click to preview, click again to pick.', 320, 345,
+        {size: 11, color: C.marble, align: 'center', outline: C.deep})
+    } else text(g, 'Choosing the lineup…', 320, 330, {size: 14, align: 'center', color: C.white})
   }
-}
-
-function fit(g, s, w, size, weight = 'bold') {
-  if (measure(g, s, size, {weight}) <= w) return s
-  let t = s
-  while (t.length > 1 && measure(g, `${t}…`, size, {weight}) > w) t = t.slice(0, -1)
-  return `${t}…`
 }
 
 export {RANDOM, easeOut}
