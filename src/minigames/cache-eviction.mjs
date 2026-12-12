@@ -347,12 +347,11 @@ export default {
           if (s.alive) shadow(g, s.vx, s.vy);
           const fi = s.dashT > 0 || s.knockT > 0 ? 3 : s.vmoving ? 1 + (Math.floor(viewT * 8) % 2) : 0;
           fx.drawSprite(g, s.p, s.vx, s.vy, { frame: fi, flip: s.fdx < 0 });
-        }
-        for (const s of order) {
-          if (!s.alive) continue;
-          tag(g, s.p, s.vx, s.vy - 50);
-          if (s.dashCd > 0) { rect(g, s.vx - 10, s.vy - 47, 20, 2, PAL.deep); rect(g, s.vx - 10, s.vy - 47, Math.round(20 * (1 - s.dashCd / DASH_CD)), 2, PAL.text); }
-          if (fx.leader === s.p.id) fx.drawCrown(g, s.vx + 18, s.vy - 50);
+          if (s.alive) {
+            tag(g, s.p, s.vx, s.vy - 50);
+            if (s.dashCd > 0) { rect(g, s.vx - 10, s.vy - 47, 20, 2, PAL.deep); rect(g, s.vx - 10, s.vy - 47, Math.round(20 * (1 - s.dashCd / DASH_CD)), 2, PAL.text); }
+            if (fx.leader === s.p.id) fx.drawCrown(g, s.vx + 18, s.vy - 50);
+          }
         }
         fx.endWorld(g);
         drawTopBar(g, 'Cache Eviction', fx, flow);

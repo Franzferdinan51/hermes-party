@@ -334,8 +334,6 @@ export default {
           shadow(g, s.vx, s.vy + 6);
           fx.drawSprite(g, s.p, s.vx, s.vy - s.vlift + 6, { frame: s.hop ? 3 : 0, flip: s.face });
           drawStamp(g, s);
-        }
-        for (const s of order) {
           tag(g, s.p, s.vx, s.vy - s.vlift - 46);
           if (fx.leader === s.p.id) fx.drawCrown(g, s.vx, s.vy - s.vlift - 56);
         }

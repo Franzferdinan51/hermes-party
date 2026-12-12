@@ -100,7 +100,7 @@ export default {
       tm.step = Math.max(0, tm.step - 1); tm.slides++;
       tm.lock = LOCK; tm.msg = why; tm.msgT = 0.8; tm.slideT = had > tm.step ? 0.25 : 0;
       for (const m of tm.members) { m.slips++; m.bubbleT = 0; fx.flash(m.p.id); fx.reaction(m.p.id, 'stun'); }
-      fx.pop(tm.members[0].p.id, had > tm.step ? '-1' : 'SLIP!', x, y + 12, PAL.red, 18);
+      fx.pop(tm.members[0].p.id, had > tm.step ? '-1' : 'SLIP!', x, y - SPR - 42, PAL.red, 18);
       const label = why === 'OUT OF SYNC!' ? 'DESYNC!' : why;
       for (const m of offenders) m.desyncT = DESYNC_T;
       if (offenders.length === 1 || tm.members.length === 1) {
