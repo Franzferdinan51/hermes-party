@@ -3,7 +3,7 @@ import test from 'node:test'
 import {BoardGame, ITEMS, STAR_PRICE, battlePayout, bonusStars, effectiveType, pickMinigame, rankStandings,
   spaceColor}
   from '../src/engine/engine.mjs'
-import {OLYMPUS, BOARD_ART} from '../src/engine/boards/olympus.mjs'
+import {OLYMPUS, BOARD_ART, GEOMETRY, EVENT_GAMES} from '../src/engine/boards/olympus.mjs'
 
 const ROLL = {type: 'roll'}
 const END = {type: 'end'}
@@ -483,23 +483,42 @@ test('dispatch refuses illegal or unknown actions', () => {
   assert.throws(() => new BoardGame(loop(), {star: 'p3'}), /star spot/)
 })
 
-test('Olympus board: geometry, mix, Temple Paths, art contract', () => {
+test('Olympus board: 56 spaces, three shortcuts, two shops and six star spots', () => {
   const game = new BoardGame(OLYMPUS)
   assert.ok(OLYMPUS.starSpots.includes(game.state.star))
-  assert.deepEqual(BOARD_ART, {image: 'assets/board/olympus.png', width: 1280, height: 720})
+  assert.deepEqual(BOARD_ART, {image: 'assets/board/olympus-large.png', width: 2560, height: 1440})
+  assert.deepEqual(GEOMETRY, {cx: 1280, cy: 740, rx: 1040, ry: 540, loop: 40, templeCx: 1280, templeCy: 740})
+  assert.deepEqual(EVENT_GAMES,
+    ['three-chests', 'clock-strike', 'oracle-doors', 'coin-wheel', 'scale-bet', 'hermes-slots'])
   const {spaces} = OLYMPUS
-  assert.ok(spaces.length >= 44 && spaces.length <= 52, `${spaces.length} spaces`)
-  assert.ok(OLYMPUS.starSpots.length >= 4 && OLYMPUS.starSpots.length <= 5)
+  const byId = new Map(spaces.map(s => [s.id, s]))
+  assert.equal(spaces.length, 56)
+  assert.deepEqual(OLYMPUS.starSpots, ['L7', 'L14', 'L20', 'L27', 'L33', 'C2'])
+  assert.deepEqual(spaces.filter(s => s.type === 'star').map(s => s.id), OLYMPUS.starSpots)
+  assert.deepEqual(spaces.filter(s => s.shop).map(s => s.id), ['L11', 'L29'])
   for (const space of spaces) {
-    assert.ok(space.x >= 0 && space.x <= 1280 && space.y >= 0 && space.y <= 720, space.id)
+    assert.ok(space.x >= 0 && space.x <= BOARD_ART.width && space.y >= 0 && space.y <= BOARD_ART.height, space.id)
+    for (const edge of space.next) {
+      const to = byId.get(edge.to)
+      const length = Math.hypot(space.x - to.x, space.y - to.y)
+      assert.ok(length >= 129 && length <= 170, `${space.id} -> ${edge.to}: ${length}px`)
+    }
   }
+  const path = (ids, toll = 0) => {
+    for (let i = 1; i < ids.length; i += 1) {
+      const edge = byId.get(ids[i - 1]).next.find(e => e.to === ids[i])
+      assert.equal(edge?.cost, i === 1 ? toll : 0, `${ids[i - 1]} -> ${ids[i]}`)
+    }
+  }
+  path([...Array.from({length: 40}, (_, i) => `L${i}`), 'L0'])
+  path(['L3', 'W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'L17'], 5)
+  path(['L23', 'E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'L37'], 5)
+  path(['W3', 'C1', 'C2', 'C3', 'C4', 'E4'])
   const count = type => spaces.filter(s => s.type === type).length / spaces.length
   assert.ok(count('blue') >= 0.35 && count('blue') <= 0.6, `blue ${count('blue')}`)
   // Green "?" event spaces appear regularly along the walk (Mario Party DS style), about 1 in 5-6.
   assert.ok(count('event') >= 0.15 && count('event') <= 0.25, `event ${count('event')}`)
   for (const type of ['red', 'item', 'friend', 'duel']) assert.ok(count(type) > 0.03, type)
-  const temple = spaces.flatMap(s => s.next.filter(e => typeof e === 'object' && e.cost > 0))
-  assert.equal(temple.length, 2)
-  for (const edge of temple) assert.deepEqual([edge.label, edge.cost], ['Temple Path', 5])
+  assert.equal(spaces.flatMap(s => s.next).length, 59)
   assert.equal(spaces.find(s => s.id === OLYMPUS.start).type, 'start')
 })
