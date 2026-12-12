@@ -888,11 +888,11 @@ export class BoardScene {
     const board = this.app.assets.img(BOARD_ART.image)
     if (board) g.drawImage(board, 0, 0)
     else { g.fillStyle = C.bg; g.fillRect(0, 0, WORLD_W, WORLD_H) }
-    // The ring and long walkways are already in the artwork. Bridge the two moved forks.
+    // Subtle marble stone bridge connecting the moved fork spaces without bulbous white capsules.
     for (const [a, b] of [['L2', 'TN1'], ['L34', 'TS7']]) {
       const from = this.spaces.get(a), to = this.spaces.get(b)
-      g.save(); g.lineCap = 'round'
-      for (const [width, color] of [[64, C.indigo], [58, C.peri], [52, C.marble]]) {
+      g.save(); g.lineCap = 'butt'
+      for (const [width, color] of [[24, C.indigo], [18, '#D7D5EC'], [12, '#F7F3E6']]) {
         g.beginPath(); g.moveTo(from.x, from.y); g.lineTo(to.x, to.y)
         g.strokeStyle = color; g.lineWidth = width; g.stroke()
       }

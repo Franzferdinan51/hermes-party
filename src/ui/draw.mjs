@@ -427,9 +427,9 @@ export function diceFace(g, assets, value, x, y, size = 32) {
  */
 export function drawDiceCube(g, cx, cy, size, value, {angle = 0, spin = false, hit = false, accent = C.peri, scaleX = 1, scaleY = 1} = {}) {
   const s = size / 2, v = Math.max(1, Math.min(10, value | 0))
-  const phase = spin ? angle % (Math.PI / 2) : 0.31
+  const phase = spin ? ((angle % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2) : 0.28
   const c = Math.cos(phase), d = Math.sin(phase)
-  const half = s * 0.82, h = s * 0.83, tilt = s * (spin ? 0.26 + Math.sin(angle) * 0.06 : 0.22)
+  const half = s * 0.82, h = s * 0.83, tilt = s * (spin ? 0.24 + Math.sin(angle) * 0.04 : 0.22)
   // Project a rotating square; the shared near corner travels from right to left.
   const top = [[-c-d, c-d], [d-c, -c-d], [c+d, d-c], [c-d, c+d]].map(([x, z]) => [x * half, z * tilt - h])
   const bottom = top.map(([x, y]) => [x, y + h * 2])
@@ -445,14 +445,15 @@ export function drawDiceCube(g, cx, cy, size, value, {angle = 0, spin = false, h
   edge(outline, accent, hit ? C.white : accent, 3.5)
   edge(top, gradient(g, 0, -s * 1.2, 0, -s * 0.6, C.white, hit ? C.white : accent), C.white, 1.4)
   polygon(g, top.map(([x, y]) => [x * 0.48, (y + h) * 0.48 - h]), '#FFFFFFBB')
-  const face = (a, b, num, width, lit) => {
+  const frontDominant = !spin || c >= d
+  const face = (a, b, num, width, lit, showNum) => {
     const pts = [top[a], top[b], bottom[b], bottom[a]]
     const mx = (top[a][0] + top[b][0]) / 2, my = (top[a][1] + bottom[b][1]) / 2
     edge(pts, lit ? '#767FF8' : '#31387A', C.marble, 1.6)
     if (width < 0.12) return
     const paint = gradient(g, 0, -h, 0, h, hit ? '#6875FF' : lit ? '#424CCD' : '#222974', C.navy)
     polygon(g, pts.map(([x, y]) => [mx + (x - mx) * 0.88, my + (y - my) * 0.86]), paint)
-    if (width < 0.25 || (!spin && !lit)) return
+    if (!showNum || width < 0.35) return
     g.save(); g.translate(mx, my + 1)
     const slope = (top[b][1] - top[a][1]) / (2 * half)
     if (g.transform) g.transform(width, slope, 0, 1, 0, 0)
@@ -461,8 +462,8 @@ export function drawDiceCube(g, cx, cy, size, value, {angle = 0, spin = false, h
       align: 'center', base: 'middle', color: num === 10 ? '#FFE58A' : C.white, outline: C.deep, maxWidth: size * 0.67})
     g.restore()
   }
-  face(0, 3, v, c, true)
-  face(3, 2, v % 10 + 1, d, false)
+  face(0, 3, v, c, true, frontDominant)
+  face(3, 2, v, d, false, !frontDominant)
   g.restore()
 }
 

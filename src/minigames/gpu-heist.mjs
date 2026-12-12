@@ -217,9 +217,8 @@ export default {
           shadow(g,q.x,q.y+10,21); treasure(g,q.x,q.y-6-bounce,q.mega,t);
         }
         const actors = [guard,...thieves].sort((a,b) => a.y-b.y);
-        const layout = separate(actors,69,600);
         for (const a of actors) {
-          const x = layout.get(a), y = a.y, boss = a === guard;
+          const x = a.x, y = a.y, boss = a === guard;
           if (boss) {
             halo(g,x,y+16,50,'#FF2244',1,16);
             for (let i=1;i<=4 && a.dash>0;i++) disc(g,x-i*11*a.dx,y-i*11*a.dy,19-i*3,'#FF8E5E88');
