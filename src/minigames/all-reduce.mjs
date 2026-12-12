@@ -1,328 +1,202 @@
-// all-reduce (2v2, plan section 6 N4): each team climbs its own GPU-rack tower (12 steps). Every step shows one key:
-// UP (climb) or LEFT/RIGHT (rotate the rack to swing a NaN bolt away). Both teammates must press the SAME key within
-// a 0.25 s sync window to act. A mismatch (different keys, wrong key, or the window running out) slides the team down
-// 1 step. First team to the top wins; at time-up the higher tower wins.
-//
-// CPU: presses the step key 0.25-0.45 s after the step is ready (10% wrong key). With a human partner it waits longer,
-// shows its key in a bubble 0.3 s ahead, and follows the human's key 80% of the time.
-// All rules run on the RAW flow clock in 1/60 s sub-steps; the juice kit is cosmetic except the last-5 s tempo x1.25
-// (climb cooldown shrinks). draw() reads state only and never touches ctx.rng.
-import {
-  createJuice, JUICE, seatColor, PAL, tools, splitPairs, makeFlow, text, rect, panel, arrow, shadow, tag, keycap,
-  drawBackdrop, drawBg, drawFloor, drawFlow, seatLabel, hudBar,
-} from './lib-new-b/common.mjs';
+import { clamp, splitPairs, drawBg, drawActor, makeJuice, makeJuiceFlow, drawJuiceFlow,
+  shadow, text, seatOf, tagColor } from './lib-b/common.mjs';
+import { gradient, halo, polygon, pill, card, roundRectPath } from '../ui/draw.mjs';
 
-const PLAY = 29, TOP = 12, WINDOW = 0.25, CLIMB = 0.5, LOCK = 0.5, SUB = 1 / 60;
-const CPU = { min: 0.25, max: 0.45, wrong: 0.10, withHumanMin: 0.7, withHumanMax: 1.0, follow: 0.8, followMin: 0.08, followMax: 0.18, bubble: 0.3 };
-const BOLT = 0.3; // share of steps (after the first) that are NaN bolts
-const KEYS = ['up', 'left', 'right'];
-const BASE_Y = 318, STEP_H = 16, RACK_W = 84, SPR = 40; // leave room for the 30 px key and both summit tags
-const DESYNC_T = 0.8; // s the offender's tag stays red after a slip (cosmetic; R-B3)
+const PLAY = 21, COLS = 8, ROWS = 6, W = 63, H = 44, X = 68, Y = 78;
+const paint = ['#187BFF','#FF384F'], shine = ['#83DBFF','#FFA07B'], ink = ['#1546AC','#AB1742'];
+const col = x => Math.floor((x-X)/W), row = y => Math.floor((y-Y)/H);
+const tile = (i,j) => i>=0 && i<COLS && j>=0 && j<ROWS ? j*COLS+i : -1;
+const cx = k => X + (k%COLS+.5)*W, cy = k => Y + (Math.floor(k/COLS)+.5)*H;
 
-// Test/preview hook: the key the given player's team must press now (null when not ready).
-export function STEP_KEY(game, index) { return game.stepKey ? game.stepKey(index) : null; }
+function badge(g, p, x, y) {
+  pill(g, x - 12, y - 7, 24, 14, { border: tagColor(p), gloss: false });
+  text(g, `P${seatOf(p) + 1}`, x, y, { color: tagColor(p), size: 10, shadow: false });
+}
+function disc(g, x, y, r, color) {
+  g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fillStyle = color; g.fill();
+}
+function line(g, x, y, u, v, color, width) {
+  g.beginPath(); g.moveTo(x, y); g.lineTo(u, v);
+  g.lineWidth = width; g.strokeStyle = color; g.stroke();
+}
+
+// Relax only the render positions of close neighbours, never the collision coordinates.
+function separate(actors, left, right) {
+  const order = actors.map(a => ({ a, x:a.x })).sort((a,b) => a.x-b.x);
+  for (let pass=0;pass<4;pass++) {
+    for (let i=0;i<order.length;i++) for (let j=i+1;j<order.length;j++) {
+      const lo=order[i], hi=order[j];
+      if (Math.abs(lo.a.y-hi.a.y) >= 63) continue;
+      const gap = 42-(hi.x-lo.x);
+      if (gap<=0) continue;
+      lo.x=clamp(lo.x-gap/2,left,right-42); hi.x=clamp(lo.x+42,left+42,right);
+    }
+  }
+  return new Map(order.map(({a,x})=>[a,x]));
+}
+
+function paving(g,tiles,t) {
+  card(g,X-7,Y-7,COLS*W+14,ROWS*H+16,{r:12,top:'#FFEDBC',bottom:'#AA8255',border:'#684F42',rivets:true});
+  const marble=gradient(g,0,Y,0,350,'#FFFEF4','#FFEBD1','#E8D3BB');
+  const wet=paint.map((c,i)=>gradient(g,0,Y,0,350,shine[i],c,c,ink[i]));
+  for(const [k,q] of tiles.entries()) {
+    const x=cx(k)-W/2, y=cy(k)-H/2, team=q.team;
+    roundRectPath(g,x+1,y+1,W-2,H-2,5);
+    g.fillStyle=team<0 ? marble : wet[team]; g.fill();
+    g.strokeStyle=team<0?'#C5AE87':ink[team]; g.lineWidth=1; g.stroke();
+    line(g,x+5,y+3,x+W-6,y+3,team<0?'#FFFFFF':shine[team],2);
+    line(g,x+5,y+H-3,x+W-6,y+H-3,team<0?'#CDB999':ink[team],2);
+    if (team<0) {
+      const u=x+9+(k*11)%17;
+      polygon(g,[[u,y+5],[u+8,y+19],[u+13,y+18],[u+20,y+27],[u+12,y+20],[u+7,y+21]],'#AD865834');
+    } else {
+      // Wet scalloped edges and flecks, not an opaque UI grid.
+      const dx = 4*Math.cos(k*3.7), dy = 4*Math.sin(k*2.6);
+      disc(g,x+18+dx,y+17+dy,10,paint[team]); disc(g,x+29,y+24,13,paint[team]);
+      disc(g,x+41+dx,y+19-dy,11,paint[team]); disc(g,x+48,y+11,3,shine[team]);
+      disc(g,x+9,y+8,2,'#FFFFFF87');
+      polygon(g,[[x+7,y+32],[x+47,y+6],[x+54,y+6],[x+17,y+32]],'#FFFFFF23');
+      const age=t-q.when;
+      if(age<.21) {
+        halo(g,x+32,y+22,35,shine[team],1-age/.21);
+        for(let i=0;i<6;i++) {
+          const a=i*Math.PI/3+k;
+          disc(g,x+32+Math.cos(a)*(15+108*age),y+22+Math.sin(a)*(14+57*age),5-16*age,paint[team]);
+        }
+      }
+    }
+  }
+}
+
+function brush(g,r,x,y) {
+  const s=r.x>530?-1:r.x<103?1:r.dx<0?1:-1;
+  g.save(); g.translate(x+s*15,y-9); g.scale(s,1); g.rotate(r.dash>0?-.4:0);
+  line(g,0,0,14,-23,'#542442',6); line(g,0,0,14,-23,'#FFCA73',3);
+  polygon(g,[[3,-4],[10,0],[5,10],[-4,5]],'#E7F4FF');
+  polygon(g,[[-5,4],[5,9],[2,17],[-14,18]],ink[r.side]);
+  disc(g,-5,13,6,paint[r.side]); disc(g,-6,10,2,shine[r.side]); g.restore();
+}
+
+function score(g,percent) {
+  const split=205+2.3*percent;
+  pill(g,65,4,510,27,{border:'#FFEBC7',top:'#39346D',bottom:'#111A41',lineWidth:2});
+  for(const [x,w,c] of [[205,split-205,0],[split,435-split,1]]) {
+    if (w>0) {
+      roundRectPath(g,x,10,w,15,4); g.fillStyle=gradient(g,0,10,0,25,shine[c],paint[c],ink[c]); g.fill();
+    }
+  }
+  polygon(g,[[split-5,17],[split,6],[split+5,17],[split,29]],'#FFFAD2');
+  text(g,'BLUE',105,18,{color:'#9ADEFF',size:14}); text(g,`${percent}%`,166,18,{size:16});
+  text(g,`${100-percent}%`,474,18,{size:16}); text(g,'RED',535,18,{color:'#FFACAD',size:14});
+}
 
 export default {
-  id: 'all-reduce',
-  title: 'All-Reduce',
-  kind: '2v2',
-  rules: 'Climb your GPU rack: you and your partner must press the SAME key within 0.25 s. Out of sync = slide down. First to the top wins.',
-  controls: 'Press the shown key (UP / LEFT / RIGHT) together with your partner.',
-  durationSec: 35, // 3 s countdown + 29 s play + 0.6 s slow-mo + 1.3 s finish card = 33.9 s (+ one speed-8 frame) (D5)
+  id:'all-reduce', kind:'2v2', title:'Marble Paint', durationSec:PLAY+5.2,
+  rules:'Run across the marble to paint it your color. Dash to splash three tiles and bump rivals out of the way. Own the most tiles when time runs out!',
+  controls:'Move to paint. A: dash and splash ahead.',
   create(ctx) {
-    const W = ctx.width || 640, H = ctx.height || 360;
-    const fx = createJuice(ctx, { enabled: ctx.juice !== false });
-    const R = tools(ctx);
-    const flow = makeFlow(ctx, fx, PLAY);
-    // one shared key sequence so both teams face the same tower
-    const seq = ['up'];
-    for (let i = 1; i < TOP; i++) seq.push(R.chance(BOLT) ? (R.chance(0.5) ? 'left' : 'right') : 'up');
-
-    const teams = splitPairs(ctx.players).map((ps, ti) => {
-      const members = ps.slice().sort((a, b) => a.index - b.index).map((p) => ({
-        p, pressAt: 0, key: null, pressed: false, follow: null, bubbleKey: null, bubbleT: 0, syncs: 0, slips: 0, desyncT: 0,
-      }));
-      return {
-        ti, label: (ps[0] && ps[0].team) || (ti ? 'B' : 'A'), members,
-        cx: ti === 0 ? 196 : W - 196,
-        step: 0, cool: 0, lock: 0, ready: false, el: 0, win: null,
-        syncs: 0, slides: 0, msg: '', msgT: 0, slideT: 0, swingT: 0, swingDir: 0,
-      };
-    });
-    const teamOf = new Map();
-    for (const tm of teams) for (const m of tm.members) teamOf.set(m.p.index, { tm, m });
-    let tempo = 1, decided = false, anim = 0;
-    const humanKeys = new Map();
-
-    const partnerOf = (tm, m) => tm.members.find((x) => x !== m) || null;
-
-    function readyUp(tm) {
-      tm.ready = true; tm.el = 0; tm.win = null;
-      const want = seq[tm.step];
-      for (const m of tm.members) {
-        m.pressed = false; m.follow = null; m.key = null;
-        if (!m.p.cpu) continue;
-        const mate = partnerOf(tm, m);
-        const withHuman = mate && !mate.p.cpu;
-        m.pressAt = withHuman ? R.range(CPU.withHumanMin, CPU.withHumanMax) : R.range(CPU.min, CPU.max);
-        m.key = R.chance(CPU.wrong) ? R.pick(KEYS.filter((k) => k !== want)) : want;
+    const fx=makeJuice(ctx), flow=makeJuiceFlow(ctx,fx,PLAY);
+    const tiles=Array.from({length:COLS*ROWS},()=>({team:-1,when:-1}));
+    const teams=splitPairs(ctx.players);
+    const players=teams.flatMap((team,side)=>team.map((p,i)=>{
+      const cell=tile(side?7:0,i?4:1); tiles[cell].team=side;
+      return {p,side,x:cx(cell),y:cy(cell),dx:side?-1:1,dy:0,cell,think:0,dash:0,rest:0,stun:0,moving:false};
+    }));
+    const counts=()=>[0,1].map(side=>tiles.reduce((n,q)=>n+Number(q.team===side),0));
+    const intents=new Map();
+    function mark(r,k) {
+      if(k<0) return;
+      intents.set(k,(intents.get(k)||0) | (1<<r.side));
+    }
+    function aim(r) {
+      let cost=Infinity, target=r.cell;
+      const partner=players.find(a=>a!==r && a.side===r.side);
+      for(let k=0;k<tiles.length;k++) {
+        if (tiles[k].team===r.side) continue;
+        const d=Math.hypot(cx(k)-r.x,cy(k)-r.y)+(tiles[k].team<0?22:0)
+          +(partner?.target===k?95:0)+ctx.rng()*63;
+        if (d<cost) {cost=d;target=k;}
       }
+      r.target=target; r.think=.14+ctx.rng()*.18;
+      const x=cx(target)-r.x, y=cy(target)-r.y;
+      const opponent=players.some(a=>a.side!==r.side && Math.hypot(a.x-r.x,a.y-r.y)<106);
+      return [x,y,r.rest<=0 && ctx.rng()<(opponent ? .72 : .25)];
     }
-
-    function act(tm, key) {
-      const x = tm.cx, y = BASE_Y - tm.step * STEP_H;
-      tm.win = null; tm.ready = false;
-      for (const m of tm.members) m.bubbleT = 0;
-      if (key === seq[tm.step]) {
-        const bolt = key !== 'up';
-        tm.step++; tm.syncs++;
-        for (const m of tm.members) { m.syncs++; fx.squash(m.p.id, 'jump'); }
-        tm.cool = CLIMB / tempo;
-        fx.pop(tm.members[0].p.id, bolt ? 'NaN CLEARED' : 'SYNC +1', tm.ti ? W - 68 : 68, 182, PAL.green, 14);
-        if (bolt) {
-          tm.swingT = 0.35; tm.swingDir = key === 'left' ? -1 : 1;
-          fx.burst(x + tm.swingDir * (RACK_W / 2 + 10), y - STEP_H, PAL.red, 10);
-          fx.shake(JUICE.SHAKE.big); fx.sfx('throw', tm.label);
-        } else fx.sfx('coin_one', tm.label);
-        fx.burst(x, y - 4, seatColor(tm.members[0].p));
-        if (tm.step >= TOP) decide(tm);
-      } else slide(tm, key === 'up' ? 'NaN HIT!' : 'WRONG WAY!', tm.members); // in sync, but on the wrong key
-    }
-
-    const memberX = (tm, m) => tm.cx + (tm.members.indexOf(m) - (tm.members.length - 1) / 2) * 34;
-
-    // offenders: the members who caused the slip (wrong key, or never pressed in the window). Their tags flash
-    // red and the pop lands on them (R-B3); out-of-sync slips pop 'DESYNC!'.
-    function slide(tm, why, offenders) {
-      const x = tm.cx, y = BASE_Y - tm.step * STEP_H;
-      tm.win = null; tm.ready = false;
-      const had = tm.step;
-      tm.step = Math.max(0, tm.step - 1); tm.slides++;
-      tm.lock = LOCK; tm.msg = why; tm.msgT = 0.8; tm.slideT = had > tm.step ? 0.25 : 0;
-      for (const m of tm.members) { m.slips++; m.bubbleT = 0; fx.flash(m.p.id); fx.reaction(m.p.id, 'stun'); }
-      fx.pop(tm.members[0].p.id, had > tm.step ? '-1' : 'SLIP!', x, y - SPR - 42, PAL.red, 18);
-      const label = why === 'OUT OF SYNC!' ? 'DESYNC!' : why;
-      for (const m of offenders) m.desyncT = DESYNC_T;
-      if (offenders.length === 1 || tm.members.length === 1) {
-        for (const m of offenders) fx.pop(m.p.id, label, memberX(tm, m), y - SPR - 22, PAL.red, 16);
-      } else fx.pop(tm.members[0].p.id + ':desync', label, x, y - SPR - 22, PAL.red, 16);
-      fx.hitStop(JUICE.HITSTOP_MS.wrong); fx.shake(JUICE.SHAKE.hit); fx.sfx(had > tm.step ? 'coin_lose' : 'wrong', tm.label);
-    }
-
-    function press(tm, m, key) {
-      if (!tm.ready || decided || m.pressed) return;
-      m.pressed = true; m.bubbleKey = key; m.bubbleT = 0.35;
-      fx.sfx('tick', m.p.id);
-      if (tm.members.length === 1) { act(tm, key); return; }
-      if (!tm.win) {
-        tm.win = { key, by: m, t: 0 };
-        const mate = partnerOf(tm, m);
-        // CPU partner of a human follows the human's key 80% of the time
-        if (mate && mate.p.cpu && !m.p.cpu && !mate.pressed) {
-          mate.follow = { key: R.chance(CPU.follow) ? key : mate.key, at: R.range(CPU.followMin, CPU.followMax) };
-        }
-        return;
-      }
-      if (key === tm.win.key) act(tm, key);
-      else {
-        // different keys: whoever pressed something other than the step key is at fault (the 2nd presser if both)
-        const want = seq[tm.step], first = tm.win.by;
-        const bad = [first, m].filter((x) => x.bubbleKey !== want);
-        slide(tm, 'OUT OF SYNC!', bad.length ? bad : [m]);
-      }
-    }
-
-    function sub(h) {
-      for (const tm of teams) {
-        if (decided) return;
-        tm.msgT = Math.max(0, tm.msgT - h); tm.slideT = Math.max(0, tm.slideT - h); tm.swingT = Math.max(0, tm.swingT - h);
-        for (const m of tm.members) { m.bubbleT = Math.max(0, m.bubbleT - h); m.desyncT = Math.max(0, m.desyncT - h); }
-        if (!tm.ready) {
-          if (tm.lock > 0) { tm.lock -= h; if (tm.lock <= 0) for (const m of tm.members) fx.reaction(m.p.id, null); }
-          if (tm.cool > 0) tm.cool -= h;
-          if (tm.lock <= 0 && tm.cool <= 0 && tm.step < TOP) readyUp(tm);
-          continue;
-        }
-        tm.el += h;
-        // humans (first sub-step only)
-        for (const m of tm.members) {
-          if (m.p.cpu) continue;
-          const k = humanKeys.get(m.p.index);
-          if (k) { humanKeys.delete(m.p.index); press(tm, m, k); if (!tm.ready) break; }
-        }
-        if (!tm.ready) continue;
-        for (const m of tm.members) {
-          if (!m.p.cpu || m.pressed) continue;
-          if (m.follow && tm.win) { m.follow.at -= h; if (m.follow.at <= 0) { press(tm, m, m.follow.key); break; } }
-          else if (tm.el >= m.pressAt) { press(tm, m, m.key); break; }
-        }
-        if (tm.ready && tm.win) {
-          tm.win.t += h;
-          if (tm.win.t > WINDOW + 1e-9) slide(tm, 'OUT OF SYNC!', tm.members.filter((x) => !x.pressed)); // the late one
+    function move(r,dt) {
+      const key=flow.human(r.p);
+      r.think-=dt; r.dash-=dt; r.rest-=dt*flow.tempo; r.stun-=dt;
+      if(r.stun>0) return;
+      if(r.dash<=0 && (key || r.think<=0)) {
+        const [dx,dy,go] = key ? [Number(key.right)-Number(key.left),Number(key.down)-Number(key.up),key.pA] : aim(r);
+        const n=Math.hypot(dx,dy);
+        if(n) { r.dx=dx/n; r.dy=dy/n; }
+        r.moving=n>0;
+        if(go && r.rest<=0 && (n || !(key?.left || key?.right || key?.up || key?.down))) {
+          r.dash=.24; r.rest=1.35;
+          const horizontal=Math.abs(r.dx)>=Math.abs(r.dy);
+          const i=col(r.x)+(horizontal?Math.sign(r.dx):0), j=row(r.y)+(horizontal?0:Math.sign(r.dy));
+          for(let d=-1;d<=1;d++) mark(r,tile(i+(horizontal?0:d),j+(horizontal?d:0)));
+          fx.burst(r.x,r.y,[paint[r.side],shine[r.side]],12); fx.sfx('jump',r.p.id);
         }
       }
+      const speed=r.dash>0?465:r.moving?186:0;
+      r.x=clamp(r.x+r.dx*speed*dt,X+17,X+COLS*W-17);
+      r.y=clamp(r.y+r.dy*speed*dt,Y+21,Y+ROWS*H-11);
+      const k=tile(col(r.x),row(r.y));
+      if(k!==r.cell) { r.cell=k; mark(r,k); }
     }
-
-    function decide(top) {
-      if (decided) return;
-      decided = true;
-      let win = top;
-      if (!win) {
-        const [A, B] = teams;
-        let d = B ? (A.step - B.step) || (A.syncs - B.syncs) || (B.slides - A.slides) : 1;
-        if (d === 0) d = R.chance(0.5) ? 1 : -1;
-        win = d > 0 ? A : B;
+    function bump(r,b) {
+      if (b.stun>0 || b.dash>0 || Math.hypot(b.x-r.x,b.y-r.y)>37) return;
+      b.stun=.34; b.think=0;
+      b.x=clamp(b.x+r.dx*59,X+17,X+COLS*W-17);
+      b.y=clamp(b.y+r.dy*44,Y+21,Y+ROWS*H-11);
+      b.cell=tile(col(b.x),row(b.y));
+      fx.burst(b.x,b.y,[paint[r.side],'#FFFFFF'],13); fx.hitStop(54); fx.shake(.27); fx.sfx('hit');
+    }
+    function step(dt) {
+      intents.clear();
+      for(const r of players) move(r,dt);
+      for(const r of players) if(r.dash>0) for(const b of players) if(b.side!==r.side) bump(r,b);
+      // Resolve simultaneously, including the last frame: array order never wins a contested tile.
+      for(const [k,mask] of intents) {
+        const q=tiles[k];
+        const next=mask===3?Number(ctx.rng()<.5):mask-1;
+        if(q.team!==next) {q.team=next; q.when=flow.sinceGo;}
       }
-      const lose = teams.find((t) => t !== win);
-      const order = (tm) => tm.members.slice().sort((x, y) => (y.syncs - x.syncs) || (x.slips - y.slips) || (x.p.index - y.p.index)).map((m) => m.p.id);
-      const result = { ranking: [...order(win), ...(lose ? order(lose) : [])], winners: win.members.map((m) => m.p.id) };
-      flow.end(result, 'TEAM ' + win.label + (top ? ' reduced to the top!' : ' wins ' + win.step + '-' + (lose ? lose.step : 0)));
+      if(flow.timeUp()) {
+        const [blue,red]=counts();
+        const win=blue===red ? Number(ctx.rng()<.5) : Number(red>blue);
+        const winners=teams[win].map(p=>p.id);
+        flow.finish({winners,ranking:[...winners,...teams[1-win].map(p=>p.id)]},
+          `Blue ${blue}  •  Red ${red}${blue===red?'   Tie-break!':''}`);
+      }
     }
-
-    // ---------- drawing ----------
-    function bubble(g, x, y, key, color) {
-      panel(g, x - 12, y - 12, 24, 22, PAL.deep, color);
-      rect(g, x - 2, y + 10, 4, 4, color);
-      arrow(g, x, y - 1, key, color, 2);
-    }
-
-    function drawTower(g, tm) {
-      const cx = tm.cx;
-      const sw = tm.swingT > 0 ? Math.round(tm.swingDir * 6 * Math.sin((tm.swingT / 0.35) * Math.PI)) : 0;
-      // rack body
-      const ga = g.globalAlpha;
-      if (ctx.bg) g.globalAlpha = ga * 0.72; // C2: translucent rack over the lighthouse art
-      rect(g, cx - RACK_W / 2 - 4, BASE_Y - TOP * STEP_H - 10, RACK_W + 8, TOP * STEP_H + 14, PAL.stone2);
-      g.globalAlpha = ga;
-      for (let i = 0; i < TOP; i++) {
-        const y = BASE_Y - (i + 1) * STEP_H;
-        const done = i < tm.step, cur = i === tm.step;
-        const off = cur || done ? sw : 0;
-        if (ctx.bg && !cur) g.globalAlpha = ga * 0.75;
-        rect(g, cx - RACK_W / 2 + off, y + 2, RACK_W, STEP_H - 3, done ? '#1E3A4A' : cur ? PAL.navy : '#151534');
-        g.globalAlpha = ga;
-        rect(g, cx - RACK_W / 2 + 4 + off, y + 6, 26, 4, done ? PAL.green : PAL.dim);
-        for (let k = 0; k < 4; k++) {
-          const on = done ? (Math.floor(anim * 6 + i + k) % 3) !== 0 : cur && k === 0;
-          rect(g, cx + 10 + k * 8 + off, y + 7, 3, 3, on ? (done ? PAL.green : PAL.white) : '#2A2A55');
+    function draw(g) {
+      const t=Math.max(0,flow.sinceGo);
+      drawBg(g,ctx,640,360,()=>disc(g,320,180,390,'#78B6DB'));
+      if(!flow.carding) {
+        fx.beginWorld(g); paving(g,tiles,t);
+        const sorted=[...players].sort((a,b)=>a.y-b.y);
+        const layout=separate(sorted,X+17,X+COLS*W-17);
+        for(const r of sorted) {
+          const x=layout.get(r), y=r.y+6, c=paint[r.side];
+          shadow(g,x,y,32);
+          if (r.dash>0) for(let i=1;i<=4;i++) disc(g,x-r.dx*i*10,y-r.dy*i*10,10-i*1.7,c);
+          pill(g,x-22,y-4,44,10,{border:'#FFF2C7',fill:c});
+          drawActor(g,fx,r.p,x,y,{h:40,t,moving:r.moving && r.stun<=0,flip:r.dx<0,air:r.dash>0,stars:r.stun>0});
+          brush(g,r,x,y);
+          const u=x, v=y-(r.stun>0?55:44); badge(g,r.p,u,v-6);
+          if (r.rest<=0) disc(g,u+10,v-11,2.5,'#95FFCB');
         }
-        // NaN bolt on unclimbed bolt steps: one full step high with a pulsing red glow.
-        if (!done && seq[i] !== 'up') {
-          const bx = cx + (seq[i] === 'left' ? 1 : -1) * (RACK_W / 2 + 14) + off;
-          const pulse = 0.5 + 0.5 * Math.sin(anim * 8 + i);
-          const a = g.globalAlpha;
-          g.globalAlpha = a * (cur ? 0.35 + 0.4 * pulse : 0.15 + 0.2 * pulse);
-          rect(g, bx - 19, y - 3, 38, STEP_H + 5, PAL.red);
-          g.globalAlpha = a;
-          rect(g, bx - 15, y, 30, STEP_H, cur ? PAL.red : '#A33A55');
-          text(g, 'NaN', bx, y + STEP_H / 2 + 1, { size: 11, color: PAL.white, shadowColor: '#3A0A1A' });
+        fx.endWorld(g); fx.drawOverlay(g);
+        if(flow.phase!=='slow') {
+          const [blue,red]=counts(); score(g,Math.round(100*blue/(blue+red)));
+          fx.drawTimer(g,65,47,flow.clockLeft);
         }
       }
-      // summit flag (right edge, the next-key cap owns the centre)
-      const fy = BASE_Y - TOP * STEP_H - 10;
-      const fx0 = cx + RACK_W / 2 - 18;
-      rect(g, fx0 - 1, fy - 22, 2, 22, PAL.marble);
-      rect(g, fx0 + 1, fy - 22, 16, 10, tm.step >= TOP ? PAL.green : PAL.peri);
-      // climbers
-      const y = BASE_Y - tm.step * STEP_H - (tm.slideT > 0 ? -Math.round(STEP_H * (tm.slideT / 0.25) - STEP_H) : 0);
-      const n = tm.members.length;
-      tm.members.forEach((m, i) => {
-        const x = cx + (i - (n - 1) / 2) * 34 + sw;
-        shadow(g, x, y, 20);
-        fx.drawSprite(g, m.p, x, y, { size: SPR, frame: tm.cool > 0 ? 3 : 0, flip: i > 0 });
-        tag(g, m.p, x, y - SPR - 2, m.p.cpu ? '' : ' YOU', m.desyncT > 0 ? (Math.floor(anim * 12) % 2 ? PAL.red : PAL.white) : null);
-        if (m.bubbleT > 0 && m.bubbleKey) bubble(g, x + (i ? 20 : -20), y - SPR - 22, m.bubbleKey, seatColor(m.p));
-        else if (tm.ready && m.p.cpu && !m.pressed) {
-          const mate = partnerOf(tm, m);
-          const at = m.follow ? null : m.pressAt;
-          if (mate && !mate.p.cpu && at != null && tm.el >= at - CPU.bubble) bubble(g, x + (i ? 20 : -20), y - SPR - 22, m.key, seatColor(m.p));
-        }
-      });
+      drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,'Move to paint   •   A to dash and splash!',
+        [{s:'Paint the most tiles!    Dash to bump rivals.'}],{x:151,y:100,w:338,numY:flow.playing?47:205,numSize:flow.playing?22:40});
     }
-
-    // R-B3: the team's next required key as a big key cap above its tower (lit = press it now; red edge = NaN bolt)
-    function drawNextKey(g, tm) {
-      if (tm.step >= TOP) return;
-      const key = seq[tm.step], lit = tm.ready && !tm.win && flow.playing;
-      const bob = lit ? Math.round(Math.sin(anim * 10) * 1.5) : 0;
-      keycap(g, tm.cx, 46 + bob, key, { size: 30, lit: lit || flow.phase === 'count', edge: key === 'up' ? PAL.peri : PAL.red, px: 3 });
-      if (tm.win && flow.playing) text(g, 'NOW!', tm.cx + 30, 46, { size: 11, align: 'left', color: PAL.white });
-    }
-
-    function drawPanel(g, tm) {
-      const left = tm.ti === 0;
-      const x = left ? 8 : W - 8 - 118;
-      panel(g, x, 38, 118, 70, PAL.deep, tm.lock > 0 ? PAL.red : tm.win ? PAL.white : PAL.peri);
-      text(g, 'TEAM ' + tm.label, x + 8, 48, { size: 10, align: 'left', color: PAL.white });
-      text(g, tm.step + '/' + TOP, x + 110, 48, { size: 10, align: 'right', mono: true, color: PAL.white });
-      rect(g, x + 8, 56, 102, 4, PAL.dim);
-      rect(g, x + 8, 56, 102 * (tm.step / TOP), 4, PAL.green);
-      const key = tm.step < TOP ? seq[tm.step] : null;
-      if (key) {
-        const big = tm.ready && !tm.win;
-        rect(g, x + 38, 64, 42, 38, big ? PAL.white : PAL.marbleD);
-        arrow(g, x + 59, 83, key, PAL.navy, 4);
-      }
-      if (tm.win) {
-        const u = Math.max(0, 1 - tm.win.t / WINDOW);
-        text(g, 'SYNC!', x + 59, 116, { size: 12, color: PAL.white });
-        rect(g, x + 19, 126, 80, 4, PAL.dim); rect(g, x + 19, 126, 80 * u, 4, PAL.green);
-      } else if (tm.msgT > 0) text(g, tm.msg, x + 59, 120, { size: 12, color: PAL.red });
-    }
-
-    return {
-      stepKey(index) {
-        const e = teamOf.get(index);
-        return e && e.tm.ready && flow.playing && !e.m.pressed ? seq[e.tm.step] : null;
-      },
-      update(dt) {
-        if (!(dt > 0)) dt = 0;
-        anim += fx.update(dt);
-        tempo = fx.last5(flow.playing ? flow.left : PLAY);
-        humanKeys.clear();
-        if (flow.playing && ctx.input && ctx.input.pressed) {
-          for (const p of ctx.players) {
-            if (p.cpu) continue;
-            const k = KEYS.find((key) => ctx.input.pressed(p.index, key));
-            if (k) humanKeys.set(p.index, k);
-          }
-        }
-        const play = flow.step(dt);
-        for (let left = play; left > 1e-12 && !decided;) { const h = Math.min(left, SUB); sub(h); left -= h; }
-        if (play > 0 && !decided && flow.left <= 0) decide(null);
-        return flow.done ? flow.result : null;
-      },
-      draw(g) {
-        g.imageSmoothingEnabled = false;
-        if (!drawBg(g, ctx.bg, 0.15)) drawBackdrop(g, W, H);
-        if (flow.phase === 'card' || flow.phase === 'done') {
-          fx.drawFinishCard(g, flow.result, ctx.players, flow.banner);
-          return;
-        }
-        fx.beginWorld(g);
-        if (ctx.bg) g.globalAlpha = 0.6;
-        drawFloor(g, 0, BASE_Y, W, H - BASE_Y, 32);
-        g.globalAlpha = 1;
-        // centre divider: the interconnect
-        for (let y = 60; y < BASE_Y; y += 10) rect(g, W / 2 - 1, y, 2, 5, PAL.peri2);
-        for (const tm of teams) drawTower(g, tm);
-        fx.endWorld(g);
-        hudBar(g, 'ALL-REDUCE', fx.t);
-        text(g, 'same key together!', W - 12, 15, { size: 10, align: 'right', color: PAL.text });
-        if (flow.phase !== 'slow') fx.drawTimer(g, W / 2, 15, flow.phase === 'count' ? PLAY : flow.left);
-        for (const tm of teams) { drawPanel(g, tm); drawNextKey(g, tm); }
-        fx.drawOverlay(g);
-        drawFlow(g, W, H, flow, 'ALL-REDUCE', 'Press the SAME key as your partner within 0.25 s. Climb to the top!', {
-          sec: 1.5,
-          y: 208, lineH: 20,   // ends at 258, clear of the climbers' tags (top ~269)
-          lines: [
-            { s: 'Press the SAME key as your partner within 0.25 s', color: PAL.white },
-            { s: teams.map((tm) => 'TEAM ' + tm.label + ': ' + tm.members.map((m) => seatLabel(m.p)).join('+')).join('   vs   '), color: PAL.peri },
-          ],
-        });
-
-      },
-      dispose() { humanKeys.clear(); },
-    };
+    return {update(dt){flow.update(dt,step);return flow.done?flow.result:null;},draw,dispose(){intents.clear();}};
   },
 };

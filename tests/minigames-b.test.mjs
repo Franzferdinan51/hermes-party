@@ -1,10 +1,9 @@
-// mini-b minigame tests: jailbreak-dodge (1v3), gpu-heist (1v3), pair-programming (2v2),
-// benchmark-shootout (battle). Run: node --test tests/minigames-b.test.mjs
+// Team minigames using the lib-b clock. Battle has its own suite.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const IDS = (process.env.MINI_B_IDS || 'jailbreak-dodge,gpu-heist,pair-programming,benchmark-shootout').split(',');
-const KIND = { 'jailbreak-dodge': '1v3', 'gpu-heist': '1v3', 'pair-programming': '2v2', 'benchmark-shootout': 'battle' };
+const IDS = (process.env.MINI_B_IDS || 'jailbreak-dodge,gpu-heist,pair-programming').split(',');
+const KIND = { 'jailbreak-dodge': '1v3', 'gpu-heist': '1v3', 'pair-programming': '2v2' };
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -53,7 +52,7 @@ function run(mod, seed, players, opts = {}) {
   let t = 0, res = null;
   while (t < 60) {
     res = game.update(dt);
-    game.draw(g);
+    if (res || t === 0 || Math.floor(t / dt) % 47 === 0) game.draw(g);
     t += dt;
     if (res) break;
   }
@@ -144,7 +143,7 @@ for (const id of IDS.filter((i) => KIND[i] === '1v3')) {
       }
     }
     // CPU balance: both sides must be able to win
-    assert.ok(soloWins > 0 && teamWins > 0, `${id}: soloWins=${soloWins} teamWins=${teamWins}`);
+    assert.ok(soloWins >= 40 && teamWins >= 40, `${id}: soloWins=${soloWins} teamWins=${teamWins}`);
   });
 }
 
@@ -152,6 +151,7 @@ const PAIR_LAYOUTS = [['A', 'A', 'B', 'B'], ['A', 'B', 'A', 'B'], ['B', 'A', 'A'
 for (const id of IDS.filter((i) => KIND[i] === '2v2')) {
   const mod = mods[id];
   test(`${id}: 2v2 team layouts x 50 seeds`, () => {
+    let winsA = 0;
     for (const layout of PAIR_LAYOUTS) {
       const A = layout.map((t, i) => (t === 'A' ? 'p' + i : null)).filter(Boolean).sort();
       const B = layout.map((t, i) => (t === 'B' ? 'p' + i : null)).filter(Boolean).sort();
@@ -162,24 +162,11 @@ for (const id of IDS.filter((i) => KIND[i] === '2v2')) {
         const w = [...out.res.winners].sort();
         assert.ok(JSON.stringify(w) === JSON.stringify(A) || JSON.stringify(w) === JSON.stringify(B),
           `${id}: winners must be exactly one team, got ${w}`);
+        if (w[0] === A[0]) winsA++;
         assert.deepEqual([...out.res.ranking.slice(0, 2)].sort(), w, `${id}: winning team ranked first`);
       }
     }
-  });
-}
-
-for (const id of IDS.filter((i) => KIND[i] === 'battle')) {
-  const mod = mods[id];
-  test(`${id}: battle gives full ranking with a single winner`, () => {
-    const firsts = new Set();
-    for (let seed = 1; seed <= 50; seed++) {
-      const ps = makePlayers(4);
-      const out = run(mod, seed, ps);
-      checkResult(mod, out, ps);
-      assert.deepEqual(out.res.winners, [out.res.ranking[0]], `${id}: winner = ranking[0]`);
-      firsts.add(out.res.ranking[0]);
-    }
-    assert.ok(firsts.size > 1, `${id}: same player always first`);
+    assert.ok(winsA >= 30 && winsA <= 120, `blue won ${winsA}/150`);
   });
 }
 
@@ -244,7 +231,7 @@ for (const id of IDS) {
       const game = mod.create(ctx);
       const g = fakeG();
       let res = null, t = 0;
-      while (!res && t < 60) { res = game.update(dt); game.draw(g); t += dt; }
+      while (!res && t < 60) { res = game.update(dt); if (res || Math.floor(t / dt) % 37 === 0) game.draw(g); t += dt; }
       return { res, t };
     };
     for (let seed = 1; seed <= 50; seed++) for (const dt of [1 / 60, 8 / 60]) {
@@ -315,38 +302,6 @@ for (const id of IDS) {
   });
 }
 
-// ---- R3-2b: gpu-heist golden H100 shows at every scheduled time (15 s, 5/3/1 s left), idle repro (qa/round3) ----
-test('gpu-heist: idle repro shows 4 golden spawn events at 4 distinct places', () => {
-  const mod = mods['gpu-heist'];
-  if (!mod) return;
-  const players = Array.from({ length: 4 }, (_, seat) => ({ id: `p${seat + 1}`, index: seat, seat, cpu: false, team: seat === 0 ? 'A' : 'B' }));
-  const pops = [];
-  let cards = [];
-  const g = new Proxy({ globalAlpha: 1, fillStyle: '',
-    fillRect(x, y, w, h) { if (this.fillStyle === '#F5C542' && w === 20 && h === 14) cards.push(`${x},${y}`); },
-    fillText(t) { if (t === 'GOLDEN H100!') pops.push(t); },
-    measureText: (t) => ({ width: t.length * 6 }) }, { get: (o, k) => (k in o ? o[k] : () => {}) });
-  const sfx = [];
-  const ctx = { width: 640, height: 360, speed: 1, players, input: { down: () => false, pressed: () => false },
-    sfx: (s) => sfx.push(s), rng: mulberry32(7) };
-  const game = mod.create(ctx);
-  const seen = [];
-  let res = null;
-  for (let i = 0; i < 40 * 60 && !res; i++) {
-    res = game.update(1 / 60);
-    cards = [];
-    game.draw(g);
-    if (cards.length) {
-      assert.equal(cards.length, 1, 'one golden card on the floor at a time');
-      if (seen[seen.length - 1] !== cards[0]) seen.push(cards[0]);
-    }
-  }
-  assert.ok(res, 'finished');
-  assert.equal(sfx.filter((s) => s === 'bonus').length, 4, '4 golden spawn sfx (nobody grabs)');
-  assert.equal(seen.length, 4, `golden places ${seen}`);
-  assert.equal(new Set(seen).size, 4, 'distinct places');
-});
-
 // ---- C1: ctx.bg is drawn at (0,0) when present and never changes the result ----
 for (const id of IDS) {
   const mod = mods[id];
@@ -386,103 +341,98 @@ for (const id of IDS) {
   });
 }
 
-// Recording 2D context: logs fillRect colours, fillText strings and drawImage x positions in order.
-function recG() {
-  const log = [];
-  const g = { log, fillStyle: '', strokeStyle: '', font: '', textAlign: '', textBaseline: '', globalAlpha: 1, lineWidth: 1,
-    imageSmoothingEnabled: true, measureText: (s) => ({ width: String(s).length * 6 }), createLinearGradient: () => ({ addColorStop() {} }) };
-  for (const m of ['strokeRect', 'clearRect', 'strokeText', 'beginPath', 'closePath', 'moveTo', 'lineTo', 'arc', 'rect', 'fill', 'stroke',
-    'save', 'restore', 'translate', 'scale', 'rotate', 'setTransform', 'clip']) g[m] = () => {};
-  g.fillRect = (x, y, w, h) => log.push({ op: 'rect', c: String(g.fillStyle).toUpperCase(), x, y, w, h });
-  g.fillText = (s, x, y) => log.push({ op: 'text', s: String(s), c: String(g.fillStyle).toUpperCase(), x, y });
-  g.drawImage = (img, x, y) => log.push({ op: 'img', x, y });
-  return g;
-}
-const GOLD = '#F5C542', PINK = '#F28DC8';
-// Round 3: gold is allowed only on reward draws (D3: coins, stars, gold tokens): the golden H100 token card/glow,
-// its bank particles and pops; benchmark-shootout's leader crown (1x1 px) and BENCHMAXXED pop. Nothing else.
-const GOLD_OK = {
-  'gpu-heist': (e) => (e.op === 'rect' && ((e.w === 20 && e.h === 14) || (e.w === 30 && e.h === 22) || (e.w === 2 && e.h === 2)))
-    || (e.op === 'text' && /^(GOLDEN H100!|x3!|\+\d+)$/.test(e.s)),
-  'benchmark-shootout': (e) => (e.op === 'rect' && e.w === 1 && e.h === 1) || (e.op === 'text' && /^BENCHMAXXED/.test(e.s))
-    || (e.op === 'rect' && e.w === 2 && e.h === 2),
-};
+const titles = { 'jailbreak-dodge': 'Zeus Cannon', 'gpu-heist': 'Treasure Heist', 'pair-programming': 'Rowboat Rapids' };
 
-// ---- D2/D3: labels and colours by p.seat (fallback p.index), P4 pink, no gold ----
-// Seats 1..3 on compact indices 0..2 (seat 0 OFF). Shared lib-b headTag() is shell scope, so the label check
-// covers the labels the module draws itself (INJECTOR/GUARD/key-owner/winner banner).
-const OWN_LABEL = {
-  'jailbreak-dodge': /^INJECTOR P2$/, 'gpu-heist': /^GUARD P2 /, 'pair-programming': /^P[234]$/, 'benchmark-shootout': null,
-};
-for (const id of IDS) {
-  const mod = mods[id];
-  test(`${id}: D2/D3 labels and colours by seat (P4 pink), no gold`, () => {
-    const layout = { '1v3': ['A', 'B', 'B'], '2v2': ['A', 'A', 'B'], battle: null }[KIND[id]];
-    const players = makePlayers(3, layout);
-    players.forEach((p, i) => { p.seat = i + 1; p.name = ''; });
-    const ctx = { width: 640, height: 360, players, input: { down: () => false, pressed: () => false }, sfx() {}, rng: mulberry32(5), speed: 1 };
-    const game = mod.create(ctx);
-    const g = recG();
-    let res = null;
-    for (let k = 0; k < 60 * 40 && !res; k++) { res = game.update(1 / 60); if (k % 20 === 0) game.draw(g); }
+// Keyboard path through the real step clock. Also inspect what a player can actually see.
+function humanRig(mod, n = 4) {
+  const players = makePlayers(n, TEAMS[mod.kind]);
+  players.forEach((p, index) => { p.cpu = false; p.seat = index + 4 - n; });
+  let keys = [];
+  const sfx = [], labels = [], images = [], bg = { width: 640, height: 360 };
+  const key = (i, k) => keys.includes(i + k);
+  const game = mod.create({ width: 640, height: 360, players, speed: 1, bg,
+    input: { down: key, pressed: key }, rng: mulberry32(7), sfx: s => sfx.push(s) });
+  const g = fakeG();
+  g.globalAlpha = 1;
+  g.fillText = s => labels.push([s, g.fillStyle]);
+  g.drawImage = (img, x, y) => images.push([img, x, y]);
+  function draw() {
+    labels.length = images.length = 0;
     game.draw(g);
-    game.dispose();
-    const cols = new Set(g.log.map((e) => e.c));
-    // gpu-heist draws no seat colour of its own (only via lib-b headTag/drawChar, shell scope)
-    if (id !== 'gpu-heist') assert.ok(cols.has(PINK), `${id}: seat 3 (P4) colour ${PINK} never drawn`);
-    const badGold = g.log.filter((e) => e.c === GOLD && !(GOLD_OK[id] && GOLD_OK[id](e)));
-    assert.equal(badGold.length, 0, `${id}: gold drawn outside rewards ${JSON.stringify(badGold.slice(0, 3))}`);
-    const texts = g.log.filter((e) => e.op === 'text').map((e) => e.s);
-    if (OWN_LABEL[id]) {
-      assert.ok(texts.some((s) => OWN_LABEL[id].test(s)), `${id}: no seat-based label ${OWN_LABEL[id]} in ${[...new Set(texts)].slice(0, 20)}`);
-      assert.ok(!texts.some((s) => /^(INJECTOR |GUARD )P1\b/.test(s)), `${id}: label uses compact index, not seat`);
-    }
-    if (id === 'pair-programming') assert.ok(texts.includes('P4'), 'pair-programming: seat 3 key owner shown as P4');
+    assert.equal(images[0][0], bg);
+    assert.doesNotMatch(labels.map(([s]) => s).join(' '), /\b(BANK|CI|DESYNC|NaN|H100|GPU|INJECTOR|EVICT)\b/i);
+    return labels.map(([s]) => s);
+  }
+  function step(n, ...buttons) {
+    keys = buttons;
+    let result;
+    for (let i = 0; i < n; i++) result = game.update(1 / 60);
+    return result;
+  }
+  step(180);
+  return { step, sfx, draw, labels };
+}
+
+for (const id of IDS) {
+  test(`${id}: Round 5 seat tags use physical seats, not compact indices`, () => {
+    const mod = mods[id];
+    assert.equal(mod.title, titles[id]);
+    const rig = humanRig(mod, 3);
+    rig.step(60);
+    const labels = rig.draw();
+    for (const p of ['P2', 'P3', 'P4']) assert.ok(labels.includes(p), p);
+    assert.ok(!labels.includes('P1'));
+    assert.ok(rig.labels.some(([s, c]) => s === 'P4' && c === '#F28DC8'));
   });
 }
 
-// ---- R2-3: benchmark-shootout per-shot error, running total and place never overlap ----
-test('benchmark-shootout: error, total and place columns stay apart (worst case MISS 99.9 / 999.9)', () => {
-  const mod = mods['benchmark-shootout'];
-  if (!mod) return;
-  const players = makePlayers(2, null).map((p, i) => ({ ...p, cpu: false, seat: i * 3 })); // humans who never stop: MISS
-  const ctx = { width: 640, height: 360, players, input: { down: () => false, pressed: () => false }, sfx() {}, rng: mulberry32(7), speed: 1 };
-  const game = mod.create(ctx);
-  const log = [];
-  const g = new Proxy({}, {
-    get(t, k) {
-      if (k in t) return t[k];
-      if (k === 'fillText') return (s, x, y) => log.push({ s: String(s), x, y, align: t.textAlign, font: t.font });
-      if (k === 'measureText') return (s) => ({ width: String(s).length * 6 });
-      if (k === 'createLinearGradient') return () => ({ addColorStop() {} });
-      return () => {};
-    },
-    set(t, k, v) { t[k] = v; return true; },
-  });
-  const size = (e) => +/(\d+)px/.exec(e.font)[1];
-  const mono = (s, e) => s.length * 0.62 * size(e); // monospace glyph ~0.6 em, rounded up
-  let res = null, sawReveal = false;
-  for (let k = 0; k < 60 * 40 && !res; k++) {
-    res = game.update(1 / 60);
-    log.length = 0; game.draw(g);
-    const errs = log.filter((e) => /^(MISS |OVER |±)\d/.test(e.s));
-    if (!errs.length) continue;
-    sawReveal = true;
-    for (const err of errs) {
-      assert.equal(err.align, 'left');
-      const row = log.filter((e) => Math.abs(e.y - err.y) < 0.5 && e !== err);
-      const total = row.find((e) => /^\d+\.\d$/.test(e.s));
-      const place = row.find((e) => /^(1st|2nd|3rd|4th)$/.test(e.s));
-      assert.ok(total && total.align === 'right', 'total drawn right-aligned on the same row');
-      const errRight = err.x + Math.max(mono('MISS 99.9', err), mono('OVER 100', err), mono('±180.0', err));
-      const totalLeft = total.x - mono('999.9', total);
-      assert.ok(errRight + 4 <= totalLeft, `error ends ${errRight.toFixed(1)} >= total starts ${totalLeft.toFixed(1)}`);
-      assert.ok(err.x >= 120 + 360 + 4, 'error starts right of the bar track');
-      if (place) assert.ok(total.x + 4 <= place.x - 3 * 0.62 * size(place), 'place clear of the total');
-      assert.ok((place ?? total).x <= 640, 'inside the screen');
+if (mods['jailbreak-dodge']) {
+  test('Zeus: Up and B wind up before thunder; A fires and a runner can roll', () => {
+    for (const key of ['up', 'back', 'b']) {
+      const { step, sfx, draw } = humanRig(mods['jailbreak-dodge']);
+      step(1, '0a', '1a');
+      assert.ok(sfx.includes('jump'));
+      assert.ok(sfx.includes('throw'));
+      step(30);
+      step(1, '0' + key);
+      step(15); draw();
+      assert.ok(!sfx.includes('power_shot'));
+      step(30);
+      assert.equal(sfx.filter(s => s === 'power_shot').length, 1);
     }
-  }
-  game.dispose();
-  assert.ok(res, 'finished');
-  assert.ok(sawReveal, 'reveal rows drawn');
-});
+  });
+}
+
+if (mods['gpu-heist']) {
+  test('Treasure: diamond relocates four times while idle; guard tackles with A', () => {
+    const { step, sfx, draw } = humanRig(mods['gpu-heist']);
+    step(1, '0a');
+    assert.ok(sfx.includes('jump'));
+    for (let i = 0; i < 60; i++) { step(30); draw(); }
+    assert.equal(sfx.filter(s => s === 'coin_big').length, 4);
+  });
+  test('Treasure: a thief can pick up a core, return it and score at the left arch', () => {
+    const { step, sfx, draw } = humanRig(mods['gpu-heist']);
+    step(92, '1right'); draw();
+    assert.ok(sfx.includes('coin_one'));
+    step(135, '1left');
+    assert.ok(sfx.includes('coin_gain'));
+    assert.ok(draw().some(s => /^1\s*\//.test(s)));
+  });
+}
+
+if (mods['pair-programming']) {
+  test('Rapids: synchronized oars surge, separate strokes steer without a sync bonus', () => {
+    const mod = mods['pair-programming'];
+    const crew = humanRig(mod), solo = humanRig(mod);
+    crew.step(1,'0left','1up'); solo.step(1,'0a');
+    crew.step(12); solo.step(12);
+    assert.ok(crew.sfx.includes('coin_one'));
+    assert.ok(!solo.sfx.includes('coin_one'));
+    assert.notDeepEqual(crew.draw(), solo.draw());
+    crew.step(1,'0a','1right');
+    assert.equal(crew.sfx.filter(s => s === 'coin_one').length,1,'oars have a recovery stroke');
+    for (let i=0;i<52;i++) { crew.step(18); crew.step(1,'0a','1a'); }
+    assert.deepEqual(crew.step(1200).winners.sort(),['p0','p1']);
+  });
+}

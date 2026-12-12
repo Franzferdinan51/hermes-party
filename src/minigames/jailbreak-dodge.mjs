@@ -1,349 +1,256 @@
-// jailbreak-dodge (1v3): the solo "prompt injector" walks a temple ledge and fires injection payloads down;
-// the three dodge in the arena. Each dodger has 2 HP (hit = 1 s invulnerable blink, second hit = knocked out).
-// Team wins if at least one survives; solo wins by knocking out all three.
-// Round 3 retune (qa/fun/plan.md section 5): 1) escalating patterns (single 150 px/s -> 3-way spread 190 px/s at
-// 10 s -> zigzag/curving 230 px/s with a 0.3 s cooldown in the last 10 s), 2) 2 HP per dodger, 3) hold A 0.6 s for
-// a 3x-wide PROMPT INJECTION power shot (the solo shakes while charging), 12 px glyph shots with 3-frame trails,
-// arena height 194 -> 150 px. Juice kit: hit-stop, shake, flash, pops, particles, KO fly-off, LAST 5, finish card.
-import {
-  PAL, clamp, rng as mkRng, splitSolo, text, rect, panel, shadow, headTag, drawBackdrop, drawFloor,
-  drawColumn, names, makeJuice, makeJuiceFlow, drawJuiceFlow, drawBg, hasBg, veil, drawActor, JUICE,
-} from './lib-b/common.mjs';
+// A swivelling chariot above the arena. Angles are measured from straight down.
+import { clamp, splitSolo, drawBg, drawActor, makeJuice, makeJuiceFlow, drawJuiceFlow,
+  shadow, text, seatOf, tagColor } from './lib-b/common.mjs';
+import { gradient, halo, polygon, pill, wings } from '../ui/draw.mjs';
 
-// Seat identity (D2) and seat colours (D3): label and colour by the select-screen seat
-// (p.seat, falling back to p.index); P4 is pink, gold is kept for coins/stars/tokens only.
-const SEAT_COL = ['#8585F9', '#F26D6D', '#6DF2A4', '#F28DC8'];
-const seatOf = (p) => ((p && (p.seat ?? p.index)) || 0) % 4;
-const seatCol = (p) => SEAT_COL[seatOf(p)];
+const PLAY = 19, X = 320, Y = 88, HP = 4, ROLL = 0.24, WINDUP = 0.62;
+const TITLE = 'Zeus Cannon';
+const gold = '#FFCB47', hot = '#FF5534', light = '#FFF6BE';
 
-const PLAY = 29.8;            // 3 s count + 29.8 s play + 0.6 s slow-mo + 1.3 s card = 34.7 s <= durationSec (D5)
-const LEDGE_Y = 128;          // solo feet y
-const AR = { x0: 40, x1: 600, y0: 196, y1: 346 }; // dodger feet area, 150 px tall (was 194)
-// shot stages by play time: [speed px/s, cooldown s]
-const STAGE = [{ v: 150, cd: 0.4, name: '' }, { v: 190, cd: 0.4, name: 'SPREAD SHOT!' }, { v: 230, cd: 0.3, name: 'ZIGZAG!' }];
-const SPREAD = (25 * Math.PI) / 180;
-const CHARGE = 0.6, POWER_CD = 0.7;
-const SOLO_V = 150, RUN_V = 105;
-const HIT_R = 13, HP = 2, INV = 1.0;
-const SPR = 44;
+function badge(g, p, x, y) {
+  pill(g, x - 12, y - 7, 24, 14, { border: tagColor(p), gloss: false });
+  text(g, `P${seatOf(p) + 1}`, x, y, { color: tagColor(p), size: 10, shadow: false });
+}
+function disc(g, x, y, r, color) {
+  g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fillStyle = color; g.fill();
+}
+function line(g, x, y, u, v, color, width) {
+  g.beginPath(); g.moveTo(x, y); g.lineTo(u, v);
+  g.lineWidth = width; g.strokeStyle = color; g.stroke();
+}
+
+// Relax only the render positions of close neighbours, never the collision coordinates.
+function separate(actors, left, right) {
+  const order = actors.map(a => ({ a, x:a.x })).sort((a,b) => a.x-b.x);
+  for (let pass=0;pass<4;pass++) {
+    for (let i=0;i<order.length;i++) for (let j=i+1;j<order.length;j++) {
+      const lo=order[i], hi=order[j];
+      if (Math.abs(lo.a.y-hi.a.y) >= 63) continue;
+      const gap = 42-(hi.x-lo.x);
+      if (gap<=0) continue;
+      lo.x=clamp(lo.x-gap/2,left,right-42); hi.x=clamp(lo.x+42,left+42,right);
+    }
+  }
+  return new Map(order.map(({a,x})=>[a,x]));
+}
+
+function chariot(g, angle, t, recoil, charged) {
+  g.save(); g.translate(X, Y);
+  const brass = gradient(g, 0, -14, 0, 14, light, gold, '#B36822', '#6D2915');
+  wings(g, 0, -5, 37, 58, gold);
+  pill(g, -40, -9, 80, 21, { fill: brass, border: '#5E2E19', lineWidth: 2 });
+  for (const s of [-1, 1]) {
+    const x = s * 31;
+    disc(g, x, 4, 14, '#462337'); disc(g, x, 4, 12, brass); disc(g, x, 4, 9, '#8F4122');
+    for (let j = 0; j < 8; j++) {
+      const a = j * Math.PI / 4 + t * 0.7;
+      line(g, x, 4, x + Math.sin(a) * 10, 4 + Math.cos(a) * 10, gold, 2);
+    }
+    disc(g, x, 4, 5, light); disc(g, x, 4, 3, '#36DFFF');
+  }
+  g.rotate(-angle); g.translate(0, -recoil * 6);
+  const metal = gradient(g, -15, 0, 15, 0, '#924221', gold, light, gold, '#A0521E');
+  pill(g, -15, -6, 30, 44, { border: '#462337', fill: metal, lineWidth: 2 });
+  for (const y of [8, 24]) pill(g, -17, y, 34, 6, { border: '#723D22', fill: brass });
+  pill(g, -19, 27, 38, 18, { border: '#522332', fill: metal, lineWidth: 2 });
+  pill(g, -15, 31, 30, 11, { border: light, fill: '#441639', gloss: false });
+  polygon(g, [[-2,-5],[8,-5],[1,3],[6,3],[-6,16],[-2,6],[-8,6]], '#853B14');
+  halo(g, 0, 37, 27, charged ? '#FF2351' : '#FF9326', charged ? 1 : 0.6);
+  g.restore();
+}
+
+function flame(g, ball, t) {
+  g.save(); g.translate(ball.x, ball.y); g.rotate(-ball.angle);
+  halo(g, 0, -5, 31, '#FF5916', 0.96);
+  for (let i = 0; i < 3; i++) {
+    const k = 11 - 3 * i, c = [hot, '#FFAF17', '#FFF999'][i];
+    const tip = -37 + 6 * i + 5 * Math.cos(t * 32 + ball.x);
+    polygon(g, [[-k,0],[-k-1,tip*.65],[-4,tip*.43],[1,tip],[5,tip*.46],[k,tip*.72],[k,1]], c);
+    disc(g, 0, 0, k, c);
+  }
+  disc(g, -2, -2, 3, '#FFFFFF'); g.restore();
+}
+
+function beam(g, ray, t) {
+  g.save(); g.translate(X, Y); g.rotate(-ray.angle);
+  const warning = ray.delay > 0;
+  if (warning) {
+    const blink = Math.sin(t * 37) > 0;
+    line(g, 0, 35, 0, 440, blink ? '#FF123974' : '#FF193D42', 39);
+    for (const s of [-1, 1]) line(g, 19*s, 35, 19*s, 440, '#FF384B', 2);
+    for (let y = 56 + t * 160 % 34; y < 440; y += 34) {
+      polygon(g, [[-10,y],[0,y+6],[10,y],[0,y+13]], blink ? '#FFF1E8' : '#FF7E67');
+    }
+  } else {
+    for (const [w, c] of [[53,'#5B84FF69'],[34,'#42CDFF'],[19,'#FFEC47'],[12,'#FFFFFF']]) line(g, 0, 38, 0, 440, c, w);
+    for (const side of [-1,1]) {
+      let x = 0;
+      for (let y = 41; y < 440; y += 15) {
+        const d = side * (15 + 14 * Math.sin(y * 0.61 + Math.floor(t * 24)));
+        line(g, x, y, d, y + 15, light, 3); x = d;
+      }
+    }
+  }
+  g.restore();
+}
 
 export default {
-  id: 'jailbreak-dodge',
-  title: 'Jailbreak Dodge',
-  kind: '1v3',
-  rules: 'Solo injector fires jailbreak prompts from the ledge; hold A for a wide power shot. The three dodge: 2 hits and you are out. Shots speed up and zigzag. If one survives 30 s, the team wins.',
-  controls: 'Solo: left/right move, A fire (hold = power shot). Team: arrows move.',
-  durationSec: 35,
+  id: 'jailbreak-dodge', kind: '1v3', title: TITLE, durationSec: PLAY + 5.2,
+  rules: 'Zeus must knock out every runner. Dodge the fireballs, get out of the red beam and roll through the expanding rings. One survivor wins for the team!',
+  controls: 'Zeus: ← → aim, A fire, B or ↑ thunder. Runners: move, A roll.',
   create(ctx) {
-    const W = ctx.width || 640, H = ctx.height || 360;
-    const fx = makeJuice(ctx);           // the kit's one ctx.rng() call comes first
-    const R = mkRng(ctx);
-    const flow = makeJuiceFlow(ctx, fx, PLAY);
+    const fx = makeJuice(ctx), flow = makeJuiceFlow(ctx, fx, PLAY);
     const { solo, team } = splitSolo(ctx.players);
-    let clock = 0, outOrder = 0, result = null, stage = 0, tempo = 1, anim = 0;
+    const runners = team.map((p, i) => ({ p, x: 320 + (i - (team.length - 1)/2) * 165, y: 272,
+      hp: HP, safe: 0, roll: 0, rest: 0, dx: i % 2 ? 1 : -1, dy: 0, think: 0, moving: false }));
+    let balls = [], ray = null, angle = 0, target = 0, fire = 0, charge = 0, aim = 0;
+    let nextWave = 3.3, wave = null, nextBeam = 2.1, volley = 0, special = false;
+    const bearing = r => Math.atan2(r.x - X, r.y - Y);
+    const range = r => Math.hypot(r.x - X, r.y - Y);
 
-    const S = { p: solo, x: W / 2, cd: 0.6, moving: false, flip: false, charge: 0, wasA: false, fired: 0,
-      ai: { wait: R.react(), tx: W / 2, fireDelay: 0, power: false } };
-    const D = team.map((p, i) => ({
-      p, x: AR.x0 + ((i + 1) * (AR.x1 - AR.x0)) / (team.length + 1), y: AR.y1 - 30 - (i % 2) * 60,
-      hp: HP, inv: 0, out: false, outAt: 0, outRank: 0, moving: false, flip: false, lastVx: 0,
-      ai: { wait: R.react(), dx: 0, dy: 0, wx: 0, wy: 0, seen: 0 },
-    }));
-    const shots = [];
-    const alive = () => D.filter((d) => !d.out);
-    S.vx = S.x; for (const d of D) { d.vx = d.x; d.vy = d.y; }
-    // view = what draw shows; it holds still while the kit's hit-stop is active (draw-only freeze)
-    const snap = () => {
-      if (fx.hitStopActive) return;
-      S.vx = S.x; for (const d of D) { d.vx = d.x; d.vy = d.y; }
-      for (const s of shots) { s.tr.unshift([s.x, s.y]); s.tr.length = Math.min(s.tr.length, 3); s.vxx = s.x; s.vyy = s.y; }
-    };
-
-    function fire(power) {
-      const st = STAGE[stage];
-      const v = st.v * tempo;
-      const mk = (a, kind) => shots.push({ x: S.x, x0: S.x, y: LEDGE_Y + 6, vx: Math.sin(a) * v, vy: Math.cos(a) * v,
-        life: 0, glyph: R.int(0, 3), kind, power: !!power, curve: kind === 'curve' ? R.pick([-1, 1]) * 140 : 0, tr: [] });
-      if (power) mk(0, 'power');
-      else if (stage === 0) mk(0, 'single');
-      else if (stage === 1) { mk(-SPREAD, 'spread'); mk(0, 'spread'); mk(SPREAD, 'spread'); }
-      else mk(0, S.fired % 2 ? 'curve' : 'zig');
-      for (const s of shots) if (s.vxx === undefined) { s.vxx = s.x; s.vyy = s.y; }
-      S.fired++;
-      S.cd = (power ? POWER_CD : st.cd) / tempo;
-      fx.sfx(power ? 'power_shot' : 'throw', solo.id);
-      if (power) { fx.shake(JUICE.SHAKE.big); fx.pop(solo.id, 'PROMPT INJECTION!', clamp(S.x, 100, W - 100), LEDGE_Y - 58, PAL.red, 14); }
-      fx.squash(solo.id, 'jump');
+    function pilot(dt, alive) {
+      const key = flow.human(solo), t = flow.sinceGo;
+      fire -= dt; charge -= dt; aim -= dt;
+      if (key) target = clamp(target + (Number(key.right) - Number(key.left)) * dt * 2.3, -1.21, 1.21);
+      else if (aim <= 0 && alive.length) {
+        const r = alive[Math.floor(ctx.rng() * alive.length)];
+        aim = 0.36 + ctx.rng() * 0.38;
+        target = bearing(r) + (ctx.rng() - 0.5) * 0.22;
+      }
+      if (!ray) angle += clamp(target - angle, -dt*4, dt*4);
+      if (ray) {
+        const prev = ray.delay;
+        ray.delay -= dt;
+        if (prev > 0 && ray.delay <= 0) { fx.sfx('power_shot'); fx.shake(0.27); }
+        if (ray.delay < -0.29) ray = null;
+      } else if (charge <= 0 && (key ? special || key.pUp || key.up : t >= nextBeam)) {
+        ray = { angle, delay: WINDUP }; charge = 3.3; nextBeam = t + 3.5 + ctx.rng();
+        fx.sfx('tick');
+      } else if (fire <= 0 && (!key || key.a || key.pA)) {
+        fire = 0.6 / flow.tempo; volley++;
+        const speed = (204 + 2*t) * flow.tempo;
+        for (const spread of (volley % 3 === 0 ? [-0.31,0,0.31] : [0])) {
+          const a = angle + spread, sx = Math.sin(a), sy = Math.cos(a);
+          balls.push({ angle: a, x: X + sx*38, y: Y + sy*38, vx: sx*speed, vy: sy*speed });
+        }
+        fx.burst(X + Math.sin(angle)*36, Y + Math.cos(angle)*36, gold, 6); fx.sfx('throw');
+      }
+      special = false;
+      if (t >= nextWave) { wave = { r: 24 }; nextWave += 4.2 / flow.tempo; fx.sfx('hit'); }
+      if (wave) { wave.r += dt*151*flow.tempo; if (wave.r > 415) wave = null; }
+      for (const b of balls) { b.x += b.vx*dt; b.y += b.vy*dt; }
+      balls = balls.filter(b => !b.spent && b.y < 384 && b.x > -25 && b.x < 665);
     }
 
-    function soloStep(dt) {
-      let mv = 0, wantFire = false, holdA = false;
-      if (!solo.cpu) {
-        const c = flow.human(solo);
-        mv = (c.right ? 1 : 0) - (c.left ? 1 : 0);
-        holdA = c.a || c.pA;
-        // tap A = shot on release; hold A 0.6 s = power shot (fires by itself at full charge)
-        if (!holdA && S.wasA && S.charge > 0) wantFire = true;
-        S.wasA = holdA;
-      } else {
-        const ai = S.ai;
-        ai.wait -= dt;
-        if (ai.wait <= 0) {
-          ai.wait = R.react();
-          const tg = alive();
-          if (tg.length) {
-            let best = tg[0];
-            for (const d of tg) if (Math.abs(d.x - S.x) < Math.abs(best.x - S.x)) best = d;
-            const tFly = (best.y - 20 - LEDGE_Y) / (STAGE[stage].v * tempo);
-            const lead = best.lastVx ? best.lastVx * tFly * R.range(0.3, 1.0) : 0;
-            const err = R.chance(0.4) ? R.range(-60, 60) : R.range(-20, 20);
-            ai.tx = clamp(best.x + lead + err, AR.x0, AR.x1);
-            // power shot when two dodgers stand close in x, or now and then from 10 s on
-            const pack = tg.filter((d) => Math.abs(d.x - best.x) < 45).length >= 2;
-            if (S.charge <= 0 && S.cd <= 0) ai.power = pack ? R.chance(0.35) : stage > 0 && R.chance(0.08);
+    function move(r, dt) {
+      const key = flow.human(r.p);
+      r.safe -= dt; r.rest -= dt; r.roll -= dt; r.think -= dt;
+      if (r.roll <= 0 && (key || r.think <= 0)) {
+        let dx, dy, roll;
+        if (key) {
+          dx = Number(key.right) - Number(key.left); dy = Number(key.down) - Number(key.up);
+          roll = key.pA && (dx || dy || !(key.left || key.right || key.up || key.down));
+        } else {
+          r.think = 0.1 + ctx.rng()*0.17;
+          const danger = balls.some(b => Math.hypot(b.x + b.vx*.15 - r.x, b.y + b.vy*.15 - r.y) < 34);
+          const flash = ray && ray.delay < 0.3 && Math.abs(ray.angle - bearing(r)) < 0.23;
+          const ring = wave && Math.abs(wave.r + 17 - range(r)) < 22;
+          dx = r.x < 82 ? 1 : r.x > 558 ? -1 : ctx.rng() < 0.16 ? -r.dx : r.dx;
+          dy = r.y > 296 ? -0.7 : r.y < 206 ? 0.7 : ctx.rng() - 0.5;
+          if (flash) dx = bearing(r) > ray.angle ? 1 : -1;
+          if (ring) { dx = (X - r.x)/range(r); dy = (Y - r.y)/range(r); }
+          roll = (flash || ring || danger) && ctx.rng() < 0.69;
+        }
+        const m = Math.hypot(dx, dy);
+        if (m) { r.dx = dx/m; r.dy = dy/m; }
+        r.moving = !!m;
+        if (roll && r.rest <= 0) { r.roll = ROLL; r.rest = 0.88; fx.sfx('jump', r.p.id); }
+      }
+      const v = r.roll > 0 ? 345 : r.moving ? 121 : 0;
+      r.x = clamp(r.x + dt*v*r.dx, 34, 606); r.y = clamp(r.y + dt*v*r.dy, 180, 324);
+      if (r.roll > 0 || r.safe > 0) return;
+      const ball = balls.find(b => !b.spent && Math.hypot(b.x - r.x, b.y - r.y) < 22);
+      const thunder = ray && ray.delay <= 0 && Math.abs(Math.sin(ray.angle - bearing(r))) * range(r) < 27;
+      if (ball || thunder || (wave && Math.abs(range(r) - wave.r) < 13)) {
+        if (ball) ball.spent = true;
+        r.hp--; r.safe = 1.05; r.lastHit = flow.sinceGo;
+        fx.burst(r.x, r.y, [gold,hot,light], r.hp ? 9 : 19); fx.sfx('hit', r.p.id);
+        fx.squash(r.p.id,'land'); fx.hitStop(r.hp ? 55 : 85);
+        if (!r.hp) fx.reaction(r.p.id, 'ko');
+      }
+    }
+    function step(dt) {
+      const alive = runners.filter(r => r.hp);
+      pilot(dt, alive);
+      for (const r of alive) move(r, dt);
+      const swept = runners.every(r => !r.hp);
+      if (flow.timeUp() || swept) {
+        const ids = [...runners].sort((a,b) => b.hp - a.hp || (b.lastHit || 0) - (a.lastHit || 0)).map(r => r.p.id);
+        flow.finish({ winners: swept ? [solo.id] : ids, ranking: swept ? [solo.id, ...ids] : [...ids, solo.id] },
+          swept ? 'Zeus cleared the arena!' : 'The runners held out!');
+      }
+    }
+
+    function draw(g) {
+      const t = Math.max(0, flow.sinceGo);
+      drawBg(g, ctx, 640, 360, () => disc(g, 320, 180, 390, '#342146'));
+      if (!flow.carding) {
+        fx.beginWorld(g);
+        if (wave) for (const [dr, w, c] of [[0,14,'#CA74FF71'],[0,6,'#F57DFF'],[1,2,'#FFFFFF'],[-9,1,'#FFB7F1']]) {
+          g.beginPath(); g.arc(X, Y, wave.r + dr, 0, Math.PI*2); g.lineWidth = w; g.strokeStyle = c; g.stroke();
+        }
+        if (ray) beam(g, ray, t);
+        else for (let d = 56; d < 335; d += 18) {
+          disc(g, X + Math.sin(angle)*d, Y + Math.cos(angle)*d, 1.6, '#FFE4A08A');
+        }
+        for (const b of balls) flame(g, b, t);
+        drawActor(g, fx, solo, X, Y - 10, { h: 42, flip: angle < 0 });
+        badge(g, solo, X, 23);
+        chariot(g, angle, t, Math.max(0, (fire - 0.46)*6), !!ray);
+        const active = runners.filter(r => r.hp);
+        const layout = separate(active,34,606);
+        for (const r of [...runners].sort((a,b) => a.y - b.y)) {
+          if (!r.hp) { drawActor(g, fx, r.p, r.x, r.y+20, { h: 42 }); continue; }
+          const x = layout.get(r), y = r.y-27;
+          shadow(g, x, r.y + 20, 27);
+          if (r.roll > 0) {
+            for (let i = 1; i <= 4; i++) disc(g, x-r.dx*i*9, r.y+14-r.dy*i*9, 8-i, '#FFFAEB9D');
           }
+          g.save(); g.translate(x, r.y);
+          if (r.roll > 0) g.rotate((1 - r.roll/ROLL)*Math.PI*2 * Math.sign(r.dx || 1));
+          drawActor(g, fx, r.p, 0, 20, { h: 42, flip: r.dx < 0, moving: r.moving, t,
+            alpha: r.safe > 0 ? 0.73 + 0.22*Math.sin(t*35) : 1 });
+          g.restore();
+          badge(g,r.p,x,y-5);
+          if (r.rest <= 0) disc(g, x+9, y-10, 2.5, '#7CFFCD');
         }
-        const dx = ai.tx - S.x;
-        mv = Math.abs(dx) > 4 ? Math.sign(dx) : 0;
-        if (ai.power) holdA = S.cd <= 0;
-        else if (Math.abs(dx) < 14 && S.cd <= 0) {
-          ai.fireDelay += dt;
-          if (ai.fireDelay > 0.22) { wantFire = true; ai.fireDelay = 0; }
-        }
-      }
-      if (holdA && S.cd <= 0) {
-        S.charge += dt;
-        if (S.charge >= CHARGE) { fire(true); S.charge = 0; S.ai.power = false; S.wasA = !solo.cpu; }
-      } else if (wantFire && S.cd <= 0) { fire(false); S.charge = 0; } else if (!holdA) S.charge = 0;
-      const v = SOLO_V * (S.charge > 0 ? 0.5 : 1);
-      S.x = clamp(S.x + mv * v * dt, AR.x0, AR.x1);
-      S.moving = mv !== 0; if (mv) S.flip = mv < 0;
-      S.cd -= dt;
-    }
-
-    function threat(d) {
-      let best = null, bt = 1e9;
-      for (const s of shots) {
-        const cy = d.y - 20;
-        if (s.y > cy + 6) continue;
-        const t = (cy - s.y) / s.vy;
-        if (t > 1.1) continue;
-        const px = s.x + s.vx * t, w = s.power ? 52 : 26;
-        if (Math.abs(px - d.x) < w && t < bt) { bt = t; best = { x: px }; }
-      }
-      return best;
-    }
-
-    function dodgerStep(d, dt) {
-      if (d.out) return;
-      d.inv = Math.max(0, d.inv - dt);
-      let mx = 0, my = 0;
-      if (!d.p.cpu) {
-        const c = flow.human(d.p);
-        mx = (c.right ? 1 : 0) - (c.left ? 1 : 0);
-        my = (c.down ? 1 : 0) - (c.up ? 1 : 0);
-      } else {
-        const ai = d.ai;
-        ai.wait -= dt;
-        if (ai.wait > 0.12 && ai.seen !== shots.length && shots.length) ai.wait = 0.12; // a new shot: look again soon
-        ai.seen = shots.length;
-        if (ai.wait <= 0) {
-          ai.wait = R.react();
-          const th = threat(d);
-          if (th && !R.chance(0.06)) {
-            let dir = d.x >= th.x ? 1 : -1;
-            if (d.x < AR.x0 + 30) dir = 1; else if (d.x > AR.x1 - 30) dir = -1;
-            ai.dx = dir; ai.dy = R.chance(0.4) ? 1 : 0; ai.wait = Math.min(ai.wait, 0.12);
-          } else {
-            if (R.chance(0.35)) {
-              ai.wx = clamp(d.x + R.range(-120, 120), AR.x0 + 10, AR.x1 - 10);
-              ai.wy = R.range(AR.y0 + 50, AR.y1 - 4);
+        fx.endWorld(g); fx.drawOverlay(g);
+        if (flow.phase !== 'slow') {
+          fx.drawTimer(g, 72, 20, flow.clockLeft);
+          pill(g, 133, 10, 105, 20, { border: charge <= 0 ? gold : '#AB9BC8' });
+          text(g, charge <= 0 ? '⚡  B / ↑' : `⚡  ${Math.ceil(charge)}`, 185, 20, { color: light });
+          runners.forEach((r,i) => {
+            const x = 387 + 87*i;
+            badge(g, r.p, x, 20);
+            for (let k = 0; k < HP; k++) {
+              const u = x + 20 + k*13, c = k < r.hp ? '#FF4565' : '#605579';
+              disc(g,u-2.6,18,3.5,c); disc(g,u+2.6,18,3.5,c);
+              polygon(g, [[u-5.7,20],[u+5.7,20],[u,26]],c); disc(g,u-3,17,1,'#FFDFDA');
             }
-            if (Math.abs(S.x - d.x) < 50) ai.wx = clamp(d.x + (d.x > S.x ? 90 : -90), AR.x0, AR.x1);
-            const dx = (ai.wx || d.x) - d.x, dy = (ai.wy || d.y) - d.y;
-            ai.dx = Math.abs(dx) > 8 ? Math.sign(dx) : 0;
-            ai.dy = Math.abs(dy) > 8 ? Math.sign(dy) : 0;
-          }
+          });
         }
-        mx = ai.dx; my = ai.dy;
       }
-      const n = mx && my ? Math.SQRT1_2 : 1;
-      const ox = d.x;
-      d.x = clamp(d.x + mx * RUN_V * n * dt, AR.x0, AR.x1);
-      d.y = clamp(d.y + my * RUN_V * n * dt, AR.y0, AR.y1);
-      d.lastVx = dt > 0 ? (d.x - ox) / dt : 0;
-      d.moving = !!(mx || my); if (mx) d.flip = mx < 0;
+      drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,'← → aim   •   A fire   •   B thunder   /   A roll',
+        [{ s: 'Zeus: aim and fire!     Runners: roll through the rings!' }],
+        { x:115, y:320, w:410, numY:flow.playing ? 74 : 183, numX:flow.playing ? 171 : 320, numSize:38 });
     }
-
-    function hit(d) {
-      const cx = d.x, cy = d.y - 22;
-      d.hp--;
-      fx.burst(cx, cy, seatCol(d.p));
-      if (d.hp > 0) {
-        d.inv = INV;
-        fx.flash(d.p.id); fx.hitStop(JUICE.HITSTOP_MS.hit); fx.shake(JUICE.SHAKE.hit);
-        fx.pop(d.p.id, 'OUCH! 1 HP', cx, cy - 36, PAL.red, 14); fx.sfx('hit', d.p.id);
-        return;
-      }
-      d.out = true; d.outAt = clock; d.outRank = ++outOrder;
-      fx.reaction(d.p.id, 'ko'); fx.hitStop(JUICE.HITSTOP_MS.ko); fx.shake(JUICE.SHAKE.ko);
-      fx.burst(cx, cy, JUICE.PART.koColor, JUICE.PART.ko);
-      fx.pop(d.p.id, 'JAILBROKEN!', cx, cy - 36, PAL.red, 18); fx.sfx('hit', d.p.id);
-    }
-
-    function shotsStep(dt) {
-      for (let i = shots.length - 1; i >= 0; i--) {
-        const s = shots[i];
-        s.life += dt;
-        if (s.kind === 'zig') { s.y += s.vy * dt; s.x = s.x0 + 40 * Math.sin(s.life * 7); }
-        else { s.vx += s.curve * dt; s.x += s.vx * dt; s.y += s.vy * dt; }
-        const hw = s.power ? HIT_R * 3 : HIT_R;
-        let gone = s.y > H + 10 || s.x < -20 || s.x > W + 20;
-        for (const d of D) {
-          if (d.out || d.inv > 0 || gone) continue;
-          if (Math.abs(s.x - d.x) < hw && Math.abs(s.y - (d.y - 20)) < HIT_R + 8) { hit(d); if (!s.power) gone = true; }
-        }
-        if (gone) shots.splice(i, 1);
-      }
-    }
-
-    function decide() {
-      const surv = alive();
-      const teamWin = surv.length > 0;
-      const teamOrder = D.slice().sort((a, b) => {
-        if (a.out !== b.out) return a.out ? 1 : -1;
-        if (a.out && b.out && a.outRank !== b.outRank) return b.outRank - a.outRank;
-        if (!a.out && a.hp !== b.hp) return b.hp - a.hp;
-        return a.p.index - b.p.index;
-      }).map((d) => d.p.id);
-      if (teamWin) {
-        result = { ranking: [...teamOrder, solo.id], winners: team.map((p) => p.id) };
-        flow.finish(result, names(team) + ' survive!');
-      } else {
-        result = { ranking: [solo.id, ...teamOrder], winners: [solo.id] };
-        flow.finish(result, (solo.name || 'Solo') + ' jailbroke them all!');
-      }
-    }
-
-    // ---------- drawing (reads state only) ----------
-    function heart(g, x, y, full) {
-      const c = full ? PAL.red : '#4A2A3E';
-      rect(g, x - 1, y - 1, 9, 7, PAL.deep);
-      rect(g, x, y, 3, 2, c); rect(g, x + 4, y, 3, 2, c); rect(g, x, y + 2, 7, 2, c); rect(g, x + 1, y + 4, 5, 1, c); rect(g, x + 3, y + 5, 1, 1, c);
-    }
-
-    function drawStage(g) {
-      const bg = hasBg(ctx);
-      if (!bg) {
-        rect(g, 0, 70, W, 6, PAL.marbleD);
-        for (let x = 20; x < W; x += 80) drawColumn(g, x, 76, 50);
-        drawFloor(g, 16, AR.y0 - 40, W - 32, H - (AR.y0 - 40), 32);
-      }
-      // ledge: translucent marble strip with a dark outline (C2)
-      veil(g, 16, LEDGE_Y, W - 32, 9, PAL.marble, bg ? 0.7 : 1);
-      // arena: 2 px dark outline + periwinkle rim, no slab, so the floor art shows through
-      const ax = AR.x0 - 24, ay = AR.y0 - 44, aw = AR.x1 - AR.x0 + 48, ah = H - 6 - ay;
-      g.save(); g.globalAlpha = 0.85;
-      rect(g, ax - 2, ay - 2, aw + 4, 2, PAL.deep); rect(g, ax - 2, ay, 2, ah, PAL.deep); rect(g, ax + aw, ay, 2, ah, PAL.deep);
-      rect(g, ax, ay, aw, 2, PAL.peri); rect(g, ax, ay + 2, 2, ah - 2, PAL.peri); rect(g, ax + aw - 2, ay + 2, 2, ah - 2, PAL.peri);
-      g.restore();
-      text(g, 'NO JAILBREAKS BEYOND THIS LINE', W / 2, ay + 10, { size: 9, color: PAL.white });
-    }
-
-    function drawShots(g) {
-      const glyphs = ['{}', '<|', '!!', '$$'];
-      for (const s of shots) {
-        const w = s.power ? 36 : 12;
-        s.tr.forEach(([tx, ty], k) => {
-          if (k === 0) return;
-          g.save(); g.globalAlpha = 0.5 - k * 0.15; rect(g, tx - w / 2 + 2, ty - 4, w - 4, 8, PAL.red); g.restore();
-        });
-        const x = s.vxx, y = s.vyy;
-        rect(g, x - w / 2 - 2, y - 8, w + 4, 16, PAL.deep);
-        rect(g, x - w / 2, y - 6, w, 12, PAL.red);
-        rect(g, x - w / 2 + 2, y - 4, w - 4, 8, '#8A1F3A');
-        text(g, s.power ? 'INJECT' : glyphs[s.glyph], x, y, { size: s.power ? 8 : 7, color: PAL.white, shadow: false });
-      }
-    }
-
-    function drawWorld(g) {
-      drawStage(g);
-      // solo (shakes while charging the power shot)
-      const ch = S.charge > 0 ? Math.round(Math.sin(fx.t * 70) * 2) : 0;
-      shadow(g, S.vx + ch, LEDGE_Y);
-      drawActor(g, fx, solo, S.vx + ch, LEDGE_Y, { moving: S.moving, t: anim, flip: S.flip, air: S.cd > 0.25, h: SPR });
-      headTag(g, solo, S.vx, LEDGE_Y - SPR - 4, ' SOLO');
-      if (S.charge > 0) {
-        const u = Math.min(1, S.charge / CHARGE);
-        rect(g, S.vx - 20, LEDGE_Y + 12, 40, 5, PAL.deep); rect(g, S.vx - 19, LEDGE_Y + 13, 38 * u, 3, u >= 1 ? PAL.white : PAL.red);
-      }
-      // dodgers sorted by y
-      for (const d of D.slice().sort((a, b) => a.vy - b.vy)) {
-        if (d.out) {
-          drawActor(g, fx, d.p, d.vx, d.vy, { h: SPR });
-          if (clock - d.outAt > 0.7) text(g, 'OUT', d.vx, d.vy - 8, { size: 10, color: PAL.red });
-          continue;
-        }
-        shadow(g, d.vx, d.vy);
-        drawActor(g, fx, d.p, d.vx, d.vy, { moving: d.moving, t: anim, flip: d.flip, h: SPR });
-        if (d.inv > 0) { // sweat drop while invulnerable
-          const k = Math.floor(fx.t * 8) % 4;
-          rect(g, d.vx + 14, d.vy - SPR + 4 + k, 2, 3, '#9FD8FF');
-        }
-        headTag(g, d.p, d.vx, d.vy - SPR - 4);
-        for (let k = 0; k < HP; k++) heart(g, d.vx - 9 + k * 10, d.vy - SPR - 26, k < d.hp);
-      }
-      drawShots(g);
-    }
-
-    function drawHud(g) {
-      const surv = alive().length;
-      panel(g, 8, 4, 170, 22, PAL.deep, PAL.peri);
-      text(g, 'SURVIVORS ' + surv + '/' + D.length, 93, 15, { size: 11, color: PAL.white });
-      panel(g, W - 178, 4, 170, 22, PAL.deep, PAL.red);
-      text(g, 'INJECTOR P' + (seatOf(solo) + 1), W - 93, 15, { size: 11, color: PAL.white });
-      if (flow.phase !== 'slow') fx.drawTimer(g, W / 2, 15, flow.clockLeft);
-      if (flow.playing && stage > 0) text(g, STAGE[stage].name.replace('!', ''), W / 2, 36, { size: 9, color: PAL.red });
-    }
-
     return {
       update(dt) {
-        if (!(dt > 0)) dt = 0;
-        // sim in fixed STEP ticks on the sim clock (frozen by hit-stop, paid back after); time limit on the raw clock
-        anim += flow.update(dt, (h) => {
-          if (result) return;
-          tempo = flow.tempo;                 // a rule: x1.25 shot speed and fire rate in the last 5 s
-          clock += h;
-          const ns = flow.sinceGo < 10 ? 0 : flow.left > 10 ? 1 : 2;
-          if (ns !== stage) { stage = ns; fx.pop(solo.id, STAGE[ns].name, clamp(S.x, 100, W - 100), LEDGE_Y - 58, PAL.red, 14); fx.sfx('tick', 'stage'); }
-          soloStep(h);
-          for (const d of D) dodgerStep(d, h);
-          shotsStep(h);
-          if (!alive().length || flow.timeUp()) decide();
-        });
-        snap();
-        return flow.done ? result : null;
+        // The shell maps B to back; the common five-button latch handles ↑.
+        if (!solo.cpu && flow.playing) special ||= ctx.input.pressed(solo.index, 'back') || ctx.input.pressed(solo.index, 'b');
+        flow.update(dt, step); return flow.done ? flow.result : null;
       },
-      draw(g) {
-        g.imageSmoothingEnabled = false;
-        drawBg(g, ctx, W, H, () => drawBackdrop(g, W, H));
-        if (flow.carding) {
-          drawJuiceFlow(g, W, H, flow, fx, ctx.players, 'JAILBREAK DODGE');
-          return;
-        }
-        fx.beginWorld(g);
-        drawWorld(g);
-        fx.endWorld(g);
-        drawHud(g);
-        fx.drawOverlay(g);
-        drawJuiceFlow(g, W, H, flow, fx, ctx.players, 'JAILBREAK DODGE', 'Solo: move + A fire (hold A = power shot)  |  Team: dodge, 2 hits = out', [
-          { s: 'INJECTOR P' + (seatOf(solo) + 1) + ': move + A to fire, HOLD A = power shot', color: PAL.red },
-          { s: 'DODGERS: 2 hits = out. One survivor = team wins', color: PAL.green },
-        ], // R3-3: slim strip over the empty band between the ledge (feet 128) and the dodgers' hearts (>= 185);
-        // title and count above the solo's tag, so no character or name tag is covered
-        { titleY: 46, numX: W / 2 + 150, numY: 48, numSize: 36, x: W / 2 - 250, y: 138, w: 500, lineH: 16, size: 12 });
-      },
-      dispose() { shots.length = 0; },
+      draw, dispose() { balls.length = 0; },
     };
   },
 };
