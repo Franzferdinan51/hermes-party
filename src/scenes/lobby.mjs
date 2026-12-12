@@ -1,0 +1,256 @@
+import {C, FONT, SEAT, button, card, drawRays, drawSparkles, gradient, halo, pill, polygon, text, wings} from '../ui/draw.mjs'
+import {rngFrom} from '../ui/util.mjs'
+
+const HOLD = 1.5
+const MODES = ['open', 'cpu', 'off']
+const center = seat => 92 + 152 * seat
+const action = [399, 289, 215, 40], edit = [166, 292, 139, 34], exit = [26, 292, 116, 34], copy = [511, 42, 87, 31]
+const contains = (p, [x, y, w, h]) => p.x >= x && p.x < x + w && p.y >= y && p.y < y + h
+
+export class LobbyScene {
+  name = 'lobby'
+  constructor(app, origin = globalThis.location?.origin) {
+    this.app = app
+    this.net = app.net
+    this.origin = this.url = origin
+    this.room = app.net.room
+    this.stage = 'lobby'
+    this.t = 0
+    this.focus = 'action'
+  }
+
+  enter() {
+    this.app.hp.stage = 'lobby'
+    this.app.audio.bgm('select')
+    this.off = [
+      this.net.on('room_state', ({room}) => { this.room = room }),
+      this.net.on('match_loading', () => this.load()),
+      this.net.on('enter_pick', () => { this.pick = true; this.advance() }),
+      this.net.on('error', ({code}) => { this.starting = false; this.note(code.replaceAll('_', ' ')) }),
+    ]
+    // 방 승계 직후나 화면 전환 도중 수신한 상태도 놓치지 않는다.
+    this.room = this.net.room ?? this.room
+    if (this.room.phase !== 'lobby') {
+      this.pick = this.room.phase === 'pick'
+      this.load()
+    }
+    this.lanURL()
+  }
+
+  async lanURL() {
+    // 다른 서버로 참가했다면 해당 주소가 이미 접속 가능한 주소다. 교차 출처 조회는 필요 없다.
+    if (!this.origin || (globalThis.location && this.origin !== location.origin)) return
+    try {
+      const res = await fetch(`${this.origin}/api/info`)
+      if (!res.ok) return
+      const {lanUrls} = await res.json()
+      this.url = lanUrls.includes(this.origin) ? this.origin : lanUrls[0] ?? this.origin
+    } catch { /* 정적 호스팅에서는 접속 주소를 그대로 보여 준다. */ }
+  }
+
+  leave() {
+    this.stopEditing()
+    for (const off of this.off) off()
+  }
+
+  note(msg) { this.message = msg; this.until = this.t + 2 }
+
+  async copy() {
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(this.url)
+      else {
+        // LAN의 일반 HTTP 페이지는 Clipboard API가 없을 수 있다.
+        const field = document.createElement('textarea')
+        field.value = this.url
+        field.style.cssText = 'position:fixed;left:-1000px'
+        document.body.append(field)
+        field.select()
+        try { if (!document.execCommand('copy')) throw new Error('copy') } finally { field.remove() }
+      }
+      this.note('LAN address copied!')
+    } catch { this.note(`Copy this address: ${this.url}`) }
+  }
+
+  rename(value) {
+    const name = value.trim()
+    if (name && name !== this.lastSent && this.room.phase === 'lobby') {
+      this.net.setNickname(name)
+      this.lastSent = name
+    }
+  }
+
+  editName() {
+    if (this.field) return
+    const field = this.field = document.createElement('input')
+    field.setAttribute('aria-label', 'Nickname')
+    field.name = 'nickname'; field.autocomplete = 'nickname'; field.maxLength = 16
+    field.value = this.lastSent = this.room.seats[this.net.seat].nickname
+    field.style.cssText = `position:fixed;box-sizing:border-box;color:${C.navy};background:${C.marble};
+      border:2px solid ${C.peri};border-radius:9px;outline:2px solid ${C.white};text-align:center;font-family:${FONT};font-weight:bold`
+    this.position = () => {
+      const r = this.app.canvas.getBoundingClientRect(), k = r.width / 640
+      const w = Math.max(126, 126 * k)
+      const x = Math.max(2, Math.min(innerWidth - w - 2, r.left + center(this.net.seat) * k - w / 2))
+      Object.assign(field.style, {left: `${x}px`, top: `${r.top + 151 * k}px`, width: `${w}px`,
+        fontSize: `${Math.max(14, 13 * k)}px`, height: `${Math.max(26, 27 * k)}px`})
+    }
+    this.position(); addEventListener('resize', this.position)
+    field.oninput = e => { if (!e.isComposing) this.rename(field.value) }
+    field.oncompositionend = () => this.rename(field.value)
+    field.onpointerdown = e => e.stopPropagation()
+    field.onkeydown = e => {
+      e.stopPropagation()
+      if (!e.isComposing && e.keyCode !== 229 && ['Escape', 'Enter'].includes(e.key)) field.blur()
+    }
+    field.onblur = () => this.stopEditing()
+    document.body.append(field); field.focus(); field.select()
+  }
+
+  stopEditing() {
+    if (!this.field) return
+    removeEventListener('resize', this.position)
+    this.field.onblur = null; this.field.remove(); this.field = null
+  }
+
+  get canStart() { return this.room.seats.every(s => !s.connected || s.seat === this.room.hostSeat || s.ready) }
+
+  load() {
+    if (this.stage === 'loading') return
+    this.stopEditing()
+    this.stage = this.app.hp.stage = 'loading'
+    this.startedAt = globalThis.document ? performance.now() : null
+    this.elapsed = 0
+    this.app.params.seed = this.app.hp.seed = this.room.seed
+    this.app.rng = rngFrom(this.room.seed)
+    this.app.audio.sfx('start')
+    this.app.audio.prefetch('board')
+    Promise.resolve(this.app.preloadMatch?.()).then(() => { this.assetsReady = true })
+  }
+
+  advance() {
+    if (this.leaving || !this.assetsReady || this.elapsed < HOLD) return
+    if (!this.reported) {
+      this.reported = true
+      if (!this.pick) this.net.clientLoaded()
+    }
+    if (!this.pick) return
+    this.leaving = true
+    this.app.startSelect()
+  }
+
+  controls() {
+    const controls = new Map([['exit', exit], ['edit', edit], ['action', action], ['copy', copy]])
+    for (const s of this.room.seats) {
+      if (this.net.isHost && !s.connected) controls.set(s.seat, [center(s.seat) - 68, 111, 136, 130])
+    }
+    return controls
+  }
+
+  activate(key) {
+    const net = this.net
+    if (key === 'exit') { this.leaving = true; this.app.leaveRoom(); return }
+    if (key === 'action' && net.isHost && !this.canStart) {
+      this.app.audio.sfx('menu_back'); this.note('Waiting for all guests to get ready.'); return
+    }
+    this.app.audio.sfx('menu_ok')
+    if (key === 'copy') return void this.copy()
+    if (key === 'edit') return this.editName()
+    if (key === 'action') {
+      if (net.isHost) { this.starting = true; net.startMatch() }
+      else net.toggleReady()
+    } else if (net.isHost && !this.room.seats[key].connected) {
+      net.setSeatMode(key, MODES[(MODES.indexOf(this.room.seats[key].mode) + 1) % MODES.length])
+    }
+  }
+
+  update(dt) {
+    this.t += dt
+    if (this.leaving || !this.net.room) return
+    if (this.stage === 'loading') {
+      this.elapsed = this.startedAt === null ? this.elapsed + dt / (this.app.params.speed || 1)
+        : (performance.now() - this.startedAt) / 1000
+      this.advance(); return
+    }
+    if (this.field || this.starting || this.room.phase !== 'lobby') return
+    const input = this.app.input, controls = this.controls(), keys = [...controls.keys()]
+    if (!controls.has(this.focus)) this.focus = 'action'
+    const [tap] = input.takeTaps()
+    if (tap) {
+      if (contains(tap, [center(this.net.seat) - 66, 140, 132, 44])) return this.activate('edit')
+      const hit = keys.find(k => contains(tap, controls.get(k)))
+      if (hit !== undefined) this.activate(hit)
+      return
+    }
+    if (input.anyPressed('back')) return this.activate('exit')
+    const dir = input.anyPressed('left') || input.anyPressed('up') ? -1 : input.anyPressed('right') || input.anyPressed('down') ? 1 : 0
+    if (dir) {
+      this.focus = keys[(keys.indexOf(this.focus) + dir + keys.length) % keys.length]
+      this.app.audio.sfx('menu_move')
+    }
+    if (input.anyPressed('a') || input.code('Space')) this.activate(this.focus)
+  }
+
+  draw(g) {
+    const bg = this.app.assets.img('assets/bg/select.png')
+    if (bg) g.drawImage(bg, 0, 0)
+    g.fillStyle = gradient(g, 0, 0, 0, 360, '#1717408A', '#17174044', '#0D0D24F0')
+    g.fillRect(0, 0, 640, 360)
+    drawRays(g, 320, 0, 520, this.t, {alpha: 0.18}); drawSparkles(g, this.t)
+    if (this.stage === 'loading') return this.drawLoading(g)
+    const net = this.net, t = this.t
+    card(g, 20, 15, 600, 78, {border: C.marble, r: 21, rivets: true})
+    text(g, 'ROOM CODE', 114, 38, {size: 11, align: 'center', color: C.lilac})
+    text(g, this.room.code, 114, 75, {size: 35, mono: true, align: 'center', color: C.marble})
+    wings(g, 114, 63, 59, 24)
+    text(g, 'LAN CONNECT URL', 221, 40, {size: 11, color: C.lilac})
+    text(g, this.url, 221, 66, {size: 16, mono: true, color: C.white, maxWidth: 274})
+    button(g, ...copy, 'Copy', {active: this.focus === 'copy', t})
+    for (const s of this.room.seats) this.drawSeat(g, s)
+    const ready = this.room.seats[net.seat]?.ready
+    const hint = net.isHost ? this.canStart ? 'Open seats become CPUs at launch.' : 'Waiting for all guests to get ready.'
+      : ready ? 'Ready! Waiting for the host.' : 'Choose Ready when you’re set.'
+    text(g, t < this.until ? this.message : hint, 320, 271, {size: 13, color: C.white, align: 'center', outline: C.deep, maxWidth: 590})
+    button(g, ...exit, 'Leave', {t, active: this.focus === 'exit'})
+    button(g, ...edit, 'Edit Name', {t, active: this.focus === 'edit'})
+    button(g, ...action, net.isHost ? 'START GAME' : ready ? 'UNREADY' : 'READY',
+      {t, size: 16, color: C.green, active: this.focus === 'action', disabled: net.isHost && !this.canStart})
+  }
+
+  drawSeat(g, s) {
+    const x = center(s.seat), me = this.net.seat === s.seat, host = this.room.hostSeat === s.seat
+    const tint = s.mode === 'off' ? C.dim : SEAT[s.seat]
+    card(g, x - 68, 111, 136, 130, {border: me ? C.marble : tint, r: 18, glow: me ? 0.8 : 0, lineWidth: 2})
+    halo(g, x, 134, 65, tint, 0.4, 44)
+    text(g, `P${s.seat + 1}${me ? '  ·  YOU' : ''}`, x, 138, {size: 13, align: 'center', color: C.white})
+    if (host) {
+      const y = 111 + Math.sin(this.t * 3) * 2
+      polygon(g, [[x - 14,y - 10],[x - 6,y - 4],[x,y - 14],[x + 6,y - 4],[x + 14,y - 10],[x + 10,y + 5],[x - 10,y + 5]], C.gold)
+      g.strokeStyle = C.deep; g.lineWidth = 1.5; g.stroke?.()
+    }
+    const label = s.connected ? s.nickname : s.cpu ? 'Computer' : s.mode === 'open' ? 'Empty seat' : 'Not playing'
+    text(g, label, x, 170, {size: 16, align: 'center', color: s.connected ? C.marble : C.lilac, maxWidth: 120})
+    if (!s.connected && this.net.isHost) {
+      button(g, x - 51, 192, 102, 30, `‹   ${s.mode.toUpperCase()}   ›`, {t: this.t, active: this.focus === s.seat, color: tint})
+    } else {
+      const state = host ? 'HOST' : !s.connected ? s.mode.toUpperCase() : s.ready ? 'READY' : 'WAITING'
+      pill(g, x - 49, 193, 98, 25, {border: tint, t: this.t, pulse: s.ready})
+      text(g, state, x, 210, {size: 12, align: 'center', color: host ? C.gold : s.ready ? C.green : C.white})
+    }
+  }
+
+  drawLoading(g) {
+    const t = this.elapsed, y = 125 + Math.sin(t * 4) * 4
+    halo(g, 320, 180, 310, C.deep, 1, 215)
+    drawRays(g, 320, y, 270, t, {alpha: 0.22, speed: 0.15})
+    halo(g, 320, y, 115, C.peri, 0.88)
+    wings(g, 320, y, 46, 106 + 16 * Math.sin(t * 6), C.marble)
+    this.app.sprites.draw(g, 'nous-girl', 3, 320, y + 43, 0.98, {outline: C.marble})
+    text(g, '게임 입장 중...', 320, 209, {size: 23, color: C.marble, align: 'center', outline: C.deep})
+    text(g, this.reported ? 'Waiting for players…' : 'Entering Olympus Colosseum…', 320, 233,
+      {size: 13, color: C.white, align: 'center', outline: C.deep})
+    pill(g, 162, 254, 316, 16, {border: C.marble, fill: C.deep})
+    const progress = Math.min(this.assetsReady ? 1 : 0.85, t / HOLD)
+    pill(g, 165, 257, Math.max(10, 310 * progress), 10, {border: C.white, top: C.white, bottom: C.peri})
+    drawSparkles(g, t, {x: 156, y: 85, w: 328, h: 194}, {count: 45, speed: 35})
+  }
+}

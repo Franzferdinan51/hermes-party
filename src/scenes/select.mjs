@@ -36,10 +36,35 @@ export class SelectScene {
     this.hover = null
     this.focus = 0
     this.zoom = new Map()
-    if (auto) this.beginPick()
+    this.net = !auto && app.net?.inRoom ? app.net : null
+    if (this.net) {
+      for (const {seat, mode, nickname} of this.net.room.seats) {
+        Object.assign(this.seats[seat], {mode: mode === 'open' ? 'cpu' : mode, nickname})
+      }
+      // 화면 전환 중에 다른 브라우저가 먼저 선택할 수 있으므로 생성 시점부터 듣는다.
+      this.off = [
+        this.net.on('pick_cursor', ({seat, cell, from}) => {
+          const s = this.seats[seat]
+          if (from !== this.net.seat && s && !s.locked && (cell === RANDOM || Number.isInteger(cell) && this.roster[cell])) s.cell = cell
+        }),
+        this.net.on('pick_lock', ({seat, login}) => this.receiveLock(seat, login)),
+        this.net.on('seat_cpu_takeover', ({seat}) => {
+          this.seats[seat].mode = 'cpu'
+          this.seats[seat].pending = false
+          const p = this.players?.find(p => p.seat === seat)
+          if (p) p.cpu = true
+        }),
+        this.net.on('enter_board', ({players}) => {
+          this.players = players
+          this.showReady()
+        }),
+      ]
+    }
+    if (auto || this.net) this.beginPick()
   }
 
   enter() {
+    if (this.net) this.app.hp.stage = 'pick'
     this.app.audio.bgm('select'); this.app.audio.prefetch('board')
     // Hover is a visual preview. Only takeTaps() and physical keys can change a seat's pick.
     const canvas = this.app.canvas
@@ -55,6 +80,7 @@ export class SelectScene {
   }
 
   leave() {
+    for (const off of this.off ?? []) off()
     this.app.canvas?.removeEventListener?.('pointermove', this.preview)
     this.app.canvas?.removeEventListener?.('pointerleave', this.clearPreview)
   }
@@ -73,7 +99,7 @@ export class SelectScene {
   }
 
   beginPick() {
-    this.focus = Math.max(0, this.seats.findIndex(s => s.mode === 'human'))
+    this.focus = this.net?.seat ?? Math.max(0, this.seats.findIndex(s => s.mode === 'human'))
     this.hover = null
     this.zoom.clear()
     this.stage = 'pick'
@@ -91,9 +117,43 @@ export class SelectScene {
   free() { return this.roster.filter(r => !this.taken(r.login)) }
 
   lock(s, login) {
+    if (this.net) {
+      if (s.pending) return
+      s.pending = this.net.send('pick_lock', {seat: this.seats.indexOf(s), login})
+    } else this.receiveLock(this.seats.indexOf(s), login)
+  }
+
+  receiveLock(seat, login) {
+    const s = this.seats[seat]
+    if (!s || s.mode === 'off') return
+    s.pending = false
+    s.downHeld = 0
+    if (login === null) {
+      s.locked = null
+      this.app.audio.sfx('menu_back')
+      return
+    }
+    // 서버가 중계한 순서가 곧 선착순이다. 실패한 CPU는 다음 프레임에 다시 고른다.
+    const cell = this.roster.findIndex(r => r.login === login)
+    if (s.locked || cell < 0 || this.taken(login, s)) {
+      if (seat === this.net?.seat) this.app.audio.sfx('menu_back')
+      return
+    }
+    s.cell = cell
     s.locked = login
     s.lockT = 0
     this.app.audio.sfx('menu_ok', s.mode === 'cpu' ? {gain: 0.45} : undefined)
+  }
+
+  lineup() {
+    return this.seats.flatMap((s, seat) => s.mode === 'off' ? [] : [{
+      id: s.locked, name: s.nickname || this.roster[s.cell]?.name || s.locked, seat, cpu: s.mode === 'cpu',
+    }])
+  }
+
+  showReady() {
+    this.banner = new Banner('Ready!', {sub: 'To the Olympus Colosseum', hold: 0.9})
+    this.app.audio.sfx('start')
   }
 
   moveCursor(s, dx, dy) {
@@ -118,19 +178,22 @@ export class SelectScene {
     this.enterT += dt
     if (this.app.input.anyKey) this.hover = null
     const inp = this.app.input
+    if (this.net && (!this.net.inRoom || this.net.room?.phase === 'board' && !this.banner)) return
     if (this.banner) {
       this.banner.update(dt)
       if (this.banner.done && !this.done) {
         this.done = true
-        const players = this.seats.map((s, i) => ({s, i})).filter(({s}) => s.mode !== 'off').map(({s, i}) => ({
-          id: s.locked, name: this.roster.find(r => r.login === s.locked)?.name ?? s.locked, seat: i, cpu: s.mode === 'cpu',
-        }))
-        this.app.startGame(players)
+        this.app.startGame(this.players ?? this.lineup())
       }
       return
     }
     if (this.stage === 'seats') return this.updateSeats(dt, inp)
+    if (this.sentBoard) return
+    const previous = this.net && this.seats.map(s => s.cell)
     this.updatePick(dt, inp)
+    if (this.net && !this.sentBoard) this.seats.forEach((s, seat) => {
+      if (s.cell !== previous[seat] && !s.pending) this.net.send('pick_cursor', {seat, cell: s.cell})
+    })
     const active = this.seats.map((s, i) => s.mode !== 'off' && !s.locked ? i : -1).filter(i => i >= 0)
     const human = active.find(i => this.seats[i].mode === 'human')
     if (!active.includes(this.focus) || this.seats[this.focus].mode !== 'human') this.focus = human ?? active[0] ?? this.focus
@@ -176,17 +239,17 @@ export class SelectScene {
   }
 
   updatePick(dt, inp) {
-    const humans = this.seats.map((s, i) => ({s, i})).filter(({s}) => s.mode === 'human')
-    // Mouse: tap a cell -> first unlocked human (P1 first) moves there; tapping the hovered cell locks it.
+    const humans = this.seats.map((s, i) => ({s, i})).filter(({s, i}) => s.mode === 'human' && (!this.net || i === this.net.seat))
+    for (const s of this.on) if (s.locked) s.lockT += dt
+    // 온라인에서는 어느 키 묶음이든 이 브라우저의 좌석 하나만 조작한다.
     for (const tap of inp.takeTaps()) {
       const cell = this.hitCell(tap)
-      const who = humans.find(({s}) => !s.locked)
+      const who = humans.find(({s}) => !s.locked && !s.pending)
       if (cell === null) {
         if (tap.y < 62) {
-          // tapping a locked human seat card unlocks it
           const i = Math.floor((tap.x - 8) / 158)
-          const s = this.seats[i]
-          if (s && s.mode === 'human' && s.locked) { s.locked = null; this.app.audio.sfx('menu_back') }
+          const s = humans.find(h => h.i === i)?.s
+          if (s?.locked) this.lock(s, null)
         }
         continue
       }
@@ -196,27 +259,29 @@ export class SelectScene {
       else { who.s.cell = cell; this.app.audio.sfx('menu_move') }
     }
     for (const {s, i} of humans) {
+      if (s.pending) continue
+      const pressed = k => this.net ? inp.anyPressed(k) : inp.pressed(i, k)
       if (s.locked) {
-        s.lockT += dt
-        s.downHeld = inp.down(i, 'down') ? s.downHeld + dt : 0
-        if (inp.pressed(i, 'back') || s.downHeld > 0.5) { s.locked = null; s.downHeld = 0; this.app.audio.sfx('menu_back') }
+        const held = this.net ? this.seats.some((_, n) => inp.down(n, 'down')) : inp.down(i, 'down')
+        s.downHeld = held ? s.downHeld + dt : 0
+        if (pressed('back') || s.downHeld > 0.5) this.lock(s, null)
         continue
       }
-      if (inp.pressed(i, 'left')) this.moveCursor(s, -1, 0)
-      if (inp.pressed(i, 'right')) this.moveCursor(s, 1, 0)
-      if (inp.pressed(i, 'up')) this.moveCursor(s, 0, -1)
-      if (inp.pressed(i, 'down')) this.moveCursor(s, 0, 1)
-      if (inp.take(i, 'a')) this.tryLock(s)
-      if (inp.pressed(i, 'back')) {
+      if (pressed('left')) this.moveCursor(s, -1, 0)
+      if (pressed('right')) this.moveCursor(s, 1, 0)
+      if (pressed('up')) this.moveCursor(s, 0, -1)
+      if (pressed('down')) this.moveCursor(s, 0, 1)
+      if (this.net ? inp.anyTake('a') || inp.code('Space') : inp.take(i, 'a')) this.tryLock(s)
+      if (pressed('back')) {
         this.app.audio.sfx('menu_back')
+        if (this.net) { this.app.leaveRoom(); return }
         if (i === humans[0].i && !this.seats.some(o => o.locked)) { this.stage = 'seats'; this.enterT = 0 }
       }
     }
-    // CPU thinking rolls.
+    // CPU 커서와 확정 입력은 방장 한 명만 보낸다.
     const rng = this.app.rng
     for (const s of this.seats) {
-      if (s.mode !== 'cpu') continue
-      if (s.locked) { s.lockT += dt; continue }
+      if (s.mode !== 'cpu' || s.locked || s.pending || (this.net && !this.net.isHost)) continue
       const th = s.think ?? (s.think = {t: 0, dur: 1, hop: 0})
       th.t += dt
       if (th.t < 0) continue
@@ -233,9 +298,9 @@ export class SelectScene {
       }
     }
     const on = this.on
-    if (on.length >= 1 && on.every(s => s.locked) && on.every(s => s.lockT > 0.5)) {
-      this.banner = new Banner('Ready!', {sub: 'To the Olympus Colosseum', hold: 0.9})
-      this.app.audio.sfx('start')
+    if (on.length && on.every(s => s.locked && !s.pending && s.lockT > 0.5)) {
+      if (!this.net) this.showReady()
+      else if (this.net.isHost) this.sentBoard = this.net.send('enter_board', {players: this.lineup()})
     }
   }
 
@@ -283,7 +348,7 @@ export class SelectScene {
       const sel = picking ? !off && !s.locked && s.mode === 'human' : (this.hover ?? this.cursor) === i
       const color = SEAT[i], tint = off ? C.dim : color
       const dev = picking && !off ? this.roster[s.cell] : null
-      const label = s.mode.toUpperCase()
+      const label = this.net?.seat === i ? 'YOU' : s.mode.toUpperCase()
       card(g, x, y, 150, 56, {r: 15, border: sel ? C.marble : tint, glow: sel ? 0.55 + 0.3 * Math.sin(5 * this.t) : 0,
         top: off ? C.navy : C.indigo, bottom: C.deep, lineWidth: sel ? 2 : 1})
       halo(g, x + 24, y + 22, 42, tint, sel ? 0.42 : 0.18, 25)
@@ -298,7 +363,7 @@ export class SelectScene {
       pill(g, x + 49, y + 7, w, 16, {color: tint, fill: tint, gloss: false})
       text(g, badge, x + 49 + w / 2, y + 19, {size: 10, color: off ? C.white : C.deep, shadow: null, align: 'center', maxWidth: w - 4})
       const line = off ? (picking ? 'Not playing' : 'Tap to join') : !picking ? (s.mode === 'human' ? KEY_HELP[i] : 'Computer') : dev?.name ?? 'Random'
-      text(g, line, x + 49, y + 41, {size: 11, color: off ? C.lilac : C.white, maxWidth: 94})
+      text(g, s.nickname || line, x + 49, y + 41, {size: 11, color: off ? C.lilac : C.white, maxWidth: 94})
       if (sel && !picking) polygon(g, [[x + 66, 59], [x + 84, 59], [x + 75, 69]], C.marble)
     })
   }
@@ -402,7 +467,7 @@ export class SelectScene {
       }
       return
     }
-    const humans = this.seats.flatMap((s, i) => s.mode === 'human' ? [i] : [])
+    const humans = this.net ? [this.net.seat ?? this.focus] : this.seats.flatMap((s, i) => s.mode === 'human' ? [i] : [])
     if (humans.length) {
       humans.forEach((i, j) => {
         const x = 320 + (j - (humans.length - 1) / 2) * 149

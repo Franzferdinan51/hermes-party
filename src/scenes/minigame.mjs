@@ -38,6 +38,100 @@ export function howtoTap({x, y}) {
   return null
 }
 
+// 아래 6비트는 유지 중인 키, 위 6비트는 직전 전송 이후의 짧은 누름이다.
+const KEYS = ['up', 'down', 'left', 'right', 'a', 'back']
+const BIT = {up: 1, down: 2, left: 4, right: 8, a: 16, back: 32, b: 32}
+const TICK = 1 / 30
+
+// 방장은 각 틱의 실제 입력을 확정한다. 게스트는 같은 고정 간격으로 그 입력만 재생한다.
+// 게임별 내부 상태나 이미지 객체를 직렬화할 필요 없이 느린 화면도 따라잡을 수 있다.
+class MatchRelay {
+  constructor(net, match, players) {
+    this.net = net
+    this.match = match
+    this.players = players
+    this.elapsed = this.inputT = this.edges = this.tick = 0
+    this.masks = [0, 0, 0, 0]
+    this.frames = []
+    this.frame = []
+    this.input = {
+      down: (i, key) => !!(this.frame[players[i]?.seat] & BIT[key]),
+      pressed: (i, key) => !!(this.frame[players[i]?.seat] & (BIT[key] << 6)),
+    }
+    this.off = [
+      net.on('mg_input', msg => {
+        if (msg.match !== match || msg.from === net.seat || !net.isHost) return
+        this.record(msg.seat, msg.mask, msg.pressed)
+      }),
+      net.on('mg_state', msg => {
+        if (msg.match !== match || msg.from === net.seat) return
+        this.started = true
+        if (msg.inputs) this.frames.push(msg)
+      }),
+      net.on('mg_finish', msg => {
+        if (msg.match === match) { this.started = true; this.finish = msg }
+      }),
+      net.on('seat_cpu_takeover', ({seat}) => {
+        this.masks[seat] = 0
+        const player = players.find(p => p.seat === seat)
+        if (player) player.cpu = true
+      }),
+    ]
+  }
+
+  record(seat, mask, pressed) {
+    this.masks[seat] = (mask & 63) | ((pressed & 63) << 6) | (this.masks[seat] & 0xfc0)
+  }
+
+  capture(input, dt) {
+    const {net, match} = this, seat = net.seat
+    if (!this.players.some(p => p.seat === seat && !p.cpu)) return
+    for (const key of KEYS) if (input.anyPressed(key)) this.edges |= BIT[key]
+    if (input.code('Space')) this.edges |= BIT.a
+    this.inputT += dt
+    if (this.inputT + 1e-9 < TICK) return
+    this.inputT -= TICK
+    let mask = input.codeDown?.('Space') ? BIT.a : 0
+    for (const key of KEYS) if ([0, 1, 2, 3].some(i => input.down(i, key))) mask |= BIT[key]
+    net.send('mg_input', {match, seat, mask, pressed: this.edges})
+    if (net.isHost) this.record(seat, mask, this.edges)
+    this.edges = 0
+  }
+
+  update(dt, app, step) {
+    const {net, match} = this
+    if (!this.finish) this.capture(app.input, dt / (app.params.speed || 1))
+    for (const msg of this.frames) {
+      this.frame = msg.inputs
+      this.tick = msg.tick
+      for (const p of this.players) p.cpu = !!(msg.cpus & (1 << p.seat))
+      step()
+    }
+    this.frames.length = 0
+    if (!net.isHost || this.finish || this.sent) return
+    this.elapsed += dt
+    if (this.elapsed + 1e-9 < TICK) return
+    this.elapsed -= TICK
+    let cpus = 0
+    for (const p of this.players) {
+      if (net.room.seats[p.seat].cpu) p.cpu = true
+      if (p.cpu) cpus |= 1 << p.seat
+    }
+    this.frame = this.masks.slice()
+    this.masks = this.masks.map(bits => bits & 63)
+    net.send('mg_state', {match, tick: ++this.tick, inputs: this.frame, cpus})
+    step()
+  }
+
+  publish(result) {
+    if (this.net.isHost && !this.sent && !this.finish) {
+      this.sent = this.net.send('mg_finish', {match: this.match, ...result})
+    }
+  }
+
+  close() { for (const off of this.off) off() }
+}
+
 export class MinigameScene {
   name = 'minigame'
 
@@ -66,6 +160,11 @@ export class MinigameScene {
     // Teams card layout: real teams, or challenger vs rival for a duel.
     this.cardTeams = duel ? {A: [duel.player], B: [duel.rival]} : pending.teams
     this.rng = rngFrom((app.params.seed * 977 + board.round * 7919 + (duel ? 104729 * (1 + (board.duelCount ?? 0)) : 13)) >>> 0)
+    if (app.net?.inRoom) {
+      const match = `${board.round}:${duel ? board.duelCount : 'round'}:${mg.id}`
+      this.relay = new MatchRelay(app.net, match, this.players)
+      app.net.replayMatch?.(match)
+    }
     this.co = new Co(this.flow())
   }
 
@@ -93,6 +192,18 @@ export class MinigameScene {
    * taken by position so a tap on Practice does not also start through the P1 `a` it synthesises.
    */
   howtoChoice() {
+    if (this.relay) {
+      const {net, match, started} = this.relay
+      if (started) return 'start'
+      if (!net.isHost) return null
+      const input = this.app.input
+      const click = input.takeTaps().some(tap => howtoTap(tap) === 'start')
+      if (click || input.anyTake('a') || input.code('Space') || this.stageT >= RULES_AUTO) {
+        this.relay.started = net.send('mg_state', {match, start: true})
+        if (this.relay.started) return 'start'
+      }
+      return null
+    }
     const seats = this.humanSeats()
     if (!seats.length) return this.stageT >= RULES_AUTO ? 'start' : null
     for (const tap of this.app.input.takeTaps()) {
@@ -193,13 +304,15 @@ export class MinigameScene {
     this.app.hp.stage = 'results-card'
     this.stageT = 0
     this.anim = new Anim(0.25)
-    while (this.stageT < RESULT_HOLD + 0.6 || !(this.pressedA() || this.stageT >= 5.5)) yield 0
+    const resultHold = this.relay ? 3 : 5.5
+    while (this.stageT < resultHold && (this.relay || this.stageT < RESULT_HOLD + 0.6 || !this.pressedA())) yield 0
     this.app.audio.sfx('menu_ok')
     this.app.backToBoard(this.events, {duel: !!this.duel})
   }
 
   /** Called by the app once the next scene is in place (screen covered): free the minigame instance now. */
   leave() {
+    this.relay?.close()
     this.app.canvas?.removeEventListener?.('pointermove', this.hoverButton)
     this.app.canvas?.removeEventListener?.('pointerleave', this.clearHover)
     try { this.inst?.dispose?.() } catch {}
@@ -211,8 +324,8 @@ export class MinigameScene {
     const app = this.app
     return {
       width: 640, height: 360,
-      players: this.players.map(p => ({...p})),
-      input: minigameInput(app.input, this.players),
+      players: this.relay ? this.players : this.players.map(p => ({...p})),
+      input: this.relay?.input ?? minigameInput(app.input, this.players),
       sfx: name => app.audio.sfx(name),
       rng,
       speed: app.params.speed,
@@ -233,9 +346,17 @@ export class MinigameScene {
     this.failed = true
     this.app.logError(`minigame ${this.mg.id} ${where}: ${err?.stack ?? err}`)
     const r = randomMinigameResult(this.duel ? {kind: '4way', teams: null} : this.pending, this.order, this.rng)
-    this.result = {ranking: r.ranking, winners: r.winners}
+    this.complete({ranking: r.ranking, winners: r.winners})
     try { this.inst?.dispose?.() } catch {}
     this.inst = null
+  }
+
+  complete(result) {
+    if (!this.relay) this.result = result
+    else {
+      this.proposed = result
+      this.relay.publish(result)
+    }
   }
 
   validate(r) {
@@ -259,21 +380,27 @@ export class MinigameScene {
         this.practiceDone = true
       }
     }
-    if (this.stage === 'play' && this.inst && !this.result) {
-      try {
-        const r = this.inst.update(dt)
-        if (r) {
-          const good = this.validate(r)
-          if (!good) this.fail('result', new Error(`invalid result ${JSON.stringify(r)}`))
-          // Keep the instance alive: its final frame is drawn under the results card; dispose on leaving.
-          else this.result = good
-        } else if (this.stageT > this.mg.durationSec + 3) {
-          this.fail('timeout', new Error(`no result after ${this.stageT.toFixed(1)} s (durationSec ${this.mg.durationSec})`))
-        }
-      } catch (err) {
-        this.fail('update', err)
+    if (this.stage !== 'play' || this.result) return
+    if (!this.relay) return this.simulate(dt, this.stageT)
+    const relay = this.relay
+    relay.update(dt, this.app, () => this.simulate(TICK, relay.tick * TICK))
+    // 방장 이탈 직전의 마지막 프레임을 받은 새 방장도 확정 메시지를 보낼 수 있다.
+    if (this.proposed) relay.publish(this.proposed)
+    if (relay.finish) this.result = this.validate(relay.finish)
+  }
+
+  simulate(dt, elapsed) {
+    if (!this.inst || this.proposed) return
+    try {
+      const r = this.inst.update(dt)
+      if (r) {
+        const good = this.validate(r)
+        if (!good) this.fail('result', new Error(`invalid result ${JSON.stringify(r)}`))
+        else this.complete(good)
+      } else if (elapsed > this.mg.durationSec + 3) {
+        this.fail('timeout', new Error(`no result after ${elapsed.toFixed(1)} s (durationSec ${this.mg.durationSec})`))
       }
-    }
+    } catch (err) { this.fail('update', err) }
   }
 
   draw(g) {
@@ -389,7 +516,16 @@ export class MinigameScene {
       this.drawPreview(g)
       this.drawRules(g)
       this.players.forEach((pl, i) => this.drawControls(g, pl, i))
-      if (this.humanSeats().length) {
+      if (this.relay) {
+        const {net} = this.relay
+        const left = Math.max(0, Math.ceil(RULES_AUTO - this.stageT))
+        if (net.isHost) {
+          button(g, 132, 310, 180, 38, 'Start', {key: 'A', active: true, color: C.green, size: 15, t})
+          text(g, `Auto-start in ${left}…`, 417, 333, {size: 14, color: C.marble, align: 'center'})
+        } else {
+          text(g, 'Waiting for the host to start…', 320, 333, {size: 14, color: C.marble, align: 'center'})
+        }
+      } else if (this.humanSeats().length) {
         for (const [choice, box] of Object.entries(ACTIONS)) {
           const start = choice === 'start'
           button(g, box.x, box.y, box.w, box.h, start ? 'Start' : 'Practice', {
@@ -538,7 +674,7 @@ export class MinigameScene {
         }
       })
       if (this.stageT > RESULT_HOLD) {
-        const label = this.humanSeats().length ? 'Press A to continue' : 'Back to the board…'
+        const label = !this.relay && this.humanSeats().length ? 'Press A to continue' : 'Back to the board…'
         text(g, label, 320, 292, {size: 9, color: C.text, align: 'center', alpha: 0.6 + 0.4 * Math.sin(this.t * 5)})
       }
     })
@@ -575,7 +711,7 @@ export class MinigameScene {
       })
       text(g, 'VS', 320, 180, {size: 16, color: C.peri, align: 'center'})
       if (this.stageT > RESULT_HOLD) {
-        const label = this.humanSeats().length ? 'Press A to continue' : 'Back to the board…'
+        const label = !this.relay && this.humanSeats().length ? 'Press A to continue' : 'Back to the board…'
         text(g, label, 320, 272, {size: 9, color: C.text, align: 'center', alpha: 0.6 + 0.4 * Math.sin(this.t * 5)})
       }
     })

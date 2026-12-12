@@ -1,6 +1,23 @@
-// Title: first input unlocks audio (browser rule) and starts the title BGM + logo drop; next input -> select.
-import {C, SEAT, text, button, drawRays, drawSparkles, gradient, halo, polygon, sweep, wings} from '../ui/draw.mjs'
+// 첫 입력은 소리만 켠다. 기존 가운데 시작 버튼과 키보드 기본값은 로컬 플레이.
+import {C, FONT, SEAT, text, button, drawRays, drawSparkles, gradient, halo, polygon, sweep, wings} from '../ui/draw.mjs'
 import {easeOutBounce, clamp} from '../ui/util.mjs'
+
+const MODES = ['CREATE ROOM', 'LOCAL PLAY', 'JOIN ROOM']
+const left = i => 62 + i * 178
+const ERRORS = {
+  ROOM_NOT_FOUND: 'Room not found. Check the code and server.', ROOM_FULL: 'Room full. Ask the host to open a seat.',
+  ALREADY_STARTED: 'This match has already started.', INVALID_NICKNAME: 'Enter a name (1–16 characters).',
+  BAD_URL: 'Enter a server URL such as http://192.168.1.5:8765.',
+}
+
+function serverURL(value) {
+  try {
+    const url = new URL(value.includes('://') ? value : `http://${value}`)
+    if (!['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol) || url.username || url.password) return null
+    url.protocol = ['https:', 'wss:'].includes(url.protocol) ? 'https:' : 'http:'
+    return url.origin
+  } catch { return null }
+}
 
 export class TitleScene {
   name = 'title'
@@ -10,9 +27,89 @@ export class TitleScene {
     this.started = app.audio.unlocked || app.params.auto
     this.logoT = this.started ? 0 : -1
     this.leaving = false
+    this.cursor = 1
   }
 
-  enter() { this.app.audio.bgm('title') }
+  enter() {
+    this.app.audio.bgm('title')
+    this.move = e => {
+      if (!this.started || this.dialog || e.pointerType === 'touch') return
+      const r = this.app.canvas.getBoundingClientRect()
+      const hit = this.hit({x: (e.clientX - r.left) * 640 / r.width, y: (e.clientY - r.top) * 360 / r.height})
+      if (hit !== -1) this.cursor = hit
+    }
+    this.app.canvas?.addEventListener('pointermove', this.move)
+  }
+
+  leave() {
+    this.app.canvas?.removeEventListener('pointermove', this.move)
+    this.closeDialog()
+  }
+
+  hit({x, y}) {
+    return MODES.findIndex((_, i) => x >= left(i) && x <= left(i) + 160 && y >= 288 && y <= 326)
+  }
+
+  closeDialog() {
+    this.dialog?.remove()
+    this.dialog = null
+    this.error = ''
+  }
+
+  async connect(options) {
+    if (this.leaving) return
+    this.leaving = true
+    this.error = ''
+    const status = this.dialog?.querySelector('output')
+    if (status) status.textContent = 'Connecting…'
+    try {
+      await this.app.startLobby(options)
+      this.closeDialog()
+    } catch (err) {
+      this.leaving = false
+      this.error = ERRORS[err.code] ?? 'Cannot connect. Check the LAN address and run node server/index.mjs.'
+      if (status) status.textContent = this.error
+      this.app.audio.sfx('menu_back')
+    }
+  }
+
+  openJoin() {
+    const d = this.dialog = document.createElement('dialog')
+    d.setAttribute('aria-labelledby', 'join-title')
+    d.style.cssText = `border:2px solid ${C.lilac};border-radius:22px;background:linear-gradient(${C.indigo},${C.deep});
+      color:${C.marble};font:600 16px ${FONT};width:min(370px,78vw);padding:20px;max-height:80vh`
+    d.innerHTML = `<style>
+      dialog::backdrop{background:#0D0D24B8} #join-title{text-align:center;font-size:22px;margin:0 0 14px}
+      #join-room input,#join-room button{font:inherit;color:${C.navy};background:${C.marble};padding:9px;border:2px solid ${C.lilac};border-radius:10px}
+      #join-room input{box-sizing:border-box;width:100%;display:block;margin:4px 0 10px}
+      #join-room input:focus,#join-room button:focus-visible{outline:3px solid ${C.peri}}
+      #join-room button{cursor:pointer;width:48%;border-radius:24px;background:${C.lilac}}
+      #join-room button[type=button]{background:${C.navy};color:${C.white};margin-right:4%}
+      #join-room output{display:block;color:${C.marble};min-height:1.4em;font-size:14px;margin-bottom:8px}
+    </style><form id="join-room"><h2 id="join-title">JOIN ROOM</h2>
+      <label>Server URL<input name="server" inputmode="url" autocomplete="url" required></label>
+      <label>Room Code<input name="code" autofocus maxlength="5" pattern="[A-Za-z0-9]{5}" placeholder="5 characters" autocapitalize="characters" style="text-transform:uppercase" required></label>
+      <label>Nickname<input name="nickname" autocomplete="nickname" maxlength="16" value="Guest" required></label>
+      <output role="status"></output><button type="button">Cancel</button><button type="submit">Join</button></form>`
+    const form = d.querySelector('form')
+    form.elements.server.value = location.origin
+    form.onsubmit = e => {
+      e.preventDefault()
+      if (this.leaving) return
+      const {server, code, nickname} = form.elements
+      const url = serverURL(server.value.trim())
+      if (!url) {
+        d.querySelector('output').textContent = ERRORS.BAD_URL
+        server.focus(); return
+      }
+      this.connect({url, code: code.value.toUpperCase(), nickname: nickname.value.trim()})
+    }
+    d.onkeydown = d.onpointerdown = e => e.stopPropagation()
+    d.oncancel = e => { e.preventDefault(); if (!this.leaving) this.closeDialog() }
+    d.querySelector('button').onclick = () => { if (!this.leaving) this.closeDialog() }
+    document.body.append(d)
+    d.showModal()
+  }
 
   update(dt) {
     this.t += dt
@@ -28,11 +125,25 @@ export class TitleScene {
       return
     }
     this.logoT += dt
-    if (!this.leaving && this.logoT > 0.9 && inp.anyKey) {
-      this.leaving = true
-      this.app.audio.sfx('menu_ok')
-      this.app.startSelect()
+    if (this.leaving || this.dialog) return
+    const [tap] = inp.takeTaps()
+    if (tap) {
+      const hit = this.hit(tap)
+      if (hit < 0) return
+      this.cursor = hit
+    } else {
+      const dir = inp.anyPressed('left') || inp.anyPressed('up') ? -1 : inp.anyPressed('right') || inp.anyPressed('down') ? 1 : 0
+      if (dir) {
+        this.cursor = (this.cursor + dir + MODES.length) % MODES.length
+        this.app.audio.sfx('menu_move'); return
+      }
+      if (!inp.anyKey && !inp.anyPressed('a')) return
     }
+    this.app.audio.sfx('menu_ok')
+    if (this.cursor === 0) return void this.connect({nickname: 'Host'})
+    if (this.cursor === 2) return this.openJoin()
+    this.leaving = true
+    this.app.startSelect()
   }
 
   draw(g) {
@@ -54,14 +165,18 @@ export class TitleScene {
     drawSparkles(g, t, {}, {count: 88})
     this.drawCrest(g)
     this.drawCast(g)
-    const ready = this.started && this.logoT >= 0.9
-    const prompt = this.started ? 'PRESS START' : 'Click or press any key'
-    halo(g, 320, 306, 137, C.peri, 0.6 + 0.15 * Math.sin(4 * t), 44)
-    wings(g, 320, 307, 104, 31)
-    button(g, 222, 288, 196, 37, prompt, {t, active: true, size: this.started ? 16 : 14,
-      pressed: this.started && !ready || this.leaving})
-    text(g, this.started ? 'A Hermes Agent party for Nous Research' : 'Play with sound', 320, 342,
-      {size: 11, align: 'center', color: C.marble, outline: C.deep})
+    if (this.started) {
+      halo(g, left(this.cursor) + 80, 306, 123, C.peri, 0.6, 41)
+      MODES.forEach((label, i) => button(g, left(i), 288, 160, 38, label,
+        {t, active: i === this.cursor, pressed: i === this.cursor && this.leaving, size: 15}))
+      text(g, this.error || (this.leaving ? 'Connecting…' : 'PRESS START'), 320, 346,
+        {size: 11, color: C.marble, align: 'center', outline: C.deep, maxWidth: 595})
+    } else {
+      halo(g, 320, 306, 137, C.peri, 0.6 + 0.15 * Math.sin(4 * t), 44)
+      wings(g, 320, 307, 104, 31)
+      button(g, 222, 288, 196, 37, 'Click or press any key', {t, active: true, size: 14})
+      text(g, 'Play with sound', 320, 342, {size: 11, align: 'center', color: C.marble, outline: C.deep})
+    }
   }
 
   drawCrest(g) {
@@ -101,6 +216,7 @@ export class TitleScene {
       ['nous-girl', 320, 269, 0.96],
     ]
     cast.forEach(([id, x, y, scale], i) => {
+      if (this.started && i < 4) y -= 42 * clamp(this.logoT / 0.38, 0, 1)
       const phase = (this.t * 0.37 + i / cast.length) % 1
       const hop = Math.sin(Math.PI * Math.min(1, phase * 5))
       const color = SEAT[i] ?? C.marble

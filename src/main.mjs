@@ -7,6 +7,8 @@ import {rngFrom} from './ui/util.mjs'
 import {buildRoster, HOST} from './ui/roster.mjs'
 import {BOARD_ART} from './engine/boards/olympus.mjs'
 import {TitleScene} from './scenes/title.mjs'
+import {LobbyScene} from './scenes/lobby.mjs'
+import {NetClient} from './net/client.mjs'
 import {SelectScene} from './scenes/select.mjs'
 import {BoardScene} from './scenes/board.mjs'
 import {MinigameScene} from './scenes/minigame.mjs'
@@ -25,8 +27,29 @@ function readParams() {
   return {auto, speed: auto || q.get('speed') ? speed : 1, seed, mute: auto || q.get('mute') === '1'}
 }
 
+class RoomClient extends NetClient {
+  get inRoom() { return !!this.room }
+
+  // 느린 클라이언트는 아직 보드 룰렛을 보고 있을 수 있다. 다음 미니게임이 가져갈 때까지 보관한다.
+  early = []
+  emit(type, msg) {
+    if ((type === 'mg_state' || type === 'mg_finish') && !this.listeners.get(type)?.size) {
+      if (this.early.length >= 2048) this.early.shift()
+      this.early.push(msg)
+    }
+    super.emit(type, msg)
+  }
+
+  replayMatch(match) {
+    const saved = this.early
+    this.early = []
+    for (const msg of saved) if (msg.match === match) super.emit(msg.type, msg)
+  }
+}
+
 class App {
   constructor(canvas) {
+    this.net = null
     this.canvas = canvas
     this.g = canvas.getContext('2d')
     this.params = readParams()
@@ -70,8 +93,8 @@ class App {
     ])
     this.audio.setManifest(manifest)
     this.roster = buildRoster(source)
-    const spaces = ['blue', 'red', 'star', 'item', 'friend', 'duel', 'event', 'start'].map(t => `assets/ui/spaces/${t}.png`)
-    const paths = [
+    const spaces = ['blue', 'red', 'star', 'item', 'friend', 'duel', 'event', 'start', 'shop', 'trap'].map(t => `assets/ui/spaces/${t}.png`)
+    const paths = this.matchAssets = [
       'assets/bg/title.png', 'assets/bg/select.png', 'assets/bg/minigame-intro.png', 'assets/bg/results.png',
       BOARD_ART.image, 'assets/ui/frame.png', 'assets/ui/dice.png', 'assets/ui/coin.png', 'assets/ui/star.png', 'assets/ui/logo.png',
       ...spaces, ...spritePaths(HOST), ...this.roster.flatMap(r => spritePaths(r.login)),
@@ -84,7 +107,8 @@ class App {
   }
 
   fit() {
-    const k = Math.max(1, Math.floor(Math.min(innerWidth / W, innerHeight / H)))
+    const scale = Math.min(innerWidth / W, innerHeight / H)
+    const k = scale < 1 ? scale : Math.floor(scale)
     this.canvas.style.width = `${W * k}px`
     this.canvas.style.height = `${H * k}px`
   }
@@ -113,10 +137,60 @@ class App {
     if (first) { tr.phase = 'hold'; tr.t = 0; tr.onCovered() }
   }
 
-  startTitle() { this.go(new TitleScene(this), 'stripe') }
-  startSelect() { this.go(new SelectScene(this), 'stripe') }
+  async preloadMatch() {
+    // 부팅 때 불러오지 못한 이미지가 있으면 입장 전에 한 번 더 요청한다.
+    const missing = this.matchAssets.filter(path => !this.assets.img(path))
+    if (missing.length) await this.assets.loadAll(missing)
+  }
+
+  async startLobby({url = location.origin, code, nickname}) {
+    const net = new RoomClient(`${url.replace(/^http/, 'ws')}/ws`)
+    try {
+      if (code) await net.joinRoom(code, nickname)
+      else await net.createRoom(nickname)
+    } catch (error) { net.close(); throw error }
+    this.net = net
+    this.localSeed = this.params.seed
+    net.on('close', () => {
+      if (this.net === net) this.leaveRoom('Disconnected. Please rejoin the room.')
+    })
+    net.on('seat_cpu_takeover', ({seat}) => {
+      const player = this.board?.players.find(p => p.seat === seat)
+      if (!player) return
+      player.cpu = this.board.v(player.id).cpu = true
+      const info = this.hp.players.find(p => p.seat === seat)
+      if (info) info.cpu = true
+    })
+    this.board = null
+    this.go(new LobbyScene(this, url))
+  }
+
+  disconnect() {
+    if (!this.net) return
+    const net = this.net
+    this.net = null
+    net.close()
+    this.params.seed = this.hp.seed = this.localSeed
+    this.rng = rngFrom(this.localSeed)
+    this.hp.stage = null
+  }
+
+  leaveRoom(message = '') {
+    this.disconnect()
+    const title = new TitleScene(this)
+    title.started = true; title.logoT = 1; title.error = message
+    this.go(title)
+  }
+
+  startTitle() { this.disconnect(); this.go(new TitleScene(this), 'stripe') }
+  startSelect() {
+    if (this.scene?.name === 'results') this.disconnect()
+    this.go(new SelectScene(this), 'stripe')
+  }
 
   startGame(players) {
+    // CPU 선택 애니메이션과 무작위 캐릭터에 소비한 난수는 보드에 전달하지 않는다.
+    if (this.net?.inRoom) this.rng = rngFrom(this.params.seed)
     this.hp.players = players.map(p => ({id: p.id, seat: p.seat, cpu: p.cpu}))
     this.hp.minigamesPlayed = []
     this.hp.duelsPlayed = []
