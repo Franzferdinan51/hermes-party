@@ -131,12 +131,12 @@ test('선택 중 방장이 나가면 새 방장이 빈 좌석을 CPU로 채워 �
   assert.equal(msg.from, 1); assert.deepEqual(msg.players.map(p => p.cpu), [true, false, true, true])
 })
 
-test('온라인 미니게임: 게스트의 짧은 입력을 30Hz로 보내고 두 화면에서 방장 결과만 한 번 정산한다', {timeout: 6000}, async t => {
+async function startMinigame(t, id) {
   const {host, guest, both} = await picking(t)
   const people = roster.slice(0, 4).map(({login: id, name}, seat) => ({id, seat, name, cpu: seat >= 2}))
   const boardReady = both('enter_board')
   host.net.send('enter_board', {players: people}); await boardReady
-  const mg = BY_ID['token-rush']
+  const mg = BY_ID[id]
   for (const app of [host, guest]) {
     app.scene.leave()
     app.wipe = (_, {onCovered}) => onCovered()
@@ -148,6 +148,11 @@ test('온라인 미니게임: 게스트의 짧은 입력을 30Hz로 보내고 �
     app.match.enter(); t.after(() => app.match.leave())
     for (let n = 0; n < 170; n++) app.step(app.match)
   }
+  return {host, guest, both, mg}
+}
+
+test('온라인 미니게임: 게스트의 짧은 입력을 30Hz로 보내고 두 화면에서 방장 결과만 한 번 정산한다', {timeout: 6000}, async t => {
+  const {host, guest, both, mg} = await startMinigame(t, 'token-rush')
   guest.step(guest.match, 'a')
   assert.equal(guest.match.stage, 'rules')
   const start = next(guest.net, 'mg_state')
@@ -156,7 +161,7 @@ test('온라인 미니게임: 게스트의 짧은 입력을 30Hz로 보내고 �
   assert.equal(guest.match.stage, 'play')
   const packets = []
   host.net.on('mg_input', msg => { if (msg.from === 1) packets.push(msg) })
-  guest.input.held.add('0:right')
+  guest.input.held.add('1:right')
   for (let n = 0; n < 60; n++) guest.step(guest.match, n === 0 ? 'a' : null)
   // 같은 연결에서 다음 메시지가 도착하면 앞선 입력도 모두 도착한 상태다.
   const fence = next(host.net, 'event_preview'); guest.net.send('event_preview'); await fence
@@ -179,6 +184,57 @@ test('온라인 미니게임: 게스트의 짧은 입력을 30Hz로 보내고 �
   }
 })
 
+test('온라인 미니게임: 개인 좌석이 달라도 포인터·클릭·슬라이드는 같은 틱에 한 번만 적용된다', {timeout: 6000}, async t => {
+  const {host, guest} = await startMinigame(t, 'rate-limit-dash')
+  const apps = [host, guest], views = apps.map(app => app.match.makeCtx(app.match.rng))
+  assert.deepEqual(views.map(ctx => ctx.viewerSeat), [0, 1])
+  assert.deepEqual(apps.map(app => app.input.localSeat), [0, 1])
+  const target = new EventTarget()
+  guest.input.attach(target)
+  const fire = (type, clientX) => target.dispatchEvent(Object.assign(new Event(type), {clientX, clientY: 83.8, button: 0}))
+  const snapshots = [[], []]
+  const tick = (i, dt) => {
+    const app = apps[i], {input} = views[i]
+    app.match.relay.update(dt, app, () => snapshots[i].push({
+      host: input.pointer(0), guest: input.pointer(1), down: input.down(1, 'a'), click: input.pressed(1, 'a'),
+      left: input.pressed(1, 'left'), right: input.pressed(1, 'right'), up: input.down(0, 'up'),
+    }))
+    app.input.endStep()
+  }
+  const send = async () => {
+    const sent = next(host.net, 'mg_input')
+    for (let i = 0; i < 2; i++) { guest.match.relay.capture(guest.input, 1 / 60); guest.input.endStep() }
+    const packet = await sent
+    const frame = next(guest.net, 'mg_state')
+    tick(0, 1 / 30); await frame
+    return packet
+  }
+  const keys = new EventTarget(); host.input.attach(keys)
+  keys.dispatchEvent(Object.assign(new Event('keydown'), {code: 'ArrowUp'}))
+  fire('pointerdown', 50.2); fire('pointermove', 63.2)
+  const first = await send()
+  assert.deepEqual([first.ax, first.ay], [63, 84])
+  assert.equal(views[1].input.pointer(1), null, '게스트는 로컬 포인터를 미리 읽지 않는다')
+  fire('pointerup', 63.2); fire('pointermove', 77.2); await send()
+  fire('pointermove', 102.2); await send()
+  fire('pointermove', 62.2); await send()
+  fire('blur'); await send()
+  keys.dispatchEvent(Object.assign(new Event('pointermove'), {clientX: 703.9, clientY: -6.3}))
+  await send()
+  tick(1, 0) // 느린 게스트가 여러 프레임을 한 번에 재생한다.
+  assert.deepEqual(snapshots[0], snapshots[1])
+  assert.deepEqual(snapshots[0].map(s => [s.guest, s.down, s.click, s.left, s.right]), [
+    [{x: 63, y: 84}, true, true, false, false],
+    [{x: 77, y: 84}, false, false, false, true],
+    [{x: 102, y: 84}, false, false, true, false],
+    [{x: 62, y: 84}, false, false, false, true],
+    [null, false, false, false, false],
+    [null, false, false, false, false],
+  ])
+  assert.ok(snapshots[0].every(s => s.up))
+  assert.deepEqual(snapshots[0].map(s => s.host), [null, null, null, null, null, {x: 640, y: 0}])
+})
+
 const roster = buildRoster(JSON.parse(readFileSync(new URL('../assets/sprites/roster.source.json', import.meta.url))))
 function shell(net = null) {
   const assets = new Assets(), input = new Input()
@@ -187,7 +243,7 @@ function shell(net = null) {
     startSelect() { this.next = new SelectScene(this) }, startGame(players) { this.lineup = players },
     startLobby(options) { this.request = options }, logError: msg => assert.fail(msg),
     step(scene, key, dt = 1 / 60) {
-      if (typeof key === 'string') input.fresh.add(`0:${key}`)
+      if (typeof key === 'string') input.fresh.add(`${input.localSeat ?? 0}:${key}`)
       else if (key) input.pointer(key)
       scene.update(dt); input.endStep()
     },

@@ -43,25 +43,39 @@ const KEYS = ['up', 'down', 'left', 'right', 'a', 'back']
 const BIT = {up: 1, down: 2, left: 4, right: 8, a: 16, back: 32, b: 32}
 const TICK = 1 / 30
 
+// 패킷에 좌표가 없으면 키보드 전용 입력이다. 방장도 전송한 정수 좌표만 사용한다.
+function aim(ax, ay) {
+  if (!Number.isFinite(ax) || !Number.isFinite(ay)) return null
+  return {ax: clamp(Math.round(ax), 0, 640), ay: clamp(Math.round(ay), 0, 360)}
+}
+
 // 방장은 각 틱의 실제 입력을 확정한다. 게스트는 같은 고정 간격으로 그 입력만 재생한다.
 // 게임별 내부 상태나 이미지 객체를 직렬화할 필요 없이 느린 화면도 따라잡을 수 있다.
 class MatchRelay {
-  constructor(net, match, players) {
+  constructor(net, match, players, scrub) {
     this.net = net
     this.match = match
     this.players = players
     this.elapsed = this.inputT = this.edges = this.tick = 0
     this.masks = [0, 0, 0, 0]
+    this.aims = [null, null, null, null]
+    this.frameAims = []
+    this.scrub = scrub
+    this.lastSlide = 0
     this.frames = []
     this.frame = []
     this.input = {
       down: (i, key) => !!(this.frame[players[i]?.seat] & BIT[key]),
       pressed: (i, key) => !!(this.frame[players[i]?.seat] & (BIT[key] << 6)),
+      pointer: i => {
+        const p = this.frameAims[players[i]?.seat]
+        return p ? {x: p.ax, y: p.ay} : null
+      },
     }
     this.off = [
       net.on('mg_input', msg => {
         if (msg.match !== match || msg.from === net.seat || !net.isHost) return
-        this.record(msg.seat, msg.mask, msg.pressed)
+        this.record(msg.seat, msg.mask, msg.pressed, aim(msg.ax, msg.ay))
       }),
       net.on('mg_state', msg => {
         if (msg.match !== match || msg.from === net.seat) return
@@ -73,28 +87,35 @@ class MatchRelay {
       }),
       net.on('seat_cpu_takeover', ({seat}) => {
         this.masks[seat] = 0
+        this.aims[seat] = null
         const player = players.find(p => p.seat === seat)
         if (player) player.cpu = true
       }),
     ]
   }
 
-  record(seat, mask, pressed) {
+  record(seat, mask, pressed, pointer) {
+    this.aims[seat] = pointer
     this.masks[seat] = (mask & 63) | ((pressed & 63) << 6) | (this.masks[seat] & 0xfc0)
   }
 
   capture(input, dt) {
     const {net, match} = this, seat = net.seat
     if (!this.players.some(p => p.seat === seat && !p.cpu)) return
-    for (const key of KEYS) if (input.anyPressed(key)) this.edges |= BIT[key]
-    if (input.code('Space')) this.edges |= BIT.a
+    for (const key of KEYS) if (input.pressed(seat, key)) this.edges |= BIT[key]
+    // 조준 게임의 마우스 이동은 방향키가 아니다. Sky Launch만 전송 주기당 한 번 교대로 충전한다.
+    if (this.scrub && Math.abs(input.swipeX) >= 14 && !(this.edges & (BIT.left | BIT.right))) {
+      this.lastSlide = -this.lastSlide || Math.sign(input.swipeX)
+      this.edges |= this.lastSlide < 0 ? BIT.left : BIT.right
+    }
     this.inputT += dt
     if (this.inputT + 1e-9 < TICK) return
     this.inputT -= TICK
-    let mask = input.codeDown?.('Space') ? BIT.a : 0
-    for (const key of KEYS) if ([0, 1, 2, 3].some(i => input.down(i, key))) mask |= BIT[key]
-    net.send('mg_input', {match, seat, mask, pressed: this.edges})
-    if (net.isHost) this.record(seat, mask, this.edges)
+    let mask = 0
+    for (const key of KEYS) if (input.down(seat, key)) mask |= BIT[key]
+    const p = input.pointerPos, pointer = aim(p?.x, p?.y)
+    net.send('mg_input', {match, seat, mask, pressed: this.edges, ...pointer})
+    if (net.isHost) this.record(seat, mask, this.edges, pointer)
     this.edges = 0
   }
 
@@ -103,6 +124,7 @@ class MatchRelay {
     if (!this.finish) this.capture(app.input, dt / (app.params.speed || 1))
     for (const msg of this.frames) {
       this.frame = msg.inputs
+      this.frameAims = msg.aims ?? []
       this.tick = msg.tick
       for (const p of this.players) p.cpu = !!(msg.cpus & (1 << p.seat))
       step()
@@ -119,7 +141,9 @@ class MatchRelay {
     }
     this.frame = this.masks.slice()
     this.masks = this.masks.map(bits => bits & 63)
-    net.send('mg_state', {match, tick: ++this.tick, inputs: this.frame, cpus})
+    this.frameAims = this.aims.slice()
+    const aims = this.frameAims.some(Boolean) ? this.frameAims : undefined
+    net.send('mg_state', {match, tick: ++this.tick, inputs: this.frame, cpus, aims})
     step()
   }
 
@@ -157,18 +181,23 @@ export class MinigameScene {
     const team = id => pending.teams ? (pending.teams.A.includes(id) ? 'A' : 'B') : null
     // D2: ctx.players in SEAT order (P1..P4), index = position, seat = select-screen seat; input index -> seat keys.
     this.players = seatOrderedPlayers(this.order.map(id => board.v(id)), {team, frames: id => app.sprites.frames(id)})
+    // 화면 주인은 실제 좌석 번호다. 시뮬레이션은 양쪽 모두 같은 플레이어 순서와 입력을 쓴다.
+    const humans = this.humanSeats()
+    this.viewerSeat = app.net?.connected ? app.net.seat : humans.length === 1 ? humans[0] : null
     // Teams card layout: real teams, or challenger vs rival for a duel.
     this.cardTeams = duel ? {A: [duel.player], B: [duel.rival]} : pending.teams
     this.rng = rngFrom((app.params.seed * 977 + board.round * 7919 + (duel ? 104729 * (1 + (board.duelCount ?? 0)) : 13)) >>> 0)
     if (app.net?.inRoom) {
       const match = `${board.round}:${duel ? board.duelCount : 'round'}:${mg.id}`
-      this.relay = new MatchRelay(app.net, match, this.players)
+      this.relay = new MatchRelay(app.net, match, this.players, mg.id === 'rate-limit-dash')
       app.net.replayMatch?.(match)
     }
     this.co = new Co(this.flow())
   }
 
   enter() {
+    this.previousSeat = this.app.input.localSeat ?? null
+    this.app.input.setLocalSeat?.(this.viewerSeat)
     this.app.hp.scene = 'minigame'
     this.app.hp.stage = 'teams'
     this.app.audio.bgm('minigame_intro')
@@ -189,7 +218,7 @@ export class MinigameScene {
   /**
    * How-to-Play choice: a human's A starts, a human's B (back key) practises; CPU-only starts after 4 s.
    * Mouse/touch: the bottom bar is two hit areas, "A: Start" (left half) and "B: Practice" (right half); taps are
-   * taken by position so a tap on Practice does not also start through the P1 `a` it synthesises.
+   * taken by position so a tap on Practice does not also start through the `a` it synthesises.
    */
   howtoChoice() {
     if (this.relay) {
@@ -312,6 +341,7 @@ export class MinigameScene {
 
   /** Called by the app once the next scene is in place (screen covered): free the minigame instance now. */
   leave() {
+    this.app.input.setLocalSeat?.(this.previousSeat ?? null)
     this.relay?.close()
     this.app.canvas?.removeEventListener?.('pointermove', this.hoverButton)
     this.app.canvas?.removeEventListener?.('pointerleave', this.clearHover)
@@ -323,7 +353,7 @@ export class MinigameScene {
   makeCtx(rng) {
     const app = this.app
     return {
-      width: 640, height: 360,
+      width: 640, height: 360, viewerSeat: this.viewerSeat, // 그리기 전용
       players: this.relay ? this.players : this.players.map(p => ({...p})),
       input: this.relay?.input ?? minigameInput(app.input, this.players),
       sfx: name => app.audio.sfx(name),
@@ -516,7 +546,8 @@ export class MinigameScene {
       text(g, 'HOW TO PLAY', 320, 29, {size: 22, weight: 900, color: C.marble, outline: C.deep, align: 'center'})
       this.drawPreview(g)
       this.drawRules(g)
-      this.players.forEach((pl, i) => this.drawControls(g, pl, i))
+      if (this.viewerSeat !== null) this.drawPCControls(g)
+      else this.players.forEach((pl, i) => this.drawControls(g, pl, i))
       const left = Math.max(0, Math.ceil(RULES_AUTO - this.stageT))
       if (this.relay && !this.relay.net.isHost) {
         text(g, 'Waiting for the host to start…', 320, 334, {size: 14, color: C.marble, align: 'center'})
@@ -596,6 +627,32 @@ export class MinigameScene {
     text(g, 'CONTROLS', x, split, {size: 12, color: C.lilac, weight: 900})
     rect(g, x + 78, split - 5, w - 78, 1, C.peri2)
     controls.forEach((line, i) => text(g, line, x, split + 15 + i * 14, {size: 12, color: C.marble, maxWidth: w}))
+  }
+
+  drawPCControls(g) {
+    const seat = this.viewerSeat, pl = this.players.find(p => p.seat === seat), accent = SEAT[seat]
+    card(g, 18, 233, 604, 66, {r: 14, border: accent, top: C.indigo})
+    pill(g, 77, 242, 35, 19, {fill: accent, border: accent})
+    text(g, `P${seat + 1}`, 94, 256, {size: 12, align: 'center', color: C.deep, shadow: null})
+    if (!pl) { // LAN에서 다른 두 사람의 결투를 관전 중이다.
+      text(g, 'Spectating this duel', 320, 272, {size: 16, align: 'center', color: C.white})
+      return
+    }
+    this.app.sprites.head?.(g, pl.id, 29, 245, 42)
+    const team = this.teamOf(pl.id)
+    const role = team ? TEAM_NAME[this.kind][team === 'A' ? 0 : 1] : 'YOU'
+    text(g, role, 119, 256, {size: 11, color: accent, maxWidth: 69})
+    text(g, pl.name, 77, 282, {size: 14, color: C.white, maxWidth: 111})
+    rect(g, 196, 243, 1, 46, C.peri2)
+    const column = (x, title, keys, color, w) => {
+      text(g, title, x, 254, {size: 12, color, align: 'center', maxWidth: w})
+      keyCap(g, keys, x - w / 2, 262, color, {w, h: 27, size: 14})
+    }
+    const aim = this.mg.id === 'grounding-check' || (this.mg.id === 'branch-prediction' && team === 'A')
+    const move = this.mg.id === 'rate-limit-dash' ? 'Move · Mouse slide' : aim ? 'Move · Mouse aim' : 'Move'
+    column(282, move, 'WASD / Arrows', C.marble, 146)
+    column(440, 'A  ·  F / Enter', 'Space / Click', C.green, 136)
+    column(565, 'B  ·  Back', 'Q / Esc', C.lilac, 86)
   }
 
   drawControls(g, pl, i) {

@@ -245,6 +245,37 @@ test('How-to-Play: wide preview, separate objective and controls, four key sets 
   }
 })
 
+test('개인 화면: 사람 한 명의 실제 좌석을 넘기고 조작 안내와 입력을 장면 안에서만 바꾼다', () => {
+  const {app, b} = boardRig()
+  b.order = [b.order[2], b.order[0], b.order[3]] // P2가 빠져 P3의 입력 인덱스는 1이다.
+  const target = new EventTarget()
+  app.input.attach(target)
+  for (const [humans, seat] of [[[2], 2], [[0], 0], [[0, 2], null], [[], null]]) {
+    for (const id of b.order) b.v(id).cpu = !humans.includes(b.v(id).seat)
+    const scene = new MinigameScene(app, {mg: BY_ID['rate-limit-dash'], board: b, pending: {kind: '4way'}})
+    scene.enter(); scene.showHowTo(); scene.anim.update(1)
+    const ctx = scene.makeCtx(rngFrom(3)), g = canvasRig()
+    assert.equal(ctx.viewerSeat, seat)
+    assert.equal(app.input.localSeat, seat)
+    scene.draw(g)
+    const labels = g.calls.filter(([op, , , y]) => op === 'fillText' && y > 230 && y < 305).map(c => c[1])
+    assert.equal(labels.includes('WASD / Arrows'), seat !== null)
+    if (seat !== null) {
+      assert.deepEqual([...new Set(labels.filter(s => /^P[1-4]$/.test(s)))], [`P${seat + 1}`])
+      assert.match(labels.join(' '), /Space \/ Click/); assert.match(labels.join(' '), /Mouse/)
+      const i = seat === 2 ? 1 : 0
+      target.dispatchEvent(Object.assign(new Event('keydown'), {code: 'ArrowLeft'}))
+      assert.ok(ctx.input.down(i, 'left'))
+      app.input.pointer({x: 418, y: 330}); assert.equal(scene.howtoChoice(), 'practice')
+      assert.ok(!ctx.input.pressed(i, 'a'))
+      target.dispatchEvent(Object.assign(new Event('keydown'), {code: 'Space'}))
+      assert.equal(scene.howtoChoice(), 'start')
+    } else assert.ok(labels.includes('P1') && labels.includes('P3') && labels.includes('P4'))
+    scene.leave(); assert.equal(app.input.localSeat, null)
+    assert.ok(!app.input.anyPressed('a') && !app.input.codeDown('ArrowLeft'))
+  }
+})
+
 test('How-to-Play: practice timer clears the opening hint in Hot Potato Bomb', () => {
   const {app, b} = boardRig({cpu: false})
   const scene = new MinigameScene(app, {mg: BY_ID['merge-conflict'], board: b, pending: {kind: '4way'}})
@@ -275,6 +306,59 @@ test('input: solo aliases are edges and holds, never shared with P2 or carried i
     assert.equal(input.pressed(0, 'a'), false); assert.ok(input.take(1, 'a'))
     target.dispatchEvent(new Event('blur')); input.endStep(); assert.ok(!input.down(1, 'a'))
   }
+})
+
+test('개인 PC: 모든 이동·확인 키는 지정 좌석만 누르고 공유 모드에서는 원래 좌석을 따른다', () => {
+  const input = new Input(), target = new EventTarget()
+  input.attach(target)
+  const key = (code, type = 'keydown') => target.dispatchEvent(Object.assign(new Event(type), {code}))
+  assert.equal(input.localSeat, null)
+  for (const seat of [0, 1, 2, 3]) {
+    input.setLocalSeat(seat)
+    for (const [action, codes] of Object.entries({up: ['KeyW', 'ArrowUp'], left: ['KeyA', 'ArrowLeft'],
+      down: ['KeyS', 'ArrowDown'], right: ['KeyD', 'ArrowRight'], a: ['Space', 'KeyF', 'Enter'], back: ['KeyQ', 'Escape']})) {
+      for (const code of codes) {
+        key(code)
+        assert.deepEqual([...input.fresh], [`${seat}:${action}`], code)
+        input.endStep(); assert.ok(input.down(seat, action))
+        key(code, 'keyup'); assert.ok(!input.down(seat, action))
+      }
+    }
+    key('KeyD'); key('ArrowRight'); key('KeyD', 'keyup')
+    assert.ok(input.down(seat, 'right'))
+  }
+  input.setLocalSeat(null)
+  assert.ok(!input.anyPressed('right') && !input.down(3, 'right'))
+  for (const code of ['KeyF', 'Enter', 'KeyH', 'Numpad0', 'Space']) key(code)
+  assert.deepEqual([...input.fresh], ['0:a', '1:a', '2:a', '3:a'])
+})
+
+test('개인 PC: 논리 좌표와 한 스텝의 슬라이드·클릭은 해당 좌석에서만 읽힌다', () => {
+  const input = new Input(), target = new EventTarget(), view = input.view([0, 3])
+  input.attach(target, (x, y) => ({x: x / 2, y: y / 2}))
+  const fire = (type, clientX, button = 0) => target.dispatchEvent(Object.assign(new Event(type), {clientX, clientY: 80, button}))
+  assert.equal(input.pointerPos, null)
+  input.setLocalSeat(3)
+  assert.equal(view.pointer(1), null); assert.equal(view.swipe(1), 0)
+  fire('pointermove', 200); assert.equal(view.swipe(1), 0)
+  fire('pointermove', 180); fire('pointermove', 140)
+  assert.deepEqual(view.pointer(1), {x: 70, y: 40}); assert.equal(view.swipe(1), -30)
+  assert.equal(view.pointer(0), null); assert.equal(view.swipe(0), 0)
+  fire('pointerdown', 142, 2); assert.ok(!input.anyPressed('a'))
+  fire('pointerdown', 144)
+  assert.ok(input.mouseDown && input.mouseFresh && view.pressed(1, 'a') && !view.pressed(0, 'a'))
+  assert.deepEqual(input.takeTaps(), [{x: 72, y: 40}]); assert.ok(!view.pressed(1, 'a'))
+  input.endStep()
+  assert.deepEqual(view.pointer(1), {x: 72, y: 40}); assert.equal(view.swipe(1), 0)
+  assert.ok(view.down(1, 'a') && !input.mouseFresh)
+  target.dispatchEvent(Object.assign(new Event('keydown'), {code: 'Space'}))
+  fire('pointerup', 144); assert.ok(!input.mouseDown && view.down(1, 'a'))
+  fire('pointerdown', 144); input.takeTaps(); assert.ok(view.pressed(1, 'a'))
+  fire('blur'); assert.ok(!input.mouseDown && !view.down(1, 'a')); assert.equal(view.pointer(1), null)
+  fire('pointerdown', 150); input.endStep(); fire('pointercancel')
+  assert.ok(!view.down(1, 'a')); assert.equal(view.pointer(1), null)
+  input.setLocalSeat(null); fire('pointerdown', 170); fire('pointermove', 210)
+  assert.ok(view.pressed(0, 'a')); assert.equal(view.pointer(0), null); assert.equal(view.swipe(0), 0)
 })
 
 test('board: finishing a solo game restores Enter to P2 before the next seat selection', () => {

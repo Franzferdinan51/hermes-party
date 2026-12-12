@@ -81,7 +81,7 @@ async function pair(t) {
         this.board.enter()
       },
       step(key) {
-        if (key) this.input.fresh.add(`0:${key}`) // LAN에서는 각자 자기 브라우저의 F 키를 쓴다.
+        if (key) this.input.fresh.add(`${this.input.localSeat ?? 0}:${key}`)
         const scene = this.match ?? this.board ?? this.pick
         scene.update(net === host ? 1 / 30 : 1 / 45)
         this.input.endStep()
@@ -120,6 +120,14 @@ function play({board: b, net}) {
 
 test('실서버: 방 생성 → 참가·개명·준비 → 로딩·선택 → 순서 주사위·턴 동기화 → 이탈 좌석 CPU 진행', {timeout: 12000}, async t => {
   const apps = await pair(t), [h, g] = apps
+  // 브라우저의 RoomClient와 달리 Node용 NetClient는 룰렛 중 먼저 온 틱을 보관하지 않는다.
+  // 느린 게스트도 실제 수신한 첫 틱부터 재생하도록 장면 진입 시점에 전달한다.
+  const early = []
+  const stop = g.net.on('mg_state', msg => early.push(msg))
+  g.net.replayMatch = match => {
+    stop()
+    for (const msg of early) if (msg.match === match) g.net.emit('mg_state', msg)
+  }
   assert.equal(h.board.spaces.size, 56)
   assert.deepEqual([OLYMPUS.width, OLYMPUS.height], [2560, 1440])
   // 게스트가 아직 화면 전환 중인 사이 먼저 도착한 방장·CPU 타격도 재생해야 한다.
@@ -147,10 +155,16 @@ test('실서버: 방 생성 → 참가·개명·준비 → 로딩·선택 → �
   }
   const finishes = apps.map(() => [])
   apps.forEach(({net}, i) => net.on('mg_finish', msg => finishes[i].push(msg)))
+  await until(apps, () => apps.every(a => a.match), () => 'a')
+  assert.deepEqual(apps.map(a => a.match.viewerSeat), [0, 1])
+  assert.deepEqual(apps.map(a => a.input.localSeat), [0, 1])
+  const matches = apps.map(a => a.match)
   await until(apps, () => apps.every(a => a.hp.minigamesPlayed.length === 1), () => 'a')
+  assert.deepEqual(matches[0].proposed, matches[1].proposed, '서버 결과로 덮기 전의 순위도 일치해야 한다')
   assert.deepEqual(finishes[0], finishes[1]); assert.equal(finishes[0].length, 1)
   const [finish] = finishes[0]
   assert.equal(finish.from, 0)
+  assert.deepEqual(matches[0].proposed, {ranking: finish.ranking, winners: finish.winners})
   for (const a of apps) {
     assert.deepEqual(a.hp.minigamesPlayed, [a.hp.roulette.game])
     assert.deepEqual(a.board.game.trace.at(-1).action,
@@ -325,11 +339,15 @@ if (process.env.PARTY_BROWSER === '1') test('Chromium 두 탭: 실서버 방 입
   await h.waitForFunction(() => __APP.net.room.seats[1].ready)
   await Promise.all(tabs.map(p => p.evaluate(() => {
     window.actions = []; window.finishes = []; window.stages = new Set(); window.netErrors = []
+    window.views = new Set(); window.proposals = {}; window.aimTicks = []
     // 장면 진입 전 메시지를 보관하는 RoomClient의 리스너 수를 바꾸지 않는다.
     __APP.net.socket.addEventListener('message', e => {
       const msg = JSON.parse(e.data)
       if (msg.type === 'board_action') actions.push(msg)
       if (msg.type === 'mg_finish') finishes.push(msg)
+      if (msg.type === 'mg_state' && msg.aims?.[1]?.ax === 412 && msg.aims[1].ay === 179) {
+        aimTicks.push([msg.match, msg.tick])
+      }
     })
     __APP.net.on('error', m => netErrors.push(m.code))
   })))
@@ -353,6 +371,16 @@ if (process.env.PARTY_BROWSER === '1') test('Chromium 두 탭: 실서버 방 입
       const {scene, stage} = __HP, {net, board: b} = __APP
       stages.add(stage)
       if (scene === 'results' || !net) return
+      if (scene === 'minigame') {
+        const match = __APP.scene
+        views.add(match.viewerSeat)
+        if (match.proposed) proposals[match.relay.match] = match.proposed
+        if (stage === 'play' && net.seat === 1 && !match.duel && !__APP.input.pointerPos) {
+          for (const type of ['pointermove', 'pointerdown', 'pointerup']) {
+            window.dispatchEvent(new PointerEvent(type, {clientX: 824, clientY: 358, isPrimary: true, button: 0}))
+          }
+        }
+      }
       const me = b.v(b.active)?.seat === net.seat
       const w = b.widgets.find(w => w.options && w.chosen === null && w.anim.v === 1)
       let code
@@ -371,23 +399,27 @@ if (process.env.PARTY_BROWSER === '1') test('Chromium 두 탭: 실서버 방 입
     console.error('중단 지점:', await Promise.all(tabs.map(state)))
     throw err
   }
-  const [a, b] = await Promise.all(tabs.map(async p => {
+  const [a, b] = await Promise.all(tabs.map(async (p, i) => {
     const end = await state(p)
     assert.deepEqual(end.errors, []); assert.equal(end.scene, 'results')
+    assert.deepEqual(await p.evaluate(() => [[...views], __APP.input.localSeat]), [[i], null])
     return p.evaluate(() => ({seed: __HP.seed, trace: __APP.board.game.trace, final: __APP.board.game.state,
       standings: __HP.standings, winners: __HP.winners, games: __HP.minigamesPlayed, duels: __HP.duelsPlayed,
-      players: __HP.players, actions, finishes, roulette: stages.has('roulette'), play: stages.has('play')}))
+      players: __HP.players, actions, finishes, proposals, aimTicks, roulette: stages.has('roulette'), play: stages.has('play')}))
   }))
   assert.deepEqual(errors, []); assert.deepEqual(a, b)
   assert.equal(await h.evaluate(() => __APP.board.players[1].name), '하늘')
   assert.equal(a.games.length, 10); assert.ok(a.roulette && a.play)
   assert.equal(a.finishes.length, a.games.length + a.duels.length)
   assert.ok(a.finishes.every(m => m.from === 0))
+  assert.ok(a.aimTicks.length > 0, '게스트의 논리 좌표를 양쪽에서 수신했다')
+  for (const {match, ranking, winners} of a.finishes) assert.deepEqual(a.proposals[match], {ranking, winners}, match)
   assert.equal(a.actions.filter(m => m.action.type === 'roll').length, 40)
   assert.ok(a.actions.every(m => m.from === (m.seat === 1 ? 1 : 0)))
   const count = type => a.trace.filter(e => e.action.type === type).length
   console.log('두 탭 일치:', {url, seed: a.seed, rounds: a.games.length, duels: a.duels.length,
-    rolls: count('roll'), shops: count('shop-buy'), green: count('event-result'), steps: a.actions.length, errors})
+    rolls: count('roll'), shops: count('shop-buy'), green: count('event-result'), steps: a.actions.length,
+    proposals: Object.keys(a.proposals).length, aimTicks: a.aimTicks.length, errors})
   await g.close()
   await h.waitForFunction(() => __APP.board.players[1].cpu && __HP.players[1].cpu && __APP.net.room.seats[1].cpu)
 })
