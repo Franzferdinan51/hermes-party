@@ -37,6 +37,8 @@ export class AudioDirector {
     this.small = new Map()    // url -> Promise<AudioBuffer|null>
     this.lastSfx = new Map()  // slot -> last audible start (AudioContext seconds)
     this.duckUntil = 0
+    this.jingleUntil = 0
+    this.jinglePending = 0
     this.minigameIndex = 0
   }
 
@@ -224,6 +226,13 @@ export class AudioDirector {
     for (const f of Object.values(this.manifest.sfx ?? {})) if (f) this.loadSmall(this.url(f))
   }
 
+  /** Seconds left on any playing or loading jingle (0 when muted or idle). */
+  jingleRemaining() {
+    if (this.muted || !this.ctx) return 0
+    if (this.jinglePending) return Math.max(0.2, this.jingleUntil - this.ctx.currentTime)
+    return Math.max(0, this.jingleUntil - this.ctx.currentTime)
+  }
+
   /**
    * Play a jingle. duck=true (every in-game jingle): the BGM keeps playing and ducks 9 dB over DUCK_RAMP,
    * the jingle starts once the duck is down, the BGM restores after it. A BGM change while ducked
@@ -234,7 +243,9 @@ export class AudioDirector {
     const entry = this.manifest.jingles?.[name]
     this.log('jingle', {name, duck, delay, bgm: this.current?.key ?? null})
     if (this.muted || !this.ctx || !entry?.file) return
+    this.jinglePending += 1
     this.loadSmall(this.url(entry.file)).then(buffer => {
+      this.jinglePending -= 1
       if (!buffer || !this.ctx) return
       const ctx = this.ctx
       const now = ctx.currentTime
@@ -246,9 +257,10 @@ export class AudioDirector {
       src.connect(gain)
       gain.connect(this.master)
       src.start(start)
+      const end = start + buffer.duration
+      this.jingleUntil = Math.max(this.jingleUntil, end)
       if (duck) {
         const g = this.duck.gain
-        const end = start + buffer.duration
         const until = Math.max(this.duckUntil, end)
         g.cancelScheduledValues(now)
         g.setValueAtTime(g.value, now)

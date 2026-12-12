@@ -11,6 +11,9 @@ import {Input} from '../src/ui/input.mjs'
 import {TitleScene} from '../src/scenes/title.mjs'
 import {SelectScene} from '../src/scenes/select.mjs'
 import {ResultsScene} from '../src/scenes/results.mjs'
+import {BoardScene, OVERVIEW} from '../src/scenes/board.mjs'
+import {OLYMPUS, BOARD_ART} from '../src/engine/boards/olympus.mjs'
+import {BoardGame} from '../src/engine/engine.mjs'
 import * as ui from '../src/ui/draw.mjs'
 import {Transition} from '../src/ui/transition.mjs'
 
@@ -172,6 +175,171 @@ function shellApp() {
     startGame(players) { actions.push(players.map(p => p.seat)) },
   }
 }
+
+function boardRig({cpu = true, count = 4, speed = 1, auto = false} = {}) {
+  const app = shellApp()
+  app.params = {seed: 3, speed, auto}
+  app.hp.events = []
+  const players = app.roster.slice(0, count).map(({login: id, name}, seat) => ({id, name, seat, cpu}))
+  const b = new BoardScene(app, players)
+  const step = (key, seat = 0) => {
+    if (key) app.input.fresh.add(`${seat}:${key}`)
+    b.update(1 / 60); app.input.endStep()
+  }
+  const until = (fn, seconds = 35) => {
+    for (let i = 0; i < seconds * 60 && !fn(); i++) step()
+    assert.ok(fn(), `board condition at ${b.t.toFixed(2)}: ${fn}`)
+  }
+  return {b, app, step, until}
+}
+
+test('board: opening visits the temple; order and regular spins wait through the very end of a jingle', () => {
+  const {b, app, step, until} = boardRig()
+  app.audio.jingleRemaining = () => 0.04
+  until(() => b.cam.shot?.zoom > 1)
+  assert.deepEqual(b.cam.shot.target, {x: 640, y: 380})
+  until(() => b.t >= 20)
+  const spins = () => app.audio.trace.filter(e => e.name === 'dice_spin').length
+  assert.equal(spins(), 0)
+  app.audio.jingleRemaining = () => 0
+  until(() => spins() === 1)
+  assert.ok([...b.view.values()].every(v => v.dice?.spin))
+  const roll = () => b.rollDice(b.v(b.order[0]))
+  until(() => b.game)
+  app.audio.jingleRemaining = () => 0.04
+  b.co = new Co(roll()); step(); assert.equal(spins(), 1)
+  app.audio.jingleRemaining = () => 0
+  step(); assert.equal(spins(), 2)
+  assert.equal(app.audio.trace.filter(e => e.name === 'turn_start').length, 1)
+})
+
+test('board: marble plaza has four fixed stands; one static blit per frame and a single Frenzy rebuild', t => {
+  const {b, app} = boardRig()
+  const xs = [...b.view.values()].map(v => v.x)
+  assert.deepEqual(xs.slice(1).map((x, i) => x - xs[i]), [56, 56, 56])
+  for (const v of b.view.values()) for (const id of ['L1', 'L35']) {
+    const tile = b.spaces.get(id)
+    assert.ok(Math.abs(v.x - tile.x) > 60 || tile.y - v.y > 80, 'players clear both adjacent tiles')
+  }
+  const orig = globalThis.OffscreenCanvas
+  t.after(() => { if (orig) globalThis.OffscreenCanvas = orig; else delete globalThis.OffscreenCanvas })
+  const rig = () => {
+    const g = canvasRig()
+    g.drawImage = (...args) => g.calls.push(['blit', ...args])
+    return g
+  }
+  globalThis.OffscreenCanvas = class {
+    constructor(w, h) { this.width = w; this.height = h; this.g = rig() }
+    getContext() { return this.g }
+  }
+  app.assets.img = path => path.startsWith('assets/ui/spaces/') || path === BOARD_ART.image ? path : null
+  const g = rig()
+  b.draw(g); b.draw(g)
+  const baked = b.bakedBoard
+  assert.equal(baked.width, BOARD_ART.width)
+  assert.equal(g.calls.filter(([op, src]) => op === 'blit' && src === baked).length, 2)
+  const tiles = () => b.bakedBoard.g.calls.filter(([op]) => op === 'blit').map(c => c[1])
+  assert.equal(tiles().filter(path => path === BOARD_ART.image).length, 1)
+  assert.ok(baked.g.calls.some(([op, label]) => op === 'fillText' && label === 'START'))
+  assert.ok(tiles().includes('assets/ui/spaces/friend.png'))
+  assert.ok(!tiles().includes('assets/ui/spaces/start.png'))
+  b.playOne({type: 'frenzy'}).next(); b.draw(g); b.draw(g)
+  assert.ok(tiles().includes('assets/ui/spaces/duel.png'))
+  assert.ok(!tiles().includes('assets/ui/spaces/friend.png'))
+  assert.equal(tiles().filter(path => path === BOARD_ART.image).length, 1)
+})
+
+test('board: four dice resolve to overhead ranks for 1.2s before the engine receives the order', () => {
+  const {b, app, until} = boardRig()
+  until(() => [...b.view.values()].every(v => v.dice?.shown))
+  const byRoll = [...b.view.values()].sort((a, b) => b.dice.shown[0] - a.dice.shown[0]).map(v => v.id)
+  until(() => b.orderRanks || b.game)
+  assert.ok(b.orderRanks, 'ranks replace the dice before turn order is committed')
+  const g = canvasRig(), start = b.t
+  until(() => b.t > start + 0.5)
+  b.drawPlayers(g)
+  for (const label of ['1st', '2nd', '3rd', '4th']) assert.ok(g.calls.some(([op, s]) => op === 'fillText' && s === label))
+  until(() => !b.orderRanks)
+  assert.ok(Math.abs(b.t - start - 1.2) < 0.05)
+  until(() => b.game)
+  assert.deepEqual(b.game.state.order, byRoll)
+  assert.equal(app.audio.trace.filter(e => e.name === 'dice_hit').length, 4)
+})
+
+test('board: multi-dice total and walking counter are readable without extended canvas or blur', () => {
+  const {b} = boardRig()
+  const v = b.v(b.order[0]), g = canvasRig()
+  Object.defineProperty(g, 'shadowBlur', {set() { assert.fail('software blur') }})
+  v.dice = {spin: false, t: 0, hitT: 0, faces: [1, 1, 1], shown: [10, 7, 9]}
+  b.drawPlayers(g)
+  for (const label of ['10', '7', '9', '= 26']) assert.ok(g.calls.some(([op, s]) => op === 'fillText' && s === label), label)
+  v.dice = null; v.counter = 6
+  g.calls.length = 0; b.drawPlayers(g)
+  assert.ok(g.calls.some(([op, s]) => op === 'fillText' && s === '6'))
+})
+
+function startTurn(options, items = []) {
+  const rig = boardRig(options), {b} = rig
+  const id = b.order[0]
+  b.game = new BoardGame(OLYMPUS, {seed: 3, players: b.order, items: {[id]: items}})
+  b.v(id).items = items.slice()
+  b.starSpace = b.game.state.star
+  b.co = new Co(b.turn())
+  return rig
+}
+
+test('board: inspect the map with arrows and WASD, return without rolling, then use a real item', () => {
+  const {b, app, step, until} = startTurn({cpu: false}, ['double-dice'])
+  const menu = () => b.widgets.find(w => w instanceof Menu && w.anim.v === 1 && w.chosen === null)
+  until(menu, 4)
+  assert.deepEqual(menu().options.map(o => o.label), ['Roll Dice', 'Use Item', 'View Board'])
+  step('up'); step('a')
+  until(() => b.mapView && b.cam.settled && b.cam.zoom === OVERVIEW)
+  assert.equal(b.mapView.distance, b.game.state.starDistance)
+  const start = {x: b.cam.x, y: b.cam.y}
+  app.input.held.add('1:right'); app.input.held.add('0:up')
+  until(() => b.cam.x > start.x + 20 && b.cam.y < start.y - 20)
+  app.input.held.clear(); app.input.codes.add('Escape'); step()
+  until(menu); assert.equal(b.cam.zoom, 1)
+  assert.deepEqual(b.game.trace, [])
+  step('down'); step('a'); until(menu)
+  assert.ok(menu().options.some(o => o.label === 'Double Dice'))
+  step('back'); until(menu)
+  assert.deepEqual(b.game.trace, [])
+  step('down'); step('a'); until(menu); step('a')
+  until(() => b.game.state.armedItem === 'double-dice')
+  until(menu)
+  assert.equal(menu().options.find(o => o.label === 'Use Item')?.enabled ?? false, false)
+  step('a'); until(() => b.v(b.active).dice)
+  assert.equal(b.v(b.active).dice.faces.length, 2)
+})
+
+test('board: CPU, autoplay and fast play bypass the action menu', () => {
+  for (const options of [{cpu: true}, {auto: true, cpu: false}, {cpu: false, speed: 8}]) {
+    const {b, until} = startTurn(options)
+    until(() => b.v(b.active)?.dice, 4)
+    assert.ok(!b.widgets.some(w => w instanceof Menu))
+  }
+})
+
+test('board: reveal uses engine colors and kind for 1.1s before roulette, without rerolling teams', () => {
+  for (const [kind, title] of Object.entries({'4way': '4-PLAYER', '1v3': '1 VS 3', '2v2': '2 VS 2', battle: 'BATTLE'})) {
+    const {b, app, until} = boardRig()
+    const colors = Object.fromEntries(b.order.map((id, i) => [id, i < 2 ? 'red' : 'blue']))
+    b.co = new Co(b.toMinigame({pending: {kind, colors}}))
+    until(() => app.hp.stage)
+    assert.equal(app.hp.stage, 'team-reveal')
+    const start = b.t, g = canvasRig()
+    assert.deepEqual(b.teamReveal.colors, colors)
+    until(() => b.t > start + 0.62)
+    b.draw(g)
+    assert.ok(g.calls.some(([op, s]) => op === 'fillText' && s === title), title)
+    until(() => app.hp.stage === 'roulette')
+    assert.ok(Math.abs(b.t - start - 1.1) < 0.04)
+    assert.equal(b.teamReveal, null)
+    assert.equal(app.hp.roulette.kind, kind)
+  }
+})
 
 test('title: host and four guests are live before unlock; the first press never skips to Select', () => {
   const app = shellApp(), scene = new TitleScene(app), g = canvasRig()

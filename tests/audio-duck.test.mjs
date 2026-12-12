@@ -94,6 +94,29 @@ test('audio: result jingle ducks the minigame BGM 9 dB (never 0), board BGM retu
   assert.ok(Math.abs(board.gain.gain.at(30) * a.duck.gain.at(30) - 0.8) < 1e-6)
 })
 
+test('audio: dice gate covers pending decodes, duck lead, delayed fanfare and the last sample', async () => {
+  const {a, ctx} = director()
+  a.manifest.jingles.turn_start = {file: 'opening.ogg'}
+  let resolve
+  a.small.set('opening.ogg', new Promise(r => { resolve = r }))
+  a.jingle('turn_start', {delay: 0.2})
+  a.jingle('minigame_win', {duck: false})
+  await tick()
+  ctx.currentTime = 5
+  assert.ok(a.jingleRemaining() > 0, 'the other completed jingle must not clear the opening gate')
+  resolve({duration: 8.523}); await tick()
+  const end = 5 + 0.2 + DUCK_RAMP + 8.523
+  ctx.currentTime = end - 0.04
+  assert.ok(Math.abs(a.jingleRemaining() - 0.04) < 1e-6)
+  ctx.currentTime = end
+  assert.equal(a.jingleRemaining(), 0)
+  a.small.set('opening.ogg', Promise.resolve(null))
+  a.jingle('turn_start'); await tick()
+  assert.equal(a.jingleRemaining(), 0, 'unavailable audio cannot block play')
+  a.muted = true; a.jingle('turn_start')
+  assert.equal(a.jingleRemaining(), 0)
+})
+
 // Scene flow with a recording audio stub: round minigame and duel both use the ducked jingle, no stopBgm.
 function runScene({duel = false} = {}) {
   const calls = []

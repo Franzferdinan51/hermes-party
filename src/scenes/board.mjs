@@ -1,15 +1,16 @@
 // Board play: order roll, turns (items, dice, walking, branches, star, spaces, duels), camera, HUD,
 // minigame roulette hand-off, frenzy. Everything is driven by engine events played back one by one.
 import {BoardGame, effectiveType} from '../engine/engine.mjs'
-import {OLYMPUS, BOARD_ART} from '../engine/boards/olympus.mjs'
+import {OLYMPUS, BOARD_ART, GEOMETRY} from '../engine/boards/olympus.mjs'
 import {chooseAction} from '../engine/cpu.mjs'
 import {pickMinigame, KIND_LABEL, MinigameBag} from '../minigames/registry.mjs'
-import {C, SEAT, text, measure, coinIcon, starIcon, diceFace, ordinal, card, pill, gradient, halo,
+import {C, SEAT, text, measure, coinIcon, starIcon, drawDiceCube, ordinal, card, pill, gradient, halo,
   polygon, drawRays, drawSparkles, roundRectPath, sweep, wings} from '../ui/draw.mjs'
-import {Speech, Menu, Banner, Float, Anim} from '../ui/widgets.mjs'
+import {Speech, Menu, Banner, Float} from '../ui/widgets.mjs'
 import {Roulette} from '../ui/roulette.mjs'
 import {Camera} from '../ui/camera.mjs'
-import {Co, clamp, lerp, easeOut, easeInOut, shuffle} from '../ui/util.mjs'
+import {KEYCAPS} from '../ui/input.mjs'
+import {Co, clamp, lerp, easeOut, easeOutBack, easeInOut, shuffle} from '../ui/util.mjs'
 
 export const ITEM_NAME = {'double-dice': 'Double Dice', 'triple-dice': 'Triple Dice', 'golden-pipe': 'Golden Pipe'}
 const STEP_T = 0.18
@@ -28,6 +29,33 @@ const CARD_W = 126, CARD_H = 39
 const CARD_POS = [7, 140, 374, 507]
 const HUD_Y = 7
 const STAR_X = 43
+const STANDS = [-84, -28, 28, 84]
+
+// Spread the first few discs along the existing marble path to open a full plaza-width gap.
+// These are view coordinates only; the engine's edges, tolls, steps and star distances stay intact.
+function boardLayout() {
+  const spaces = new Map(OLYMPUS.spaces.map(s => [s.id, {...s}]))
+  const start = spaces.get(OLYMPUS.start)
+  for (const side of [-1, 1]) {
+    const arc = [[150, 2], [202, 15], [254, 31], [305, 49], [357, 71]]
+    arc.forEach(([dx, dy], i) => {
+      const s = spaces.get(`L${side < 0 ? i + 1 : GEOMETRY.loop - i - 1}`)
+      s.x = start.x + side * dx; s.y = start.y - dy
+    })
+    spaces.get(side < 0 ? 'TN1' : 'TS7').x += side * 17
+  }
+  return spaces
+}
+
+function stand(start, seat) {
+  return {x: start.x + STANDS[seat], y: start.y - (seat % 2 ? 6 : 12)}
+}
+
+function surface(w, h) {
+  if (typeof OffscreenCanvas === 'function') return new OffscreenCanvas(w, h)
+  if (globalThis.document?.createElement) return Object.assign(document.createElement('canvas'), {width: w, height: h})
+  return null
+}
 
 function ring(g, x, y, radius, color, alpha, width = 2) {
   if (!g.arc) return
@@ -38,28 +66,83 @@ function ring(g, x, y, radius, color, alpha, width = 2) {
   g.restore()
 }
 
-// World-space weather belongs behind the tiles, so even white dice and names keep their contrast.
+// An octagonal, foreshortened marble dais. The front lip stays inside the south edge of the art.
+function drawPlaza(g, start) {
+  g.save(); g.translate(start.x, start.y - 6)
+  const rim = [[-111,-22],[-70,-63],[70,-63],[111,-22],[111,20],[71,57],[-71,57],[-111,20]]
+  const tier = (scale, dy, paint) => polygon(g, rim.map(([x, y]) => [x * scale, y * scale + dy]), paint)
+  const gold = gradient(g, -70, -60, 60, 58, '#BC7024', '#FFF8AE', C.gold, '#BD7622', '#FFDF76')
+  const marble = gradient(g, 0, -58, 0, 54, '#B4B5DA', C.white, '#FFF1CE', '#C0C1E3')
+  tier(1.03, 10, C.deep); tier(1.02, 7, C.peri2); tier(1.01, 4, C.white)
+  tier(1.02, 0, C.navy); tier(1, 0, gold); tier(0.95, 0, '#906234'); tier(0.93, 0, marble)
+  for (let i = 0; i < 24; i++) {
+    const a = i * Math.PI / 12
+    const spoke = k => [Math.cos(a + k) * 98, Math.sin(a + k) * 49]
+    polygon(g, [[0, 0], spoke(0), spoke(0.13)], '#A7A5C939')
+  }
+  for (const side of [-1, 1]) {
+    // Gilt palmettes on the lower rim and fluted gateposts framing the rear.
+    for (let i = 0; i < 6; i++) {
+      const x = side * (39 + i * 9), y = 46 - i * i * 0.53
+      polygon(g, [[x,y],[x + side * 2,y - 10],[x + side * 7,y - 14],[x + side * 6,y - 6]], '#B77528')
+      polygon(g, [[x,y],[x + side * 6,y - 12],[x + side * 5,y - 5]], '#FFEC8A')
+    }
+    const x = side * 111
+    card(g, x - 8, -72, 16, 51, {r: 3, border: C.indigo, fill: marble})
+    for (const dx of [-4, 0, 4]) polygon(g, [[x + dx - 1,-65],[x + dx + 1,-65],[x + dx,-30]], C.dim)
+    for (const y of [-75, -30]) card(g, x - 12, y, 24, 9, {r: 3, fill: gold, border: C.navy})
+    polygon(g, [[x,-91],[x+7,-81],[x,-74],[x-7,-81]], C.peri2)
+    polygon(g, [[x,-91],[x,-77],[x-7,-81]], C.lilac)
+  }
+  STANDS.forEach((x, seat) => {
+    const y = stand(start, seat).y - start.y + 6
+    pill(g, x - 24, y - 8, 48, 23, {fill: C.indigo, border: C.deep})
+    pill(g, x - 24, y - 12, 48, 22, {fill: marble, border: gold, lineWidth: 2})
+    pill(g, x - 20, y - 9, 40, 17, {fill: SEAT[seat], border: C.navy})
+  })
+  wings(g, 0, 29, 39, 31, C.gold)
+  card(g, -41, 18, 82, 28, {r: 10, border: gold, lineWidth: 3, top: C.peri2, bottom: C.indigo})
+  text(g, 'START', 0, 39, {size: 19, weight: 900, color: '#FFE58A', align: 'center', outline: C.navy})
+  g.restore()
+}
+
+let cloudSprite = null
+function getCloudSprite() {
+  if (cloudSprite !== null) return cloudSprite
+  try {
+    const c = surface(440, 140)
+    if (!c) { cloudSprite = false; return false }
+    const ctx = c.getContext('2d')
+    halo(ctx, 208, 86, 185, '#5B76AC', 0.16, 40)
+    halo(ctx, 220, 66, 192, C.white, 0.42, 22)
+    halo(ctx, 178, 56, 84, C.white, 0.36, 32)
+    halo(ctx, 260, 60, 62, C.white, 0.32, 22)
+    cloudSprite = c
+  } catch { cloudSprite = false }
+  return cloudSprite
+}
+
+// Subtle light and cached wisps drift over the stone, behind the players and dice.
 function atmosphere(g, t) {
   const sun = 1218
-  g.save(); g.globalCompositeOperation = 'screen'
-  halo(g, sun, 33, 188, '#FFF6D8', 0.65 + 0.12 * Math.sin(t * 0.7))
-  const light = gradient(g, sun, 0, sun - 360, 520, '#FFFBEA94', '#FFF7E132', '#FFF7E100')
-  for (let i = 0; i < 8; i++) {
-    const dx = 100 + i * 129 + 47 * Math.sin(i + t * 0.28)
-    const w = i % 3 === 0 ? 102 : 38
+  g.save()
+  halo(g, sun, 33, 170, '#FFF6D8', 0.55 + 0.1 * Math.sin(t * 0.7))
+  const light = gradient(g, sun, 0, sun - 360, 520, '#FFFBEA58', '#FFF7E122', '#FFF7E100')
+  for (let i = 0; i < 6; i++) {
+    const dx = 110 + i * 165 + 40 * Math.sin(i + t * 0.28)
+    const w = i % 2 === 0 ? 96 : 44
     polygon(g, [[sun, 31], [sun - dx, 610], [sun - dx - w, 610]], light)
   }
   g.restore()
-  // Luminous edges on slow banks of mist, with much softer shadows across the marble.
-  for (let i = 0; i < 8; i++) {
-    const x = (i * 617 + t * (7 + i % 3 * 2)) % (WORLD_W + 480) - 240
-    const y = 55 + i * 88 + 9 * Math.sin(t * 0.32 + i)
-    halo(g, x - 12, y + 22, 195, '#5B76AC', 0.16, 43)
-    halo(g, x, y, 204, C.white, 0.42, 21)
-    halo(g, x - 42, y - 10, 86, C.white, 0.37, 33)
-    halo(g, x + 40, y - 6, 64, C.white, 0.32, 22)
+  const cloud = getCloudSprite()
+  if (cloud && g.drawImage) {
+    for (let i = 0; i < 5; i++) {
+      const x = ((i * 719 + t * (8 + (i % 3) * 2)) % (WORLD_W + 480)) - 240
+      const y = 40 + i * 135 + 8 * Math.sin(t * 0.32 + i)
+      g.drawImage(cloud, Math.round(x - 220), Math.round(y - 66))
+    }
   }
-  drawSparkles(g, t, {w: WORLD_W, h: WORLD_H}, {count: 125, speed: 6, size: 2, alpha: 0.7})
+  drawSparkles(g, t, {w: WORLD_W, h: WORLD_H}, {count: 42, speed: 6, size: 2, alpha: 0.68})
 }
 
 const PRIZE_LABEL = {'coins-10': '10 Coins', 'coins-20': '20 Coins', star: 'A Star!', 'swap-first': 'Swap with 1st'}
@@ -72,11 +155,13 @@ export class BoardScene {
   /** players: [{id (login), name, seat, cpu}] in seat order. */
   constructor(app, players) {
     this.app = app
-    this.spaces = new Map(OLYMPUS.spaces.map(s => [s.id, s]))
+    this.spaces = boardLayout()
+    this.eventSpaces = [...this.spaces.values()].filter(s => s.type === 'event')
+    this.bakedBoard = null
     const start = this.spaces.get(OLYMPUS.start)
     this.players = players
     this.view = new Map(players.map(p => [p.id, {
-      ...p, x: start.x, y: start.y, space: OLYMPUS.start, coins: 10, stars: 0, items: [],
+      ...p, ...this.layoutSpace(start.id, p.seat), space: start.id, coins: 10, stars: 0, items: [],
       walk: 0, flip: false, alpha: 1, hop: 0, jumpT: 0, dice: null, counter: null,
     }]))
     this.order = players.map(p => p.id)
@@ -113,6 +198,10 @@ export class BoardScene {
   }
 
   // ---------------- helpers ----------------
+  layoutSpace(id, seat) {
+    const s = this.spaces.get(id)
+    return id === OLYMPUS.start ? stand(s, seat) : s
+  }
   v(id) { return this.view.get(id) }
   humanSeats() { return this.players.filter(p => !p.cpu).map(p => p.seat) }
   seatOf(v) { return v.cpu ? null : v.seat }
@@ -158,8 +247,7 @@ export class BoardScene {
 
   *say(body, {seats, speaker, login} = {}) {
     const f = typeof this.follow === 'function' ? this.follow() : this.follow
-    const panel = this.orderPanel
-    const top = !(panel?.anim.open) && !!f && this.cam.toScreen(f.x, f.y).y > 230
+    const top = !!f && this.cam.toScreen(f.x, f.y).y > 220
     yield* this.ui(new Speech(this.app, {text: body, seats: seats ?? [], speaker, login, top}))
     this.lastSpeech = this.t
   }
@@ -181,32 +269,49 @@ export class BoardScene {
     return yield* this.ui(m)
   }
 
+  /** Wait until any active jingle finishes so dice rolls never cut over opening fanfare (skipped at fast speed). */
+  *waitJingle() {
+    while ((this.app.params?.speed ?? 1) <= 1 && (this.app.audio.jingleRemaining?.() ?? 0) > 0) yield 0
+  }
+
   // ---------------- flow ----------------
   *main() {
     const start = this.spaces.get(OLYMPUS.start)
-    this.aim({x: start.x, y: start.y - FOCUS_DY}, {zoom: 1})
-    yield 0.5
-    yield* this.say('Welcome to the Olympus Colosseum! I am Nous Girl, your host. Ten turns, a minigame after each, and the most Stars wins!', {seats: this.humanSeats()})
+    // Overview → the actual central temple → four staggered arrivals on the last beats.
+    // The decoded buffer clock, not a guessed duration or the dialogue speed, releases the dice.
+    this.aim({x: WORLD_W / 2, y: WORLD_H / 2}, {zoom: OVERVIEW})
+    this.app.audio.jingle('turn_start')
+    yield* this.banner('OLYMPUS COLOSSEUM', {sub: `${this.rounds} Turns · Collect Stars!`, color: C.gold, hold: 1.8, y: 180})
+    yield* this.shot({x: GEOMETRY.templeCx, y: GEOMETRY.templeCy}, {zoom: 1.12, dur: 1.4})
+    yield* this.banner('STAR SHRINE', {sub: '20 Coins for a Star!', color: C.gold, hold: 1.0, y: 270})
+    yield* this.shot({x: start.x, y: start.y - FOCUS_DY}, {zoom: 1.25, dur: 1.8})
+    for (const p of this.players) {
+      this.v(p.id).jumpT = 0.45
+      this.app.audio.sfx('jump', {gain: 0.55, rate: 1 + p.seat * 0.08})
+      yield 0.24
+    }
+    yield* this.waitJingle()
     yield* this.orderRoll()
     yield* this.say('Bring me 20 coins and I will trade you a Star. Here is where it waits right now!', {seats: this.humanSeats()})
     const star = this.spaces.get(this.starSpace)
     yield* this.shot({x: star.x, y: star.y - FOCUS_DY}, {zoom: 1, dur: 1.0, max: 4})
-    yield 1.0
-    yield* this.shot(this.focusOf(this.order[0]), {zoom: 1, dur: 1.0, max: 4})
+    yield 0.7
+    yield* this.shot(this.focusOf(this.order[0]), {zoom: 1, dur: 0.9, max: 4})
+    this.app.audio.sfx('turn_banner')
     yield* this.banner(`TURN 1/${this.rounds}`, {sub: 'Let the games begin!'})
-    this.app.audio.jingle('turn_start')
     this.skipNextTurnBanner = true
     yield* this.loop()
   }
 
   *orderRoll() {
-    yield* this.say('First, hit your dice block to decide the turn order! Highest roll goes first.', {seats: this.humanSeats()})
+    yield* this.say('Welcome to Olympus! Hit your dice block. Highest roll goes first!', {seats: this.humanSeats()})
+    yield* this.waitJingle()
     const values = shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], this.app.rng).slice(0, this.players.length)
     const spin = this.app.audio.loop('dice_spin')
     const delays = this.players.map((p, i) => 0.6 + this.app.rng() * 0.6 + i * 0.3)
     for (const p of this.players) this.v(p.id).dice = {spin: true, faces: [1], shown: null, t: this.app.rng() * 10}
     const human = this.players.filter(p => !p.cpu)
-    this.prompt = human.length ? `${human.map(p => `P${p.seat + 1}`).join(', ')}: press A to hit your block!` : null
+    this.prompt = human.length ? `${human.map(p => `P${p.seat + 1} · ${KEYCAPS[p.seat].a}`).join(' / ')}   Hit your block!` : null
     const t0 = this.t
     while (this.players.some(p => this.v(p.id).dice.spin)) {
       this.players.forEach((p, i) => {
@@ -221,13 +326,14 @@ export class BoardScene {
     }
     this.prompt = null
     spin.stop()
-    yield 1.0
-    const order = this.players.map((p, i) => ({id: p.id, value: values[i]})).sort((a, b) => b.value - a.value)
-    this.order = order.map(o => o.id)
-    for (const p of this.players) this.v(p.id).dice = null
-    this.orderPanel = {rows: order, anim: new Anim()}
-    yield* this.say(`The turn order is set! ${this.nameOf(order[0].id)} goes first.`, {seats: this.humanSeats()})
-    this.orderPanel.anim.open = false
+    yield 0.78
+    const rows = this.players.map((p, i) => ({id: p.id, value: values[i]})).sort((a, b) => b.value - a.value)
+    for (const v of this.view.values()) v.dice = null
+    this.orderRanks = {start: this.t, rows}
+    this.app.audio.sfx('turn_banner')
+    yield 1.2
+    this.orderRanks = null
+    this.order = rows.map(row => row.id)
     this.game = new BoardGame(OLYMPUS, {seed: this.app.params.seed, players: this.order})
     const st = this.game.state
     this.rounds = st.rounds
@@ -260,15 +366,20 @@ export class BoardScene {
     if (this.skipNextTurnBanner) this.skipNextTurnBanner = false
     else this.app.audio.sfx('turn_banner')
     yield* this.banner(`${v.name}'s Turn!`, {sub: v.cpu ? `CPU · P${v.seat + 1}` : `P${v.seat + 1} · ${KEYS_SHORT[v.seat]}`, color: SEAT[v.seat], hold: 0.7})
-    // Roll phase (items first).
     while (this.game.state.phase === 'roll') {
       const s = this.game.state
-      if (s.usableItems.length) {
-        const cpuAct = v.cpu ? chooseAction(s, this.app.rng) : null
-        const opts = [{label: 'Roll the dice'}, ...s.usableItems.map(it => ({label: ITEM_NAME[it] ?? it}))]
-        const cpuIdx = cpuAct?.type === 'use-item' ? 1 + s.usableItems.indexOf(cpuAct.item) : 0
-        const idx = yield* this.choose('Use an item?', opts, v, cpuIdx, 0)
-        if (idx > 0) { yield* this.play(this.dispatch({type: 'use-item', item: s.usableItems[idx - 1]})); continue }
+      if (v.cpu || this.app.params.auto) {
+        const action = chooseAction(s, this.app.rng)
+        if (action.type === 'use-item') { yield* this.play(this.dispatch(action)); continue }
+      } else if ((this.app.params.speed ?? 1) <= 1) {
+        const choice = yield* this.actionMenu(s, v)
+        if (choice === 2) { yield* this.viewBoard(s, v); continue }
+        if (choice === 1) {
+          const opts = s.usableItems.map(item => ({label: ITEM_NAME[item] ?? item}))
+          const idx = yield* this.turnMenu(v, 'Use Item', [...opts, {label: 'Back'}], opts.length)
+          if (idx < opts.length) yield* this.play(this.dispatch({type: 'use-item', item: s.usableItems[idx]}))
+          continue
+        }
       }
       yield* this.rollDice(v)
     }
@@ -285,14 +396,63 @@ export class BoardScene {
     }
   }
 
+  *turnMenu(v, title, options, cancel = -1) {
+    const x = this.screenOf(v.id).x < 320 ? 530 : 110
+    const menu = new Menu(this.app, {title, options, seat: v.seat, x, y: 169, w: 184, color: SEAT[v.seat]})
+    menu.cancel = cancel
+    menu.tapRows = true
+    return yield* this.ui(menu)
+  }
+
+  *actionMenu(s, v) {
+    const icon = type => (g, x, y) => {
+      const img = this.app.assets.img(`assets/ui/spaces/${type}.png`)
+      if (img) g.drawImage(img, x, y, 16, 16)
+    }
+    return yield* this.turnMenu(v, `P${v.seat + 1} · ${v.name}`, [
+      {label: 'Roll Dice', icon: (g, x, y) => drawDiceCube(g, x + 8, y + 8, 13, 6),
+        sub: s.armedItem === 'triple-dice' ? '×3' : s.armedItem ? '×2' : ''},
+      {label: 'Use Item', icon: icon('item'), enabled: s.usableItems.length > 0},
+      {label: 'View Board', icon: (g, x, y) => starIcon(g, this.app.assets, x, y), sub: `${s.starDistance} steps`},
+    ])
+  }
+
+  *viewBoard(s, v) {
+    const input = this.app.input
+    const target = {x: WORLD_W / 2, y: WORLD_H / 2}
+    this.mapView = {distance: s.starDistance, seat: v.seat}
+    this.aim(target, {zoom: OVERVIEW, dur: 0.62})
+    // The entire board fits at OVERVIEW: ease closer on the first directional input for real pan room.
+    const seats = [...new Set([v.seat, 0, 1])]
+    const held = dir => Number(seats.some(i => input.down(i, dir) || input.pressed(i, dir)))
+    const inspect = 0.78
+    let moving = false
+    for (;;) {
+      if (input.take(v.seat, 'back') || input.take(v.seat, 'a') || input.code('Escape') || input.code('KeyB') || input.takeTaps().length) break
+      const dx = held('right') - held('left'), dy = held('down') - held('up')
+      if (dx || dy) {
+        if (!moving) this.aim(target, {zoom: inspect, dur: 0.5})
+        moving = true
+        const step = 360 * this.dt / Math.hypot(dx, dy)
+        target.x = clamp(target.x + dx * step, 320 / inspect, WORLD_W - 320 / inspect)
+        target.y = clamp(target.y + dy * step, 180 / inspect, WORLD_H - 180 / inspect)
+      }
+      yield 0
+    }
+    this.app.audio.sfx('menu_back')
+    this.mapView = null
+    yield* this.shot(this.focusOf(v.id), {zoom: 1, dur: 0.62})
+  }
+
   *rollDice(v) {
+    yield* this.waitJingle()
     const s = this.game.state
     const count = s.armedItem === 'triple-dice' ? 3 : s.armedItem === 'double-dice' ? 2 : 1
     v.dice = {spin: true, faces: Array.from({length: count}, () => 1), shown: null, t: 0}
     const spin = this.app.audio.loop('dice_spin')
     const delay = 0.6 + this.app.rng() * 0.6
     const t0 = this.t
-    this.prompt = v.cpu ? null : `P${v.seat + 1}: press A to hit the block!`
+    this.prompt = v.cpu ? null : `P${v.seat + 1} · ${KEYCAPS[v.seat].a}   Hit the block!`
     while (v.dice.spin) {
       if (v.cpu ? this.t - t0 >= delay : this.app.input.take(v.seat, 'a')) v.dice.spin = false
       yield 0
@@ -308,7 +468,7 @@ export class BoardScene {
     yield 0.6
     if (roll.values.length > 1) yield 0.4
     v.dice = null
-    v.counter = roll.total
+    v.counter = roll.total; v.stepT = this.t
     yield* this.play(events.filter(e => e !== roll))
   }
 
@@ -413,9 +573,13 @@ export class BoardScene {
     yield* this.waitHold()
     const pending = st.pending
     this.active = null
-    yield* this.say('Everyone has moved! Minigame time!')
-    const {game, slots, target} = pickMinigame(pending.kind, this.app.rng, this.bag)
+    this.app.hp.stage = 'team-reveal'
     this.app.audio.prefetch('minigame_intro')
+    this.app.audio.sfx('turn_banner')
+    this.teamReveal = {...pending, start: this.t}
+    yield 1.1
+    this.teamReveal = null
+    const {game, slots, target} = pickMinigame(pending.kind, this.app.rng, this.bag)
     this.app.hp.roulette = {kind: pending.kind, game: game.id}
     this.app.hp.stage = 'roulette'
     yield* this.ui(new Roulette(this.app, {title: `${KIND_LABEL[pending.kind] ?? pending.kind} Minigame`,
@@ -466,7 +630,7 @@ export class BoardScene {
     switch (e.type) {
       case 'move': {
         const v = this.v(e.player)
-        const from = this.spaces.get(e.from), to = this.spaces.get(e.to)
+        const from = this.layoutSpace(e.from, v.seat), to = this.layoutSpace(e.to, v.seat)
         if (to.x !== from.x) v.flip = to.x < from.x
         app.audio.sfx('step')
         // B3: lead slightly ahead in the walk direction (smoothed by the camera).
@@ -474,9 +638,10 @@ export class BoardScene {
           const len = Math.hypot(to.x - from.x, to.y - from.y) || 1
           this.cam.leadTarget = {x: (to.x - from.x) / len * LEAD, y: (to.y - from.y) / len * LEAD * 0.6}
         }
+        const duration = STEP_T * Math.max(1, Math.hypot(to.x - from.x, to.y - from.y) / 76)
         let k = 0
         while (k < 1) {
-          k = Math.min(1, k + this.dt / STEP_T)
+          k = Math.min(1, k + this.dt / duration)
           v.x = lerp(from.x, to.x, k); v.y = lerp(from.y, to.y, k)
           v.walk += this.dt
           v.hop = Math.sin(k * Math.PI) * 3
@@ -484,7 +649,7 @@ export class BoardScene {
         }
         v.hop = 0
         v.space = e.to
-        v.counter = e.remaining
+        v.counter = e.remaining; v.stepT = this.t
         return
       }
       case 'coins': {
@@ -573,7 +738,7 @@ export class BoardScene {
         const v = this.v(e.player)
         for (let k = 0; k < 1; k += this.dt / 0.3) { v.alpha = 1 - k; yield 0 }
         v.alpha = 0
-        const to = this.spaces.get(e.to)
+        const to = this.layoutSpace(e.to, v.seat)
         v.x = to.x; v.y = to.y; v.space = e.to
         app.audio.sfx('bonus')
         yield* this.shot(this.focusOf(e.player), {zoom: 1, dur: 0.8, max: 4})
@@ -611,8 +776,8 @@ export class BoardScene {
         this.round = e.round
         this.app.hp.round = e.round
         yield* this.shot(this.focusOf(e.active), {zoom: 1, dur: 0.8})
+        this.app.audio.sfx('turn_banner')
         yield* this.banner(`TURN ${e.round}/${this.rounds}`, {sub: e.round === this.rounds ? 'Final turn!' : ''})
-        this.app.audio.jingle('turn_start')
         this.skipNextTurnBanner = true
         return
       }
@@ -654,6 +819,14 @@ export class BoardScene {
         w.chosen = w.index = w.cancel
         this.app.audio.sfx('menu_back')
       }
+      if (w.tapRows && w.anim.v === 1 && w.chosen === null) {
+        for (const {x, y} of this.app.input.takeTaps()) {
+          const row = Math.floor((y - Math.round(w.y - w.height / 2) - 28) / 20)
+          if (Math.abs(x - w.x) <= w.w / 2 && w.options[row]?.enabled) {
+            w.index = row; w.confirm(); break
+          }
+        }
+      }
       const r = w.update(dt)
       if (w instanceof Menu && r !== null && r !== undefined) { w.result = r; w.done = true }
     }
@@ -668,7 +841,6 @@ export class BoardScene {
     }
     if (this.flash) { this.flash.t += dt; if (this.flash.t > (this.flash.dur ?? 0.6)) this.flash = null }
     if (this.starPop !== undefined) this.starPop += dt
-    this.orderPanel?.anim.update(dt)
     // Camera: eased shots (pan + zoom), smoothed walk lead, zoom punch. Never snaps.
     this.cam.update(dt)
   }
@@ -678,17 +850,24 @@ export class BoardScene {
     g.save()
     this.cam.apply(g)                 // world layers (board, tiles, sprites, floats) go through the camera
     g.imageSmoothingEnabled = false
-    const board = app.assets.img(BOARD_ART.image)
-    if (board) g.drawImage(board, 0, 0)
-    else { g.fillStyle = C.bg; g.fillRect(0, 0, WORLD_W, WORLD_H) }
+    if (this.bakedBoard === null || this.bakedFrenzy !== this.frenzy) {
+      const layer = surface(WORLD_W, WORLD_H)
+      const ctx = layer?.getContext('2d')
+      this.bakedBoard = ctx ? layer : false
+      this.bakedFrenzy = this.frenzy
+      if (ctx) this.drawStaticBoard(ctx)
+    }
+    if (this.bakedBoard) g.drawImage(this.bakedBoard, 0, 0)
+    else this.drawStaticBoard(g) // minimal Canvas hosts without a backing surface
     atmosphere(g, this.t)
     this.drawSpaces(g)
     this.drawPlayers(g)
     this.drawBranch(g)
     for (const f of this.floats) f.draw(g, app)
     g.restore()
-    this.drawHUD(g)
-    this.drawOrderPanel(g)
+    if (this.teamReveal) this.drawTeamReveal(g)
+    else if (this.mapView) this.drawMapHUD(g)
+    else if (this.game || this.orderRanks || this.v(this.order[0]).dice) this.drawHUD(g)
     for (const f of this.flyers) {
       const k = easeInOut(f.t / f.dur)
       const s = 1.5 - k * 0.5
@@ -697,26 +876,58 @@ export class BoardScene {
     }
     if (this.prompt) {
       const w = Math.min(540, measure(g, this.prompt, 12) + 32)
-      pill(g, 320 - w / 2, 317, w, 30, {border: C.marble, pulse: true, t: this.t})
-      text(g, this.prompt, 320, 336, {size: 12, color: C.white, align: 'center', maxWidth: w - 22})
+      const y = !this.game || this.v(this.active)?.space === OLYMPUS.start ? 329 : 315
+      pill(g, 320 - w / 2, y, w, 24, {border: C.marble, pulse: true, t: this.t})
+      text(g, this.prompt, 320, y + 16, {size: 12, color: C.white, align: 'center', maxWidth: w - 22})
     }
     for (const w of this.widgets) w.draw(g)
   }
 
-  drawSpaces(g) {
-    const app = this.app
-    // B1: 48x48 tiles centred on the engine coordinate, drawn by the effective type (duel acts as friend
-    // before the Frenzy, friend acts as duel from it). The star spot keeps its pedestal tile.
-    const h = TILE / 2
-    for (const s of this.spaces.values()) {
-      const type = effectiveType(s, this.frenzy)
-      const img = app.assets.img(`assets/ui/spaces/${type}.png`)
-      if (type === 'event') {
-        const pulse = 0.5 + 0.5 * Math.sin(3 * this.t + s.x)
-        halo(g, s.x, s.y, 41 + 8 * pulse, '#21F4A6', 0.73 + 0.22 * pulse)
-        ring(g, s.x, s.y, 23 + 3 * pulse, C.green, 0.44 + 0.45 * pulse)
+  drawStaticBoard(g) {
+    g.imageSmoothingEnabled = false
+    const board = this.app.assets.img(BOARD_ART.image)
+    if (board) g.drawImage(board, 0, 0)
+    else { g.fillStyle = C.bg; g.fillRect(0, 0, WORLD_W, WORLD_H) }
+    // The ring and long walkways are already in the artwork. Bridge the two moved forks.
+    for (const [a, b] of [['L2', 'TN1'], ['L34', 'TS7']]) {
+      const from = this.spaces.get(a), to = this.spaces.get(b)
+      g.save(); g.lineCap = 'round'
+      for (const [width, color] of [[64, C.indigo], [58, C.peri], [52, C.marble]]) {
+        g.beginPath(); g.moveTo(from.x, from.y); g.lineTo(to.x, to.y)
+        g.strokeStyle = color; g.lineWidth = width; g.stroke()
       }
-      if (img) g.drawImage(img, s.x - h, s.y - h, TILE, TILE)
+      g.restore()
+    }
+    drawPlaza(g, this.spaces.get(OLYMPUS.start))
+    for (const s of this.spaces.values()) {
+      if (s.id === OLYMPUS.start) continue
+      const type = effectiveType(s, this.frenzy)
+      const img = this.app.assets.img(`assets/ui/spaces/${type}.png`)
+      if (img) g.drawImage(img, s.x - TILE / 2, s.y - TILE / 2, TILE, TILE)
+    }
+  }
+
+  drawSpaces(g) {
+    const app = this.app, h = TILE / 2
+    const visible = s => Math.abs(s.x - this.cam.x) < 320 / this.cam.zoom + 150 &&
+      Math.abs(s.y - this.cam.y) < 180 / this.cam.zoom + 150
+    const start = this.spaces.get(OLYMPUS.start)
+    if (visible(start)) {
+      const next = this.spaces.get(start.next[0].to)
+      g.save(); g.translate(start.x, start.y + 14)
+      g.rotate?.(Math.atan2(next.y - start.y - 14, next.x - start.x))
+      g.translate(108 + 3 * Math.sin(this.t * 5), 0)
+      halo(g, 0, 0, 26, C.gold, 0.9)
+      polygon(g, [[-13,-6],[-2,-6],[-2,-13],[13,0],[-2,13],[-2,6],[-13,6]], C.gold)
+      g.strokeStyle = C.navy; g.lineWidth = 2.5; g.stroke()
+      polygon(g, [[-10,-3],[0,-3],[0,-8],[8,0],[0,1],[-10,1]], C.white)
+      g.restore()
+    }
+    for (const s of this.eventSpaces) {
+      if (!visible(s)) continue
+      const pulse = 0.5 + 0.5 * Math.sin(3 * this.t + s.x)
+      ring(g, s.x, s.y, 24 + 5 * pulse, '#21F4A6', 0.32 + 0.35 * pulse, 4)
+      ring(g, s.x, s.y, 23 + 3 * pulse, C.white, 0.48 + 0.4 * pulse, 1.5)
     }
     if (this.flash) {
       const f = this.flash, s = this.spaces.get(f.space), k = f.t / f.dur
@@ -730,6 +941,7 @@ export class BoardScene {
     }
     if (this.starSpace && this.starShown) {
       const s = this.spaces.get(this.starSpace)
+      if (!visible(s)) return
       const pop = this.starPop !== undefined ? easeOut(this.starPop / 0.4) : 1
       const bob = Math.sin(this.t * 3) * 3
       // Leave room for a visitor on the pedestal, including the dice counter on a passing turn.
@@ -783,13 +995,18 @@ export class BoardScene {
         const b = Math.round(Math.sin(this.t * 5) * 2)
         g.beginPath(); g.moveTo(x - 5, top - 6 + b); g.lineTo(x + 5, top - 6 + b); g.lineTo(x, top + b); g.fill()
       }
-      if (v.dice) this.drawDice(g, v, x, top - 4)
-      else if (v.counter !== null && v.counter > 0) {
-        if (v.counter <= 10) diceFace(g, app.assets, v.counter, x - 11, top - 26, 22)
-        else {
-          g.fillStyle = C.navy; g.fillRect(x - 13, top - 26, 26, 22)
-          text(g, String(v.counter), x, top - 9, {size: 14, color: C.white, align: 'center', mono: true})
-        }
+      if (this.orderRanks) this.drawRank(g, v, x, top)
+      else if (v.dice) this.drawDice(g, v, x, top - 4)
+      else if (v.counter > 0) {
+        const k = clamp((this.t - (v.stepT ?? 0)) / STEP_T, 0, 1)
+        const pop = Math.sin(k * Math.PI), accent = SEAT[v.seat]
+        const nearTop = this.cam.toScreen(x, top).y < 47
+        const dx = nearTop ? (x < WORLD_W / 2 ? 54 : -54) : 0
+        g.save(); g.translate(x + dx, top + (nearTop ? 20 : -20) - pop * 5)
+        g.scale(1 + pop * 0.13, 1 + pop * 0.13)
+        pill(g, -19, -16, 38, 32, {top: C.indigo, border: accent, lineWidth: 2.5})
+        text(g, String(v.counter), 0, 8, {size: 23, weight: 900, color: C.white, align: 'center', outline: C.deep})
+        g.restore()
       }
     }
   }
@@ -799,28 +1016,49 @@ export class BoardScene {
     const n = d.faces.length, accent = SEAT[v.seat]
     const hit = !d.spin && d.shown
     const age = hit ? this.t - d.hitT : 0
-    const burst = clamp(age / 0.38, 0, 1)
+    const burst = clamp(age / 0.36, 0, 1)
     const topEdge = this.cam.y - 180 / this.cam.zoom
-    const cy = Math.max(topEdge + 25, y - 18)
-    g.save(); g.globalCompositeOperation = 'screen'
-    halo(g, x, cy, 48 + n * 9, C.white, 0.9, 45)
-    if (hit) {
-      drawRays(g, x, cy, 91, age, {color: C.white, alpha: 1 - burst, speed: 1.3})
-    } else {
-      drawRays(g, x, cy, 60 + n * 8, d.t, {color: accent, alpha: 0.88, count: 10, speed: 1.6})
-      drawSparkles(g, d.t, {x: x - 40, y: cy - 36, w: 80, h: 72}, {count: 18, speed: 30, size: 2})
-    }
-    g.restore()
-    if (hit) {
-      ring(g, x, cy, 13 + easeOut(burst) * (28 + n * 9), accent, 1 - burst, 5)
-      ring(g, x, cy, 10 + easeOut(burst) * (28 + n * 9), C.white, 1 - burst, 3)
-    }
+    const size = 42, step = 56
+    const above = y - topEdge >= (n > 1 ? 92 : 68)
+    // At the northern rim there is no room above the hair. Float beside the player instead.
+    if (!above) x += (x < WORLD_W / 2 ? 1 : -1) * (49 + n * step / 2)
+    const cy = above ? y - 32 : Math.max(topEdge + (n > 1 ? 78 : 48), y + 24)
     for (let i = 0; i < n; i++) {
-      const dx = x + (i - (n - 1) / 2) * 33
-      const bob = hit ? -Math.sin(easeOut(age / 0.26) * Math.PI) * 6 : Math.sin(d.t * 8 + i) * 2
-      const face = hit ? d.shown[i] : 1 + (Math.floor(d.t * 18 + i * 3) % 10)
-      card(g, dx - 15, cy - 15 + bob, 30, 30, {r: 7, border: hit ? C.white : accent, glow: 0.6})
-      diceFace(g, this.app.assets, face, dx - 14, cy - 14 + bob, 28)
+      const dx = x + (i - (n - 1) / 2) * step
+      const bob = hit ? -Math.sin(easeOut(clamp(age / 0.28, 0, 1)) * Math.PI) * 14 : Math.sin(d.t * 8.5 + i * 1.4) * 4
+      const angle = d.t * 12 + i * 1.1
+      const face = hit ? d.shown[i] : 1 + (Math.floor(angle / (Math.PI / 2)) + i * 3) % 10
+      // Squash-and-stretch punch right on impact
+      let sx = 1, sy = 1
+      if (hit && burst < 1) {
+        const k = 1 - burst
+        sx = 1 + 0.22 * k * Math.cos(age * 32)
+        sy = 1 - 0.23 * k * Math.cos(age * 32)
+        ring(g, dx, cy + bob, 14 + easeOut(burst) * 34, accent, (1 - burst) * 0.9, 3.5)
+        ring(g, dx, cy + bob, 10 + easeOut(burst) * 26, C.white, (1 - burst) * 0.95, 2.5)
+        for (let j = 0; j < 8; j++) {
+          const a = j * (Math.PI / 4) + 0.35
+          const dist = 14 + easeOut(burst) * 32
+          const sz = (1 - burst) * 5 + 1.5
+          const sxp = dx + Math.cos(a) * dist, syp = cy + bob + Math.sin(a) * dist - burst * 8
+          polygon(g, [[sxp - sz, syp], [sxp, syp - sz], [sxp + sz, syp], [sxp, syp + sz]], j % 2 ? C.marble : accent)
+        }
+      } else if (!hit) {
+        ring(g, dx, cy + bob, 24 + Math.sin(d.t * 8 + i) * 2.5, accent, 0.5, 2)
+      }
+      drawDiceCube(g, dx, cy + bob, size, face, {
+        angle,
+        spin: d.spin,
+        hit: hit && age < 0.14,
+        accent,
+        scaleX: sx,
+        scaleY: sy,
+      })
+    }
+    if (hit && n > 1) {
+      const sum = d.shown.reduce((a, b) => a + b, 0)
+      pill(g, x - 25, cy - 62, 50, 20, {border: accent, reward: sum >= 15})
+      text(g, `= ${sum}`, x, cy - 47, {size: 14, color: C.white, align: 'center'})
     }
   }
 
@@ -852,6 +1090,60 @@ export class BoardScene {
         pill(g, lx - w / 2, ly - 12, w, 21, {color: C.lilac, pulse: true, t: this.t})
         text(g, label, lx, ly + 3, {size: 11, color: o.enabled ? C.white : C.dim, align: 'center'})
       }
+    })
+  }
+
+  drawTeamReveal(g) {
+    const {kind, teams, colors, start} = this.teamReveal
+    const t = this.t - start
+    const ids = teams ? [...teams.A, ...teams.B] : this.order
+    const k = easeOut(t / 0.16) * easeOut((1.1 - t) / 0.17)
+    g.save(); g.globalAlpha *= k
+    polygon(g, [[0,0],[640,0],[640,360],[0,360]], '#090A2AD9')
+    drawRays(g, 320, 182, 355, t, {alpha: 0.24, color: C.lilac, speed: 0.42})
+    wings(g, 320, 87, 99, 66, C.gold)
+    text(g, KIND_LABEL[kind].toUpperCase(), 320, 99 - 45 * (1 - k),
+      {size: 36, weight: 900, align: 'center', color: C.white, outline: C.deep})
+    const split = teams?.A.length
+    ids.forEach((id, i) => {
+      const v = this.v(id), red = colors[id] === 'red'
+      const u = clamp((t - i * 0.06) / 0.25, 0, 1)
+      if (!u) return
+      const x = 320 + (i - (ids.length - 1) / 2) * 102 + (teams ? (i < split ? -28 : 28) : 0)
+      const color = red ? '#FF536C' : '#3C99FF'
+      const s = easeOutBack(u)
+      g.save(); g.translate(x, 195); g.scale(s, s)
+      halo(g, 0, 0, 86, color, 0.93)
+      pill(g, -45, -45, 90, 90, {top: color, bottom: red ? '#B81547' : '#233CCF', border: C.white, lineWidth: 3})
+      ring(g, 0, 0, 39, C.white, 0.62)
+      ring(g, 0, 0, 42 + u * 27, color, 1 - u, 4)
+      this.app.sprites.draw(g, id, 3, 0, 27 - 4 * Math.sin(t * 10), 0.64, {outline: SEAT[v.seat]})
+      pill(g, -19, 32, 38, 21, {border: color, lineWidth: 2})
+      text(g, `P${v.seat + 1}`, 0, 47, {size: 14, align: 'center', color: C.white})
+      text(g, v.name, 0, 73, {size: 13, align: 'center', color: C.white, maxWidth: 94})
+      g.restore()
+    })
+    if (teams) text(g, 'VS', 320 + (split - ids.length / 2) * 102, 204,
+      {size: 25, weight: 900, align: 'center', color: C.gold, outline: C.deep})
+    g.restore()
+  }
+
+  drawMapHUD(g) {
+    const {distance, seat} = this.mapView, keys = KEYCAPS[seat]
+    pill(g, 8, 6, 173, 26, {border: C.gold})
+    starIcon(g, this.app.assets, 17, 10, 1.1)
+    text(g, `Star · ${distance} ${distance === 1 ? 'step' : 'steps'} away`, 41, 24, {size: 13, color: C.white})
+    pill(g, 270, 6, 362, 26, {border: SEAT[seat]})
+    text(g, `WASD / Arrows  Pan      ${keys.a} / ${keys.b} / Esc  Back`, 451, 23, {size: 12, align: 'center', color: C.white})
+    const n = this.frenzy ? 6 : 3
+    const legend = [['blue', `+${n} coins`], ['red', `−${n} coins`], ['event', 'Event'], ['item', 'Item'],
+      this.frenzy ? ['duel', 'Duel'] : ['friend', 'Friend'], ['star', 'Shrine']]
+    pill(g, 78, 332, 484, 24, {border: C.marble})
+    legend.forEach(([type, label], i) => {
+      const img = this.app.assets.img(`assets/ui/spaces/${type}.png`)
+      const x = 89 + i * 80
+      if (img) g.drawImage(img, x, 335, 18, 18)
+      text(g, label, x + 21, 348, {size: 11, color: C.white})
     })
   }
 
@@ -903,7 +1195,7 @@ export class BoardScene {
       g.save(); roundRectPath(g, 4, 5, 29, 29, 15); g.clip?.()
       app.sprites.head(g, id, 4, 5, 29); g.restore()
       pill(g, 95, 3, 26, 14, {fill: accent, border: accent})
-      text(g, ordinal(rank), 108, 14, {size: 10, color: C.deep, shadow: null, align: 'center'})
+      text(g, this.game ? ordinal(rank) : `P${v.seat + 1}`, 108, 14, {size: 10, color: C.deep, shadow: null, align: 'center'})
       let name = v.name
       if (measure(g, name, 10) > 55) {
         while (name && measure(g, `${name}…`, 10) > 55) name = name.slice(0, -1)
@@ -931,25 +1223,22 @@ export class BoardScene {
     if (this.frenzy) text(g, 'FRENZY ×2', 320, cy + 12, {size: 10, color: '#FFC3CA', align: 'center'})
   }
 
-  drawOrderPanel(g) {
-    const p = this.orderPanel
-    if (!p || p.anim.k <= 0) return
-    const k = p.anim.k
-    const w = 220, h = 30 + p.rows.length * 22
-    const x = 320 - w / 2, y = 64 - (1 - k) * 20
-    g.save()
-    g.globalAlpha = k
-    card(g, x, y, w, h, {r: 18, border: C.marble, glow: 0.4})
-    wings(g, 320, y + 16, 40, 28)
-    text(g, 'Turn order', 320, y + 20, {size: 12, color: C.white, align: 'center'})
-    p.rows.forEach((r, i) => {
-      const v = this.v(r.id)
-      const yy = y + 28 + i * 22
-      text(g, ordinal(i + 1), x + 14, yy + 14, {size: 11, color: SEAT[v.seat]})
-      this.app.sprites.head(g, r.id, x + 46, yy, 18)
-      text(g, v.name, x + 70, yy + 14, {size: 11, color: C.text})
-      diceFace(g, this.app.assets, r.value, x + w - 32, yy, 18)
-    })
+  drawRank(g, v, x, top) {
+    const {start, rows} = this.orderRanks
+    const rank = rows.findIndex(row => row.id === v.id) + 1
+    const accent = ['#FFD95A', '#9AE8FF', '#FFA772', '#EAA9FF'][rank - 1]
+    const age = this.t - start, k = easeOutBack(age / 0.27)
+    g.save(); g.translate(x, top - 25 - 3 * Math.sin(age * 6)); g.scale(k, k)
+    if (rank === 1) {
+      drawRays(g, 0, -8, 48, age, {color: C.gold, alpha: 0.85, count: 10})
+      polygon(g, [[-14,-29],[-6,-23],[0,-35],[6,-23],[14,-29],[11,-12],[-11,-12]],
+        gradient(g, 0, -33, 0, -12, '#FFFAD2', C.gold, '#DE8528'))
+      g.strokeStyle = C.deep; g.lineWidth = 2; g.stroke()
+      polygon(g, [[0,-27],[3,-22],[0,-18],[-3,-22]], '#D62C57')
+    }
+    polygon(g, [[-15,3],[15,3],[19,23],[0,18],[-19,23]], C.navy)
+    card(g, -22, -15, 44, 31, {r: 10, top: C.white, bottom: accent, border: C.deep, lineWidth: 2.5})
+    text(g, ordinal(rank), 0, 7, {size: 19, weight: 900, color: C.deep, align: 'center', shadow: null})
     g.restore()
   }
 }

@@ -100,20 +100,26 @@ export function sweep(g, x, y, w, h, t, period = 3.6) {
   g.fillRect(x, y, w, h)
 }
 
-/** A deep bevel, marble glint and optional inlaid corner gems. */
+/** A deep bevel, marble glint and optional inlaid corner gems (no slow shadowBlur — crisp fast offset shadow). */
 export function card(g, x, y, w, h, opts = {}) {
   const {r = 12, reward = false, color = C.peri, border = color,
     top = C.indigo, bottom = C.deep, glow = reward ? 0.5 : 0, shadow = true, rivets = false, lineWidth = 1.5} = opts
   g.save()
+  if (glow) {
+    g.globalAlpha *= Math.min(0.45, 0.22 + 0.25 * glow)
+    roundRectPath(g, x - 2, y - 2, w + 4, h + 4, r + 2)
+    g.strokeStyle = reward ? C.gold : border
+    g.lineWidth = 3
+    g.stroke?.()
+    g.restore(); g.save()
+  } else if (shadow) {
+    roundRectPath(g, x + 1, y + 3, w, h, r)
+    g.fillStyle = '#07071BA8'
+    g.fill?.()
+  }
   roundRectPath(g, x, y, w, h, r)
   g.fillStyle = opts.fill ?? gradient(g, x, y, x, y + h, top, bottom)
-  if (glow || shadow) {
-    g.shadowColor = glow ? (reward ? C.gold : border) : '#07071BD9'
-    g.shadowBlur = glow ? 6 + 10 * glow : 5
-    g.shadowOffsetY = glow ? 0 : 3
-  }
   g.fill?.()
-  g.shadowBlur = g.shadowOffsetY = 0
   g.strokeStyle = border; g.lineWidth = lineWidth
   g.stroke?.()
   if (w > 6 && h > 6 && g.createLinearGradient) {
@@ -325,10 +331,39 @@ export class Sprites {
     this.sil.set(key, c)
     return c
   }
+  /** Pre-baked outlined sprite on an offscreen canvas (1 drawImage per frame instead of 17). */
+  outlined(img, color, outlineW) {
+    this.outCache ??= new Map()
+    const pad = outlineW + 2
+    const key = `${img.src || ''}|${img.width}x${img.height}|${color}|${outlineW}`
+    if (this.outCache.has(key)) return this.outCache.get(key)
+    let entry = null
+    try {
+      const cw = img.width + pad * 2, ch = img.height + pad * 2
+      const c = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(cw, ch)
+        : globalThis.document?.createElement ? Object.assign(document.createElement('canvas'), {width: cw, height: ch}) : null
+      if (c) {
+        const ctx = c.getContext('2d')
+        ctx.imageSmoothingEnabled = false
+        const ring = (col, r) => {
+          const s = this.silhouette(img, col)
+          if (!s) return
+          for (const [ox, oy] of [[-r, 0], [r, 0], [0, -r], [0, r], [-r, -r], [r, -r], [-r, r], [r, r]]) {
+            ctx.drawImage(s, pad + ox, pad + oy)
+          }
+        }
+        ring(color, outlineW + 1)
+        ring('#0D0D24', 1)
+        ctx.drawImage(img, pad, pad)
+        entry = {canvas: c, pad}
+      }
+    } catch { entry = null }
+    this.outCache.set(key, entry)
+    return entry
+  }
   /**
    * Draw frame `f` (0 idle, 1-2 walk, 3 jump) with the feet at (x, y).
-   * `outline: '#hex'` draws a solid ring of `outlineW` drawn px around the figure (dark rim inside, colour outside)
-   * so overlapping characters stay separable on a busy background.
+   * `outline: '#hex'` draws a cached ring of `outlineW` px around the figure (dark rim inside, colour outside).
    */
   draw(g, login, f, x, y, scale = 0.5, {flip = false, alpha = 1, outline = null, outlineW = 2} = {}) {
     const img = this.assets.img(spritePaths(login)[f]) || this.assets.img(spritePaths(login)[0])
@@ -341,13 +376,13 @@ export class Sprites {
     g.imageSmoothingEnabled = false
     if (flip) { g.translate(dx + w, dy); g.scale(-1, 1) } else g.translate(dx, dy)
     if (outline) {
-      const ring = (color, r) => {
-        const s = this.silhouette(img, color)
-        if (!s) return
-        for (const [ox, oy] of [[-r, 0], [r, 0], [0, -r], [0, r], [-r, -r], [r, -r], [-r, r], [r, r]]) g.drawImage(s, ox, oy, w, h)
+      const baked = this.outlined(img, outline, Math.max(1, Math.round(outlineW / Math.max(0.25, scale))))
+      if (baked) {
+        const p = Math.round(baked.pad * scale)
+        g.drawImage(baked.canvas, -p, -p, w + p * 2, h + p * 2)
+        g.restore()
+        return
       }
-      ring(outline, outlineW + 1)          // seat colour, outer
-      ring('#0D0D24', 1)                    // 1 px navy rim right at the figure
     }
     g.drawImage(img, 0, 0, w, h)
     g.restore()
@@ -384,6 +419,51 @@ export function diceFace(g, assets, value, x, y, size = 32) {
   const im = assets.img('assets/ui/dice.png')
   const v = Math.max(1, Math.min(10, value | 0))
   if (im) g.drawImage(im, (v - 1) * 32, 0, 32, 32, Math.round(x), Math.round(y), size, size)
+}
+
+/**
+ * Mario Party DS-style 3D tumbling Dice Block rendered in crisp perspective (front + side + top faces,
+ * royal-navy enamel, marble bevel rim, bold outlined numeral 1-10). Fast vector draw, stub-safe.
+ */
+export function drawDiceCube(g, cx, cy, size, value, {angle = 0, spin = false, hit = false, accent = C.peri, scaleX = 1, scaleY = 1} = {}) {
+  const s = size / 2, v = Math.max(1, Math.min(10, value | 0))
+  const phase = spin ? angle % (Math.PI / 2) : 0.31
+  const c = Math.cos(phase), d = Math.sin(phase)
+  const half = s * 0.82, h = s * 0.83, tilt = s * (spin ? 0.26 + Math.sin(angle) * 0.06 : 0.22)
+  // Project a rotating square; the shared near corner travels from right to left.
+  const top = [[-c-d, c-d], [d-c, -c-d], [c+d, d-c], [c-d, c+d]].map(([x, z]) => [x * half, z * tilt - h])
+  const bottom = top.map(([x, y]) => [x, y + h * 2])
+  g.save()
+  g.translate(Math.round(cx), Math.round(cy)); g.scale(scaleX, scaleY)
+  g.lineJoin = 'round'
+  const edge = (pts, fill, stroke, width) => {
+    polygon(g, pts, fill)
+    g.lineWidth = width; g.strokeStyle = stroke; g.stroke?.()
+  }
+  const outline = [top[0], top[1], top[2], bottom[2], bottom[3], bottom[0]]
+  edge(outline, C.deep, C.deep, 6)
+  edge(outline, accent, hit ? C.white : accent, 3.5)
+  edge(top, gradient(g, 0, -s * 1.2, 0, -s * 0.6, C.white, hit ? C.white : accent), C.white, 1.4)
+  polygon(g, top.map(([x, y]) => [x * 0.48, (y + h) * 0.48 - h]), '#FFFFFFBB')
+  const face = (a, b, num, width, lit) => {
+    const pts = [top[a], top[b], bottom[b], bottom[a]]
+    const mx = (top[a][0] + top[b][0]) / 2, my = (top[a][1] + bottom[b][1]) / 2
+    edge(pts, lit ? '#767FF8' : '#31387A', C.marble, 1.6)
+    if (width < 0.12) return
+    const paint = gradient(g, 0, -h, 0, h, hit ? '#6875FF' : lit ? '#424CCD' : '#222974', C.navy)
+    polygon(g, pts.map(([x, y]) => [mx + (x - mx) * 0.88, my + (y - my) * 0.86]), paint)
+    if (width < 0.25 || (!spin && !lit)) return
+    g.save(); g.translate(mx, my + 1)
+    const slope = (top[b][1] - top[a][1]) / (2 * half)
+    if (g.transform) g.transform(width, slope, 0, 1, 0, 0)
+    else g.scale(width, 1)
+    text(g, String(num), 0, 0, {size: Math.round(size * (num === 10 ? 0.54 : 0.64)), weight: 900,
+      align: 'center', base: 'middle', color: num === 10 ? '#FFE58A' : C.white, outline: C.deep, maxWidth: size * 0.67})
+    g.restore()
+  }
+  face(0, 3, v, c, true)
+  face(3, 2, v % 10 + 1, d, false)
+  g.restore()
 }
 
 /** Ordinal label. */
