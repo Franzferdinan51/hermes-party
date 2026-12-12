@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 const IDS = ['token-rush', 'context-overflow', 'rate-limit-dash', 'merge-conflict'];
+const TITLES = ['Coin Shower', 'Bumper Island', 'Temple Hurdles', 'Hot Potato Bomb'];
 const SEEDS = 50;
 const CAP = 60;
 const DT = 1 / 60;
@@ -81,6 +82,9 @@ for (const id of IDS) {
   test(`${id}: module shape matches the contract`, () => {
     assert.equal(mod.id, id);
     assert.equal(mod.kind, '4way');
+    assert.equal(mod.title, TITLES[IDS.indexOf(id)]);
+    assert.match(mod.controls, /A: (Dash|Charge|Jump)/i);
+    assert.doesNotMatch(mod.rules, /429|throttle|overhang|merge|\?!/i);
     for (const k of ['title', 'rules', 'controls']) assert.equal(typeof mod[k], 'string');
     assert.ok(mod.durationSec > 0 && mod.durationSec <= 40);
     assert.equal(typeof mod.create, 'function');
@@ -114,7 +118,7 @@ for (const id of IDS) {
   test(`${id}: same seed with speed-8 dt equals small dt (sub-stepped)`, () => {
     // Sub-stepping makes the simulation independent of frame size when dt is a multiple of 1/60.
     const a = run(mod, 3, 4, { dt: 1 / 60 }).res;
-    const b = run(mod, 3, 4, { dt: 4 / 60 }).res;
+    const b = run(mod, 3, 4, { dt: 8 / 60 }).res;
     assert.deepEqual(a, b);
   });
 }
@@ -232,7 +236,7 @@ for (const id of IDS) {
   });
 }
 
-test('token-rush: all four tags remain distinct when CPUs converge on one token', async () => {
+test('token-rush: all four tags remain distinct when CPUs converge on one coin', async () => {
   const { default: mod } = await import('../src/minigames/token-rush.mjs');
   const game = mod.create(makeCtx(7, 4));
   for (let frame = 1; frame <= 480; frame++) {

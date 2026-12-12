@@ -1,328 +1,197 @@
-// Rate Limit Dash (4way): side-scrolling 4-lane chase. A THROTTLE wall follows the pack; 429 walls block the lanes:
-// A jumps the low orange ones (▲), up/down switches lane around the tall red ones (⇅). A hit stuns you 0.6 s and
-// knocks you back 30 px; switching into an occupied lane bumps that runner back 20 px. The throttle catches stunned
-// or slow runners (caught = out, still running at its edge). Last 5 s: the throttle speeds up x1.25.
-// Furthest at 25 s wins, or the last runner left. qa/fun/plan.md section 5: (1) chase with a visible finish and a
-// pack-centre camera, (2) readable telegraphed obstacles, (3) hits feel like hits, contested lanes.
-import {
-  PAL, JUICE, makeJuice, createFlow, flowSec, cpuDelay, subRng, text, rect, panel, drawPlayer, tag, shortName,
-  drawOlympus, drawBg, drawHud, drawCountdown, drawFinish,
-} from './lib-a/common.mjs';
-import { tagSlots } from './lib-fx/olympus.mjs';
+// A shared side-on camera follows the pack. Perspective affects the drawing
+// only: lane membership and clearance use unscaled course coordinates.
+import { makeJuice, rankBy } from './lib-a/common.mjs';
+import { gradient, polygon, halo } from '../ui/draw.mjs';
+import { actor, arena, clamp, drawTeam, line, oval, star, label } from './token-rush.mjs';
 
-// Seat identity (D2) and seat colours (D3): label and colour by the select-screen seat
-// (p.seat, falling back to p.index); P4 is pink, gold is kept for coins/stars/tokens only.
-const SEAT_COL = ['#8585F9', '#F26D6D', '#6DF2A4', '#F28DC8'];
-const seatOf = (p) => ((p && (p.seat ?? p.index)) || 0) % 4;
-const seatCol = (p) => SEAT_COL[seatOf(p)];
+const PLAY = 25, FINISH = 3460, AIR = 0.66;
+const laneY = lane => 138 + 52 * lane + 2.1 * lane * lane;
+const rolling = (o, t) => o.x - (o.kind === 'rock' ? 39 * t : 0);
+const height = u => 59 * 4 * u * (1 - u);
 
-const PLAY = 25;
-const LANES = 4;
-const LANE_TOP = 96, LANE_H = 54;
-const feetOf = (lane) => LANE_TOP + lane * LANE_H + 46;
-const LEAD_MAX_X = 420;      // the lead runner stays at screen x <= 420: >= 220 px of view ahead (>= 0.86 s at 255 px/s)
-const PACK_X = 300;          // otherwise the camera centres the pack here
-const JUMP_V = 330, GRAV = 1150;
-const LOW_H = 18, TALL_H = 40;
-const WALL_W = 16;
-const SWITCH_T = 0.14;
-const STUN = 0.6, KNOCK = 30, BUMP = 20, BUMP_R = 24;
-const THROTTLE = { start: -260, speed: 0.92 };
-const LOW_COL = '#F2994A', TALL_COL = '#D93A4E', THR_COL = '#B33A6A';
-
-export default {
-  id: 'rate-limit-dash',
-  title: 'Rate Limit Dash',
-  kind: '4way',
-  rules: 'Outrun the THROTTLE wall! Jump the low orange 429 walls with A, switch lane (up/down) around the tall red ones. A hit stuns you; cutting into a rival\'s lane bumps them back. Caught = out. Furthest at 25 s or last runner left wins.',
-  controls: 'Up/down: change lane. A: jump',
-  durationSec: Math.ceil(flowSec(PLAY)),
-  create(ctx) {
-    const fx = makeJuice(ctx);           // the kit's one ctx.rng() call comes first
-    const rng = ctx.rng;
-    const players = ctx.players;
-    const n = players.length;
-    const S = players.map((p, i) => ({
-      p, d: 0, lane: i % LANES, fromLane: i % LANES, sw: 1, y: 0, vy: 0, stun: 0, hits: new Set(), anim: 0,
-      out: false, outAt: 0, cpu: { next: 0, jumpAt: -1 },
-    }));
-    // world: rows of walls; at least one lane in every row has no tall wall. The course has its own seeded stream:
-    // how far ahead it is generated depends on the leader (any seat), so sharing ctx.rng with the CPUs would let one
-    // seat's play reshuffle the other seats' CPU decisions (seat-map D2).
-    const wrng = subRng(rng);
-    // each CPU decides on its own seeded stream, so a human's play never reshuffles another seat's CPU choices (D2)
-    for (const s of S) s.cpu.rng = subRng(rng);
-    const walls = []; // {x, lane, tall}
-    let genX = 520;
-    function genUntil(x) {
-      while (genX < x) {
-        const count = 1 + Math.floor(wrng() * 3);
-        const lanes = [0, 1, 2, 3];
-        for (let k = 3; k > 0; k--) { const j = Math.floor(wrng() * (k + 1)); [lanes[k], lanes[j]] = [lanes[j], lanes[k]]; }
-        let tallLeft = LANES - 1;
-        for (let k = 0; k < count; k++) {
-          const tall = tallLeft > 1 && wrng() < 0.45;
-          if (tall) tallLeft--;
-          walls.push({ x: genX + Math.floor(wrng() * 3) * 10, lane: lanes[k], tall });
-        }
-        genX += 190 + Math.floor(wrng() * 150);
+function road(g, camera, project) {
+  const y = lane => laneY(lane) - 23;
+  for (let l = 0; l < 4; l++) {
+    const a = y(l), b = y(l + 1);
+    polygon(g, [[0, a], [640, a], [640, b], [0, b]],
+      gradient(g, 0, a, 0, b, '#D7AE86', '#FFEFCD', l % 2 ? '#FAE6C2' : '#F9DDA8', '#EBCCAA'));
+    line(g, '#A27968', 2, 0, a, 640, a);
+    line(g, '#FFFAE6', 3, 0, a + 2, 640, a + 2);
+    for (let d = Math.floor((camera - 520) / 105) * 105; d < camera + 750; d += 105) {
+      const x = project(d, l - 0.5), end = project(d, l + 0.5);
+      line(g, '#C09E7E66', 1, x, a + 4, end, b - 1);
+      line(g, '#FFF8D988', 1, x + 2, a + 4, end + 2, b - 1);
+      line(g, '#FFF8DB', 2.5, x + 8, b - 6, x + 41, b - 6);
+      if (l === 0) {
+        line(g, '#545385', 5, x - 5, a - 3, x + 84, a - 3);
+        line(g, '#F8E7BF', 2, x - 5, a - 5, x + 84, a - 5);
       }
     }
-    genUntil(1400);
-    let time = 0, wallX = THROTTLE.start;
-    const speedAt = () => 175 + time * 3.2;
-    const laneNow = (s) => (s.sw < 0.5 ? s.fromLane : s.lane);
-    const alive = () => S.filter((s) => !s.out);
-
-    function nextWall(lane, from, to) {
-      let best = null;
-      for (const w of walls) if (w.lane === lane && w.x + WALL_W > from && w.x < to && (!best || w.x < best.x)) best = w;
-      return best;
-    }
-
-    function cpuThink(s) {
-      const c = s.cpu, rng = c.rng;
-      if (time < c.next) return null;
-      c.next = time + cpuDelay(rng);
-      const v = speedAt();
-      const w = nextWall(s.lane, s.d + 12, s.d + 12 + v * 0.75);
-      if (!w || s.stun > 0) return null;
-      if (rng() < 0.1) return null; // missed it this time
-      const dist = w.x - (s.d + 12);
-      if (!w.tall) {
-        if (rng() < 0.75) { c.jumpAt = time + Math.max(0, (dist - v * 0.16) / v) + (rng() - 0.5) * 0.08; return null; }
-      }
-      // switch lane: pick a neighbour whose next wall is further (or low)
-      const opts = [s.lane - 1, s.lane + 1].filter((l) => l >= 0 && l < LANES);
-      let pick = null, far = -1;
-      for (const l of opts) {
-        const o = nextWall(l, s.d - 10, s.d + 12 + v * 0.75);
-        let score = !o ? 9999 : (o.tall ? o.x - s.d : o.x - s.d + 200);
-        // prefer a lane no rival is running in right now (fewer bumps, keeps the four sprites readable)
-        if (S.some((r) => r !== s && !r.out && r.lane === l && Math.abs(r.d - s.d) < 40)) score -= 150;
-        if (score > far || (score === far && rng() < 0.5)) { far = score; pick = l; }
-      }
-      if (rng() < 0.08) pick = opts[Math.floor(rng() * opts.length)];
-      return pick === s.lane - 1 ? 'up' : pick === s.lane + 1 ? 'down' : null;
-    }
-
-    // screen position of a runner's head for pops/bursts (camera reads state only; no rng)
-    const headX = (s) => Math.max(24, s.d - camera());
-    const headY = (s) => feetOf(laneNow(s)) - s.y - 64;
-
-    function step(h, humans, fl) {
-      time += h;
-      const v = speedAt();
-      wallX += THROTTLE.speed * v * fl.tempo * h;     // last 5 s: the throttle speeds up (tempo x1.25, a rule)
-      let lead = 0;
-      S.forEach((s, i) => {
-        s.anim += h;
-        if (s.out) { s.d = wallX + 18; return; }      // caught: keeps running at the throttle's edge
-        let up = false, down = false, jump = false;
-        if (s.p.cpu) {
-          const m = cpuThink(s);
-          if (m === 'up') up = true; else if (m === 'down') down = true;
-          if (s.cpu.jumpAt >= 0 && time >= s.cpu.jumpAt) { jump = true; s.cpu.jumpAt = -1; }
-        } else {
-          up = humans[i].pressed.up; down = humans[i].pressed.down; jump = humans[i].pressed.a;
-        }
-        if (s.stun > 0) {
-          s.stun -= h; up = down = jump = false;
-          if (s.stun <= 0) { s.stun = 0; fx.reaction(s.p.id, null); }
-        }
-        if (s.sw >= 1 && (up || down)) {
-          const to = s.lane + (up ? -1 : 1);
-          if (to >= 0 && to < LANES) {
-            s.fromLane = s.lane; s.lane = to; s.sw = 0; fx.sfx('throw', s.p.id);
-            // cutting into an occupied lane bumps that runner back
-            for (const r of S) {
-              if (r === s || r.out || r.lane !== to || r.sw < 1 || Math.abs(r.d - s.d) >= BUMP_R) continue;
-              r.d -= BUMP;
-              fx.pop(r.p.id, 'BUMP!', headX(r), headY(r), PAL.white, JUICE.POP.small); fx.squash(r.p.id, 'land');
-              fx.shake(JUICE.SHAKE.big); fx.sfx('hit', s.p.id);
-            }
-          }
-        }
-        if (s.sw < 1) s.sw = Math.min(1, s.sw + h / SWITCH_T);
-        if (jump && s.y === 0) { s.vy = JUMP_V; fx.sfx('jump', s.p.id); fx.squash(s.p.id, 'jump'); }
-        if (s.y > 0 || s.vy > 0) { s.y += s.vy * h; s.vy -= GRAV * h; if (s.y <= 0) { s.y = 0; s.vy = 0; fx.squash(s.p.id, 'land'); } }
-        // changing lane costs a little pace, so routes differ and ties are rare
-        if (s.stun <= 0) s.d += v * h * (s.sw < 1 ? 0.8 : 1);
-        // collision with 429 walls
-        const L = laneNow(s);
-        for (const w of walls) {
-          if (w.lane !== L || s.hits.has(w)) continue;
-          if (s.d + 12 > w.x && s.d - 12 < w.x + WALL_W) {
-            if (!w.tall && s.y > LOW_H) continue;
-            s.hits.add(w);
-            s.d = w.x - 13 - KNOCK; s.stun = STUN; s.cpu.jumpAt = -1;
-            fx.reaction(s.p.id, 'stun'); fx.flash(s.p.id);
-            fx.hitStop(JUICE.HITSTOP_MS.hit); fx.shake(JUICE.SHAKE.hit);
-            fx.burst(headX(s) + 12, headY(s) + 40, w.tall ? TALL_COL : LOW_COL);
-            fx.pop(s.p.id, '429!', headX(s), headY(s), PAL.red, JUICE.POP.big);
-            fx.sfx('hit', s.p.id);
-          }
-        }
-        // the throttle catches you: out (a spectator that keeps running at its edge)
-        if (s.d - 12 <= wallX) {
-          s.out = true; s.outAt = time; s.stun = 0; s.y = 0; s.vy = 0;
-          fx.reaction(s.p.id, null); fx.flash(s.p.id);
-          fx.hitStop(JUICE.HITSTOP_MS.ko); fx.shake(JUICE.SHAKE.ko);
-          fx.pop(s.p.id, 'THROTTLED!', headX(s), headY(s), PAL.red, JUICE.POP.big);
-          fx.burst(headX(s), headY(s) + 40, JUICE.PART.koColor, JUICE.PART.ko);
-          fx.sfx('hit', s.p.id);
-        }
-        lead = Math.max(lead, s.d);
-      });
-      genUntil(lead + 1400);
-      // forget walls far behind everyone
-      const back = Math.min(...S.map((s) => s.d), wallX) - 200;
-      for (let k = walls.length - 1; k >= 0; k--) if (walls[k].x < back) { for (const s of S) s.hits.delete(walls[k]); walls.splice(k, 1); }
-      const live = alive();
-      if (live.length === 0 || (n > 1 && live.length === 1)) { fl.finish(); return; }
-      const best = Math.max(...live.map((s) => s.d));
-      const top = live.filter((s) => s.d === best);
-      fx.crown(top.length === 1 ? top[0].p.id : null);
-    }
-
-    const flow = createFlow(ctx, fx, PLAY, {
-      step,
-      idle(h) { S.forEach((s) => { s.anim += h; }); },
-      // runners still in first (furthest first), then the caught ones (caught later first); then seat order
-      result() {
-        const key = (s) => (s.out ? -1e9 + s.outAt * 1000 : Math.floor(s.d));
-        const order = S.map((s, i) => i).sort((a, b) => (key(S[b]) - key(S[a])) || a - b);
-        const k0 = key(S[order[0]]);
-        return { ranking: order.map((i) => players[i].id), winners: order.filter((i) => key(S[i]) === k0).map((i) => players[i].id) };
-      },
-    });
-
-    // camera: centre of the runners still in, clamped so the leader keeps >= 220 px of road ahead
-    function camera() {
-      const live = alive();
-      const set = live.length ? live : S;
-      const centre = set.reduce((a, s) => a + s.d, 0) / set.length;
-      const lead = Math.max(...set.map((s) => s.d));
-      return Math.max(centre - PACK_X, lead - LEAD_MAX_X);
-    }
-
-    function draw(g) {
-      g.imageSmoothingEnabled = false;
-      const t = flow.st.t;
-      const card = flow.carding;
-      const cam = camera();
-      fx.beginWorld(g);
-      if (!drawBg(g, ctx.bg)) drawOlympus(g, t, 92, cam);
-      // lanes: translucent dark bands with a marble kerb, so the sunny road art shows through (C2)
-      for (let l = 0; l < LANES; l++) {
-        const y = LANE_TOP + l * LANE_H;
-        g.globalAlpha = l % 2 ? 0.55 : 0.45; rect(g, 0, y, 640, LANE_H, PAL.deep); g.globalAlpha = 1;
-        rect(g, 0, y + 46, 640, 4, PAL.marbleDark);
-        rect(g, 0, y + 46, 640, 1, PAL.marble);
-        const off = -Math.floor(((cam % 40) + 40) % 40);
-        for (let x = off; x < 640; x += 40) rect(g, x, y + 50, 20, 2, PAL.stoneHi);
-      }
-      // distance ticks every 500px
-      for (let m = Math.ceil(cam / 500) * 500; m < cam + 660; m += 500) {
-        const x = Math.round(m - cam);
-        rect(g, x, LANE_TOP, 2, LANES * LANE_H, 'rgba(230,230,239,0.35)');
-        text(g, `${Math.round(m / 10)}m`, x + 4, LANE_TOP + 10, { size: 8, mono: true, color: PAL.white, shadow: 1 });
-      }
-      for (const w of walls) {
-        const x = Math.round(w.x - cam);
-        if (x < -30 || x > 660) continue;
-        drawWall(g, x, LANE_TOP + w.lane * LANE_H + 46, w.tall, t);
-      }
-      // the THROTTLE wall: a jagged magenta curtain from the left edge to wallX
-      const wx = Math.round(wallX - cam);
-      if (wx > 0) {
-        g.globalAlpha = 0.7; rect(g, 0, LANE_TOP - 4, wx, LANES * LANE_H + 8, THR_COL); g.globalAlpha = 1;
-        for (let y = LANE_TOP - 4; y < LANE_TOP + LANES * LANE_H + 4; y += 8) {
-          const j = (Math.floor(t * 12) + y / 8) % 2 ? 4 : 0;
-          rect(g, wx - 2 + j, y, 6, 8, PAL.red); rect(g, wx + 4 + j, y + 2, 2, 4, PAL.white);
-        }
-        if (wx > 40) for (let k = 0; k < 4; k++) text(g, 'THROTTLE', wx / 2, LANE_TOP + 30 + k * LANE_H, { size: 10, align: 'center', color: PAL.white });
-      } else {
-        const gap = Math.max(0, Math.round((camera() - wallX) / 10));
-        panel(g, 4, LANE_TOP - 22, 92, 16, PAL.deep, THR_COL);
-        text(g, `◄ THROTTLE ${gap}m`, 50, LANE_TOP - 10, { size: 8, align: 'center', color: PAL.white, shadow: 0 });
-      }
-      // players, back lanes first
-      const order = S.map((s, i) => i).sort((a, b) => (S[a].fromLane + (S[a].lane - S[a].fromLane) * S[a].sw) - (S[b].fromLane + (S[b].lane - S[b].fromLane) * S[b].sw));
-      // Runners sharing a lane are spread apart (draw-only, never changes the race): within each
-      // lane, left to right by screen x (ties by seat), each runner sits at least SPREAD px right of
-      // the previous one, so every sprite stays mostly visible and no P# tag overlaps another.
-      const SPREAD = 30;
-      const sx = S.map((s) => s.d - cam);
-      const behind = sx.map((x) => x < 24);
-      for (let l = 0; l < LANES; l++) {
-        const inLane = S.map((s, i) => i).filter((i) => S[i].lane === l)
-          .sort((a, b) => (Math.max(24, sx[a]) - Math.max(24, sx[b])) || (seatOf(S[a].p) - seatOf(S[b].p)));
-        let prev = -Infinity;
-        for (const i of inLane) { sx[i] = Math.max(24, sx[i], prev + SPREAD); prev = sx[i]; }
-      }
-      const fyOf = (s) => feetOf(s.fromLane) + (feetOf(s.lane) - feetOf(s.fromLane)) * s.sw;
-      if (!card) {
-        for (const i of order) {
-          const s = S[i], fy = fyOf(s);
-          drawPlayer(g, s.p, sx[i], fy - s.y, s.anim, {
-            fx, moving: s.stun <= 0 && s.y === 0 && flow.playing, air: s.y > 0, stunned: s.stun > 0, groundY: fy, alpha: s.out ? 0.6 : 1,
-          });
-        }
-        // tags after every sprite, so a runner never hides another runner's tag
-        const slot = tagSlots(S.map((s, i) => ({ x: sx[i], y: Math.round(fyOf(s) - s.y), h: JUICE.SPRITE })));
-        for (const i of order) {
-          const s = S[i], fy = fyOf(s);
-          const [x, y] = slot(sx[i], fy - s.y - 52);
-          tag(g, s.p, x, y);
-          if (fx.leader === s.p.id) fx.drawCrown(g, y < 49 ? x + 17 : x, y < 49 ? y - 2 : y - 11);
-          if (behind[i] && !s.out) text(g, '<', 8, fy - 20, { size: 14, color: seatCol(s.p) });
-        }
-      }
-      fx.endWorld(g);
-      fx.drawOverlay(g);
-      if (!card) {
-        const bw = Math.floor(624 / n);
-        S.forEach((s, i) => {
-          const bx = 8 + i * bw;
-          panel(g, bx, 314, bw - 6, 40, PAL.deep, s.out ? PAL.marbleDark : seatCol(s.p));
-          text(g, shortName(s.p, 11), bx + 8, 330, { size: 10, color: s.out ? PAL.marbleMid : PAL.text });
-          text(g, s.out ? 'CAUGHT' : `${Math.floor(s.d / 10)}m`, bx + bw - 14, 347, { size: 14, mono: true, align: 'right', color: s.out ? PAL.red : PAL.white });
-        });
-
-      }
-      drawHud(g, 'Rate Limit Dash', fx, flow, 'THROTTLE SPEEDS UP!');
-      // hint right under the HUD (above P1's tag and crown), count on the empty road ahead of the pack
-      drawCountdown(g, flow, 'A = jump orange 429   Up/Down = dodge red   Outrun the THROTTLE', 34, 490);
-      drawFinish(g, fx, flow, players, S.map((s) => `P${seatOf(s.p) + 1}: ${s.out ? 'out' : Math.floor(s.d / 10) + 'm'}`).join('    '));
-    }
-
-    return { update: (dt) => flow.update(dt), draw, dispose() { walls.length = 0; } };
-  },
-};
-
-function drawWall(g, x, fy, tall, t) {
-  const h = tall ? TALL_H : LOW_H;
-  const y = fy - h;
-  const col = tall ? TALL_COL : LOW_COL;
-  rect(g, x - 2, y - 2, WALL_W + 4, h + 4, PAL.deep);
-  rect(g, x, y, WALL_W, h, col);
-  rect(g, x, y, WALL_W, 2, PAL.white);
-  for (let k = 6; k < h; k += 8) rect(g, x + 1, y + k, WALL_W - 2, 1, '#7A1E2E');
-  const bob = Math.floor(t * 4) % 2;
-  if (tall) {
-    // "429" plate + a switch-lane ⇅ sign above
-    rect(g, x - 6, y + 12, WALL_W + 12, 11, PAL.deep);
-    text(g, '429', x + WALL_W / 2, y + 21, { size: 9, mono: true, align: 'center', color: PAL.white, shadow: 0 });
-    const cx = x + WALL_W / 2, cy = y - 10 - bob;
-    rect(g, cx - 8, cy - 7, 16, 15, PAL.deep);
-    rect(g, cx - 5, cy - 5, 3, 1, PAL.white); rect(g, cx - 6, cy - 4, 5, 1, PAL.white); rect(g, cx - 4, cy - 3, 1, 8, PAL.white);
-    rect(g, cx + 3, cy - 4, 1, 8, PAL.white); rect(g, cx + 1, cy + 3, 5, 1, PAL.white); rect(g, cx + 2, cy + 4, 3, 1, PAL.white);
-  } else {
-    text(g, '429', x + WALL_W / 2, y + 13, { size: 8, mono: true, align: 'center', color: PAL.deep, shadow: 0 });
-    // jump ▲ above
-    const cx = x + WALL_W / 2, cy = y - 8 - bob;
-    for (let r = 0; r < 4; r++) rect(g, cx - r - 1, cy - 3 + r, 2 * r + 2, 1, PAL.white);
-    rect(g, cx - 5, cy + 1, 10, 1, PAL.deep);
   }
 }
+function obstacle(g, o, x, y, t) {
+  g.save(); g.translate(x, y);
+  const size = 0.9 + o.lane * 0.065;
+  g.scale(size, size);
+  if (o.kind === 'pad') {
+    polygon(g, [[-33, 12], [-26, -12], [36, -12], [29, 12]], '#A6631E');
+    polygon(g, [[-32, 9], [-25, -14], [35, -14], [28, 9]], gradient(g, 0, -14, 0, 9, '#FFF798', '#FFB10B', '#F4800E'));
+    for (let i = -1; i <= 1; i++) {
+      const dx = i * 17 + Math.sin(t * 10) * 2;
+      line(g, '#B56312', 6, dx - 5, -10, dx + 5, -2, dx - 5, 6);
+      line(g, '#FFFCE1', 4, dx - 6, -11, dx + 4, -3, dx - 6, 5);
+    }
+  } else if (o.kind === 'rock') {
+    oval(g, 2, 0, 25, 6, '#34254466');
+    g.translate(0, -22 + Math.sin(t * 17 + o.x) * 1.5);
+    oval(g, 0, 0, 22, 22, gradient(g, -14, -19, 9, 19, '#D7CDAD', '#897F7B', '#40374A'), '#372D39', 2);
+    g.rotate(-t * 4 - o.x);
+    polygon(g, [[-18, -10], [-7, -19], [4, -17], [7, -8], [-4, -3]], '#FFF0C349');
+    polygon(g, [[-19, 5], [-11, 12], [2, 15], [7, 21], [-7, 20]], '#3F394770');
+    line(g, '#504554', 2, -20, 2, -7, -1, -4, -9, 4, -6, 12, -17);
+    line(g, '#F6DDB88A', 1, -18, 4, -6, 1, -3, -7);
+    oval(g, 9, 7, 4, 3, '#30293D77');
+    oval(g, -8, 10, 2, 2, '#30293D66');
+  } else {
+    oval(g, 0, 1, 20, 10, '#291F5866');
+    for (const x of [-13, 13]) {
+      const y = x * 0.8;
+      oval(g, x, y, 8, 4, '#453570');
+      line(g, '#262046', 8, x, y, x, y - 29);
+      line(g, '#9D93D4', 3, x - 1, y - 3, x - 1, y - 29);
+      oval(g, x, y - 29, 5, 5, '#9AFAFF', '#484091', 2);
+    }
+    halo(g, 0, -29, 33, '#6D41FF', 0.95);
+    const pulse = Math.sin(46 * t) * 3;
+    for (const [color, w] of [['#511FBE', 10], ['#20CFFF', 6], ['#F5FFFF', 2.7]])
+      line(g, color, w, -13, -39, -3 + pulse, -40, -9, -25, 9, -31 + pulse, 1, -16, 13, -19);
+    star(g, -13, -39, 9 + pulse, '#F5FFFE');
+  }
+  g.restore();
+}
+function gate(g, project) {
+  const a = project(FINISH, -0.5), b = project(FINISH, 3.5);
+  if (a > 690 || b < -60) return;
+  for (let i = 0; i < 26; i++) {
+    const x = a + (b - a) * i / 26, y = 113 + 9 * i;
+    for (let j = 0; j < 2; j++) {
+      const u = x + 9 * j - 9, v = u + (b - a) / 26;
+      polygon(g, [[u, y], [u + 9, y], [v + 9, y + 9], [v, y + 9]], (i + j) % 2 ? '#242141' : '#FFF8DE');
+    }
+  }
+  for (const x of [a - 49, a + 49]) {
+    line(g, '#635580', 16, x, 114, x, 67); line(g, '#FFF3D5', 10, x, 113, x, 65);
+    oval(g, x, 67, 10, 6, '#F7C15B', '#9B5930');
+  }
+  polygon(g, [[a - 63, 68], [a, 43], [a + 63, 68], [a + 54, 73], [a - 54, 73]], '#875439');
+  polygon(g, [[a - 58, 66], [a, 45], [a + 58, 66]], '#FFF2C0');
+  for (let i = 0; i < 12; i++) for (let j = 0; j < 2; j++) {
+    const x = a - 42 + i * 7, y = 71 + j * 7;
+    polygon(g, [[x, y], [x + 7, y], [x + 7, y + 7], [x, y + 7]], (i + j) % 2 ? '#29233E' : '#FFFDF0');
+  }
+}
+
+function raceView(team) {
+  const leader = Math.max(...team.map(s => s.x));
+  const tail = Math.min(...team.map(s => s.x));
+  const camera = Math.max(0, leader - 40), scale = Math.min(1, 205 / Math.max(1, leader - tail));
+  const project = (x, lane) => 247 + (x - camera) * scale * (0.94 + lane * 0.04);
+  const sprites = team.map(s => ({ ...s, x: project(s.x, s.track), y: laneY(s.track), size: 39 + s.lane * 2 }));
+  // Fan a dead heat symmetrically, keeping ground shadows under the feet.
+  for (const s of sprites) {
+    const pack = sprites.filter(q => Math.abs(s.track - q.track) < 0.8 && Math.abs(q.x - s.x) < 47);
+    if (pack.length < 2) continue;
+    const center = pack.reduce((n, q) => n + q.x, 0) / pack.length;
+    pack.sort((a, b) => a.x - b.x);
+    pack.forEach((q, i) => { q.x = clamp(center, 101, 540) + (i - (pack.length - 1) / 2) * 54; });
+  }
+  return { camera, project, sprites };
+}
+
+export default {
+  id: 'rate-limit-dash', title: 'Temple Hurdles', kind: '4way', durationSec: PLAY + 4,
+  rules: 'Race to the checkered arch! Jump boulders and lightning or dodge into another lane. Land on gold arrows for a burst of speed.',
+  controls: 'Auto-run. Up/down: change lanes. A: Jump',
+  create(ctx) {
+    const fx = makeJuice(ctx), rng = ctx.rng;
+    const team = ctx.players.map((p, i) => ({ ...actor(p, 0, laneY(i)), lane: i, track: i, move: true,
+      boost: 0, flight: 0, lift: 0, shift: 0, buffer: 0, passed: new Set(), finish: null }));
+    const course = [];
+    for (let row = 0; row < 18; row++) {
+      const gap = Math.floor(rng() * 4);
+      for (let i = 0; i < 3; i++) {
+        const lane = (gap + 1 + i) % 4, x = 246 + 176 * row;
+        const kind = i === 0 ? 'pad' : (row + i) % 2 ? 'bolt' : 'rock';
+        course.push({ lane, kind, x: kind === 'rock' ? x * 1.23 : x });
+      }
+    }
+    function cpu(s, t) {
+      if (s.think > t) return {};
+      s.think = t + 0.09 + rng() * 0.13;
+      const near = course.filter(o => !s.passed.has(o) && rolling(o, t) > s.x && rolling(o, t) < s.x + 114);
+      const danger = near.find(o => o.lane === s.lane && o.kind !== 'pad');
+      const pad = near.find(o => Math.abs(o.lane - s.lane) === 1 && o.kind === 'pad');
+      if (pad && (danger || rng() < 0.41)) return { up: pad.lane < s.lane, down: pad.lane > s.lane };
+      if (danger && rolling(danger, t) - s.x < (s.boost ? 95 : 72) && rng() > 0.16) return { a: true };
+      return {};
+    }
+    return arena(ctx, fx, PLAY, {
+      title: 'Temple Hurdles', hint: 'A to jump • Change lanes for gold speed pads', layout: [373, 184],
+      step(h, humans, flow) {
+        const t = flow.st.playT, lead = Math.max(...team.map(s => s.x));
+        for (const [i, s] of team.entries()) {
+          if (s.finish) continue;
+          const key = humans[i]?.pressed ?? cpu(s, t);
+          s.stun = Math.max(0, s.stun - h); s.boost = Math.max(0, s.boost - h); s.shift = Math.max(0, s.shift - h);
+          s.buffer = key.a ? 0.12 : Math.max(0, s.buffer - h);
+          if (!s.stun && !s.shift && (key.down || key.up)) {
+            s.lane = clamp(s.lane + Number(!!key.down) - Number(!!key.up), 0, 3); s.shift = 0.17;
+          }
+          s.track += clamp(s.lane - s.track, -h * 6.8, h * 6.8);
+          if (!s.flight && !s.stun && s.buffer) {
+            s.flight = AIR; s.buffer = 0; fx.squash(s.p.id, 'jump'); fx.sfx('jump', s.p.id);
+          }
+          if (s.flight) {
+            s.flight = Math.max(0, s.flight - h); s.lift = height(s.flight / AIR);
+            if (!s.flight) { fx.squash(s.p.id, 'land'); fx.burst(raceView(team).sprites[i].x, laneY(s.lane), '#FFEDBE', 4); }
+          }
+          const speed = s.stun ? 44 : 163 + (s.boost ? 72 : 0) + Math.min(27, (lead - s.x) * 0.12);
+          s.x += speed * h;
+          for (const o of course) {
+            if (s.passed.has(o) || Math.abs(o.lane - s.track) > 0.52) continue;
+            const dx = rolling(o, t) - s.x;
+            if (Math.abs(dx) > (o.kind === 'pad' ? 25 : 16)) continue;
+            if (o.kind === 'pad') {
+              if (s.lift > 5) continue;
+              s.boost = 0.85; fx.sfx('coin_gain', s.p.id);
+            } else if (s.lift < (o.kind === 'rock' ? 34 : 29) && !s.stun) {
+              s.stun = 0.36; s.boost = 0; fx.shake(0.21); fx.hitStop(42); fx.sfx('hit', s.p.id);
+              fx.squash(s.p.id, 'land');
+            } else if (dx > -9) continue;
+            s.passed.add(o);
+          }
+          if (s.x >= FINISH) { s.finish = t - (s.x - FINISH) / speed; s.x = FINISH; s.lift = 0; s.move = false; }
+        }
+        if (team.every(s => s.finish)) flow.finish();
+      },
+      result: () => rankBy(ctx.players, i => team[i].finish ? FINISH + PLAY - team[i].finish : team[i].x),
+      hud(g) { label(g, `${Math.floor(Math.max(...team.map(s => s.x)) * 100 / FINISH)}%`, 592, 14, 13); },
+      draw(g, t) {
+        const { camera, project, sprites } = raceView(team);
+        road(g, camera, project); gate(g, project);
+        const props = [];
+        for (const o of course) {
+          const x = project(rolling(o, t), o.lane), y = laneY(o.lane);
+          if (x < -48 || x > 688) continue;
+          // A runner may be pushed back visually in a dead heat; skip an
+          // obstacle that has already struck instead of masking the hit.
+          const covered = sprites.some(s => s.passed.has(o) && Math.abs(s.track - o.lane) < 0.54 && Math.abs(x - s.x) < 30);
+          if (covered && o.kind !== 'pad') continue;
+          obstacle(g, o, x, y, t);
+          if (o.kind !== 'pad') props.push({ x, y: y - 20, w: 20, h: 23 });
+        }
+        drawTeam(g, fx, sprites, t, props);
+      },
+    });
+  },
+};

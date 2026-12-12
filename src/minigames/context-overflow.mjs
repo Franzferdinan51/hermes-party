@@ -1,300 +1,164 @@
-// Context Overflow (4way): a block slides over your column; A drops it. Overhang is cut, so the stack narrows.
-// Miss the stack and your context overflows: REBOOT (stack cut to 50 %, back in after 2.0 s; mash A to shorten it).
-// 3 PERFECTs in a row = STREAK: +8 px width back and a bonus block. Last 5 s: double blocks (+2) slide x1.3 faster.
-// Tallest stack after 30 s wins. qa/fun/plan.md section 5: (1) reboot, not out, (2) streaks pay, (3) last-5 doubles
-// plus a column scroll that keeps the top block clear of the HUD.
-import {
-  PAL, JUICE, makeJuice, createFlow, flowSec, rankBy, cpuDelay, text, rect, panel, drawPlayer, tag, shortName,
-  drawOlympus, drawBg, drawHud, drawCountdown, drawFinish,
-} from './lib-a/common.mjs';
+// The simulation is a circle. Apply foreshortening only at the camera.
+import { makeJuice } from './lib-a/common.mjs';
+import { seatColor } from './lib-fx/juice.mjs';
+import { gradient, polygon, halo } from '../ui/draw.mjs';
+import { arena, actor, run, stick, unit, contacts, knock, drawTeam, dist, oval, line, star, label, TAU } from './token-rush.mjs';
 
-// Seat identity (D2) and seat colours (D3): label and colour by the select-screen seat
-// (p.seat, falling back to p.index); P4 is pink, gold is kept for coins/stars/tokens only.
-const SEAT_COL = ['#8585F9', '#F26D6D', '#6DF2A4', '#F28DC8'];
-const seatOf = (p) => ((p && (p.seat ?? p.index)) || 0) % 4;
-const seatCol = (p) => SEAT_COL[seatOf(p)];
+const C = { x: 320, y: 207 }, DEPTH = 0.49;
+const RADII = [234, 196, 156, 114, 67];
+const project = y => C.y + (y - C.y) * DEPTH;
+const PLAY = 26;
 
-const PLAY = 30;
-const COL_W = 150;
-const BASE_Y = 300;        // top of the base plinth
-const BH = 12;             // block height per unit
-const BASE_W = 104;
-const HOVER = 76;          // sliding block hovers this far above the stack top (clear of the P# tag)
-const DROP_T = 0.16;
-const MIN_W = 6;
-const TOP_MIN = 120 + HOVER; // column scroll keeps the sliding block at y >= 120
-const REBOOT = { sec: 2.0, mash: 0.25, min: 0.8, keep: 0.5 };
-const STREAK = { n: 3, grow: 8 };
-const LAST5 = { units: 2, speed: 1.3 };
-// block colours picked up from the emerald library background (C2: marble tint with a dark outline)
-const BLOCK_A = '#CFE8DA', BLOCK_B = '#93C4AE';
+export function eliminate(s, time, fx, y = s.y) {
+  s.out = true; s.fell = time; s.fallStart = fx.t; s.dash = 0;
+  fx.burst(s.x, y, seatColor(s.p), 20);
+  fx.shake(0.35); fx.hitStop(80); fx.sfx('hit', s.p.id);
+}
+export function fall(g, fx, s, y = s.y) {
+  const u = (fx.t - s.fallStart) / 0.77;
+  if (u >= 1) return;
+  g.save(); g.translate(s.x + s.vx * 0.09 * u, y - 85 * u + 272 * u * u);
+  g.rotate((s.x > 320 ? 1 : -1) * u * TAU); g.globalAlpha *= 1 - u * u;
+  fx.drawSprite(g, s.p, 0, 0, { frame: 3, size: Math.max(3, 43 * (1 - u)) });
+  g.restore();
+}
+export function survival(team, metric) {
+  const order = [...team].sort((a, b) => (b.fell ?? Infinity) - (a.fell ?? Infinity) || metric(b) - metric(a));
+  return { ranking: order.map(s => s.p.id), winners: [order[0].p.id] };
+}
+
+// The old library backdrop has a skylight. Let the light through a bank of
+// clouds; the centre medallion stays put while the perimeter breaks away.
+export function clouds(g, t, warm = false) {
+  const color = warm ? '#FFCDA8' : '#9DE6FF';
+  polygon(g, [[0, 0], [640, 0], [640, 360], [0, 360]], warm ?
+    gradient(g, 0, 36, 0, 270, '#FFEDD700', '#FFDDC766', '#BFA2D8') :
+    gradient(g, 0, 0, 0, 320, '#59C8F5B0', '#B5EAFFE6', '#72B2F7'));
+  halo(g, 404, 61, 230, '#FFF9C9', 0.9);
+  for (let i = 0; i < 38; i++) {
+    const x = (i * 89 + t * (3 + i % 4)) % 820 - 90;
+    const y = 80 + (i * 71) % 317, r = 27 + (i * 19) % 54;
+    oval(g, x, y, r * 1.3, r * 0.54, gradient(g, 0, y - r * 0.54, 0, y + r * 0.4, '#FFFDF4E0', color + '18'));
+  }
+}
+
+function island(g, t, radius, warning, inner, oldRadius, since) {
+  g.save(); g.translate(C.x, C.y); g.scale(1, DEPTH);
+  const r = Math.max(3, radius);
+  const alarm = warning ? (Math.sin(t * 16) > 0 ? '#FF8357' : '#FFC072') : '#4262A5';
+  const point = (a, d) => [Math.cos(a) * d, Math.sin(a) * d];
+  if (since < 0.82) for (let i = 0; i < 28; i++) {
+    const a = TAU * i / 28, d = oldRadius + since * (40 + 21 * Math.sin(i));
+    const [x, y] = point(a, d);
+    g.save(); g.translate(x, y + since ** 2 * 440); g.rotate(a + since * 7);
+    g.globalAlpha *= 1 - since;
+    polygon(g, [[-15, -16], [14, -18], [20, 11], [-9, 20]], '#7B83BB');
+    polygon(g, [[-15, -16], [14, -18], [20, 1], [-9, 10]], '#FFF0D4');
+    g.restore();
+  }
+  oval(g, 0, 47, r * 0.92, r * 0.97, '#55568F', '#343363', 4);
+  oval(g, 0, 26, r, r, gradient(g, -r, 0, r, 0, '#767DCF', '#E1DEE4', '#7478B8'), '#454674', 3);
+  for (let i = 0; i < 20; i++) {
+    const [x, y] = point(i * Math.PI / 20, r);
+    line(g, '#585993', 2, x, y, x, y + 26);
+  }
+  oval(g, 0, 0, r, r, gradient(g, -r, -r, r, r, '#FFF4CC', '#FFFDF2', '#DEDBEC'), '#393E79', 6);
+  if (r < 18) { g.restore(); return; }
+  oval(g, 0, 0, r - 6, r - 6, null, alarm, 7);
+  oval(g, 0, 0, r - 16, r - 16, null, '#D5AF7A', 2);
+  for (let i = 0; i < 32; i++) {
+    const a = TAU * i / 32;
+    line(g, '#B99E8266', 1.5, ...point(a, r - 15), ...point(a, r * 0.6));
+    line(g, '#FFF0CB', 3, ...point(a, r - 9), ...point(a, r - 3));
+    if (warning) line(g, '#A35443', 2, ...point(a, r), ...point(a + 0.03, r - 16), ...point(a - 0.04, r - 22), ...point(a, inner));
+  }
+  if (warning) oval(g, 0, 0, (r + inner) / 2, (r + inner) / 2, null, '#FF632F66', r - inner);
+  oval(g, 0, 0, r * 0.6, r * 0.6, '#FFFFFD66', '#D3B580', 3);
+  star(g, 0, 0, r * 0.55, '#DEB97C', 12, 0.5);
+  star(g, 0, 0, r * 0.48, '#FFF6D9', 12, 0.54);
+  oval(g, 0, 0, r * 0.2, r * 0.2, '#F3C580', '#CA935A', 2);
+  g.restore();
+}
 
 export default {
-  id: 'context-overflow',
-  title: 'Context Overflow',
-  kind: '4way',
-  rules: 'Drop each sliding block onto your stack with A. Overhang is cut off. Miss and you REBOOT: the stack is halved, mash A to get back in fast. 3 PERFECTs in a row win width back. Last 5 s: double blocks! Tallest stack after 30 s wins.',
-  controls: 'A: drop block (mash A while rebooting)',
-  durationSec: Math.ceil(flowSec(PLAY)),
+  id: 'context-overflow', title: 'Bumper Island', kind: '4way', durationSec: PLAY + 4,
+  rules: 'Knock rivals into the clouds! Hold A for a stronger dash. Watch the rim: a ring falls every six seconds. Last one standing wins.',
+  controls: 'Move freely. A: Charge, release to dash',
   create(ctx) {
-    const fx = makeJuice(ctx);           // the kit's one ctx.rng() call comes first
-    const rng = ctx.rng;
-    const players = ctx.players;
-    const n = players.length;
-    const gap = Math.round((640 - n * COL_W) / (n + 1));
-    const S = players.map((p, i) => {
-      const cx = gap + i * (COL_W + gap) + COL_W / 2;
-      return {
-        p, cx, stack: [{ x: cx - BASE_W / 2, w: BASE_W, u: 0 }], h: 0, lastUp: 0, cam: 0, streak: 0,
-        reboot: 0, rebootLen: 0, mashes: 0, reboots: 0, quake: 0,
-        block: null, drop: null, cuts: [], hop: 0, px: cx, pvx: 0, anim: 0, walkIn: 0,
-        cpu: { aim: 0, readyAt: 0, mashAt: 0 },
-      };
+    const fx = makeJuice(ctx), rng = ctx.rng;
+    const team = ctx.players.map((p, i) => {
+      const angle = TAU * i / ctx.players.length + Math.PI * 0.25;
+      return { ...actor(p, C.x + Math.cos(angle) * 149, C.y + Math.sin(angle) * 149), charge: 0, strength: 0 };
     });
-    let time = 0;
-
-    const top = (s) => s.stack[s.stack.length - 1];
-    const topY = (s) => BASE_Y - s.h * BH; // y of the top surface (world)
-
-    function newBlock(s, fast) {
-      const w = Math.round(48 + rng() * 62);
-      const dir = rng() < 0.5 ? -1 : 1;
-      const speed = 70 + s.h * 7 + rng() * 25;
-      const range = COL_W / 2 - 4;
-      s.block = { x: s.cx - w / 2 + dir * -range * 0.6, w, dir, speed, range };
-      if (s.p.cpu) {
-        const big = rng() < 0.12; // occasional fumble
-        s.cpu.aim = (rng() - 0.5) * (big ? 70 : 12 + s.h * 1.2 + speed * (fast ? 0.09 : 0.06));
-        s.cpu.readyAt = time + cpuDelay(rng) + rng() * 0.4;
+    let stage = 0, radius = RADII[0], endAt = Infinity;
+    function cpu(s, t) {
+      if (t >= s.think) {
+        s.think = t + 0.13 + rng() * 0.18;
+        const safe = dist(s, C) < radius * 0.74;
+        const others = team.filter(q => !q.out && q !== s).sort((a, b) => dist(a, s) - dist(b, s));
+        const q = safe && others.length ? others[0] : C;
+        const lead = safe ? 0.08 : 0;
+        s.aim = unit(q.x - s.x + (q.vx || 0) * lead + rng() * 42 - 21, q.y - s.y + (q.vy || 0) * lead + rng() * 42 - 21);
+        if (safe && others.length && !s.cool && !s.charge && dist(q, s) < 88 + rng() * 44) s.hold = t + rng() * 0.32;
       }
+      return { ...s.aim, a: t <= s.hold, charging: t <= s.hold };
     }
-
-    function drop(s, units) {
-      const b = s.block;
-      s.block = null;
-      s.drop = { x: b.x, w: b.w, u: units, t: 0 };
-      s.hop = 0.001;
-      fx.sfx('throw', s.p.id); fx.squash(s.p.id, 'jump');
-    }
-
-    function push(s, b) { s.stack.push(b); s.h += b.u; s.lastUp = time; }
-
-    function land(s, fast) {
-      const d = s.drop; s.drop = null;
-      const t = top(s);
-      const l = Math.max(d.x, t.x), r = Math.min(d.x + d.w, t.x + t.w);
-      const y = topY(s) - BH * d.u;
-      const head = topY(s) - 70 - BH * d.u;
-      fx.squash(s.p.id, 'land');
-      if (Math.abs((d.x + d.w / 2) - (t.x + t.w / 2)) <= 2 && d.w >= t.w - 2) {
-        // perfect: snap onto the top, keep the width
-        push(s, { x: t.x, w: t.w, u: d.u, perfect: true });
-        s.streak++;
-        fx.burst(s.cx, y, PAL.white, 10);
-        if (s.streak >= STREAK.n) {
-          s.streak = 0;
-          const w = Math.min(BASE_W, t.w + STREAK.grow);
-          push(s, { x: t.x + t.w / 2 - w / 2, w, u: 1, perfect: true, streak: true });
-          fx.pop(s.p.id, 'STREAK x3', s.cx, head - 16, PAL.white, JUICE.POP.big);
-          fx.pop(s.p.id, `+${d.u + 1}`, s.cx, head);
-          fx.burst(s.cx, y - BH, seatCol(s.p), 18); s.quake = Math.min(1, s.quake + JUICE.SHAKE.big);
-          fx.sfx('bonus', s.p.id);
-        } else {
-          fx.pop(s.p.id, 'PERFECT', s.cx, head - 16, PAL.white);
-          fx.pop(s.p.id, `+${d.u}`, s.cx, head);
-          fx.sfx(d.u > 1 ? 'coin_gain' : 'coin_one', s.p.id);
+    return arena(ctx, fx, PLAY, {
+      title: 'Bumper Island', hint: 'A to ram rivals off the island • Hold to charge', layout: [320, 167],
+      step(h, humans, flow) {
+        const t = flow.st.playT;
+        if (t >= endAt) { flow.finish(); return; }
+        if (endAt < Infinity) return;
+        stage = Math.floor((t + 1e-8) / 6);
+        radius = RADII[stage] - Math.max(0, t - 24.5) * 42;
+        for (const [i, s] of team.entries()) if (!s.out) {
+          const hm = humans[i];
+          const d = hm ? { ...stick(hm), charging: hm.down.a } : cpu(s, t);
+          if (!s.cool && !s.stun && (d.a || s.charge)) s.charge += h;
+          d.a = !!s.charge && (!d.charging || s.charge >= 0.48);
+          if (d.a) { s.strength = Math.min(1, s.charge / 0.48); s.charge = 0; }
+          run(s, d, h, s.charge ? 65 : 129, 405 + 155 * s.strength, 0.18, 0.81, fx);
         }
-      } else if (r - l >= MIN_W) {
-        if (d.x < l) s.cuts.push({ x: d.x, w: l - d.x, u: d.u, y, vy: 0, vx: -40, t: 0 });
-        if (d.x + d.w > r) s.cuts.push({ x: r, w: d.x + d.w - r, u: d.u, y, vy: 0, vx: 40, t: 0 });
-        push(s, { x: l, w: r - l, u: d.u });
-        s.streak = 0;
-        fx.pop(s.p.id, `+${d.u}`, s.cx, head);
-        fx.sfx(d.u > 1 ? 'coin_gain' : 'coin_one', s.p.id);
-      } else {
-        // OVERFLOW -> reboot: the stack is cut to 50 % height, back in after a mashable 2.0 s
-        s.cuts.push({ x: d.x, w: d.w, u: d.u, y, vy: 0, vx: d.x < t.x ? -60 : 60, t: 0 });
-        const before = s.h, keep = Math.floor(before * REBOOT.keep);
-        while (s.h > keep && s.stack.length > 1) {
-          const b = s.stack.pop(); s.h -= b.u;
-          s.cuts.push({ x: b.x, w: b.w, u: b.u, y: topY(s) - b.u * BH, vy: -60 - s.cuts.length * 8, vx: (s.cuts.length % 2 ? -1 : 1) * 50, t: 0 });
-        }
-        s.streak = 0; s.reboots++;
-        s.reboot = REBOOT.sec; s.rebootLen = REBOOT.sec; s.mashes = 0;
-        s.cpu.mashAt = time + 0.3 + rng() * 0.2;
-        fx.reaction(s.p.id, 'stun'); fx.flash(s.p.id);
-        // column-local shake, no hit-stop: a global freeze/shake would move the three other columns (seat-map D2)
-        s.quake = Math.min(1, s.quake + JUICE.SHAKE.bust);
-        fx.burst(s.cx, y, JUICE.PART.koColor, JUICE.PART.ko);
-        fx.pop(s.p.id, 'OVERFLOW!', s.cx, head - 16, PAL.red, JUICE.POP.big);
-        fx.sfx(before > s.h ? 'coin_lose' : 'wrong', s.p.id);
-        return;
-      }
-      newBlock(s, fast);
-    }
-
-    function step(h, humans, fl) {
-      time += h;
-      const fast = fl.tempo > 1;
-      S.forEach((s, i) => {
-        s.anim += h;
-        animate(s, h);
-        if (s.reboot > 0) {
-          // mash A to shorten the reboot (min 0.8 s in total)
-          const mash = s.p.cpu ? time >= s.cpu.mashAt : humans[i].pressed.a;
-          if (mash) {
-            if (s.p.cpu) s.cpu.mashAt = time + 0.14 + rng() * 0.12;
-            const cut = Math.min(REBOOT.mash, s.reboot - Math.max(0, REBOOT.min - (s.rebootLen - s.reboot)));
-            if (cut > 0) { s.reboot -= cut; s.mashes++; fx.sfx('tick', s.p.id); fx.squash(s.p.id, 'jump'); }
+        contacts(team, 46, (a, b, x, y, clash) => {
+          b.charge = 0;
+          knock(a, b, x, y, clash, 430 + 335 * a.strength, fx);
+        });
+        for (const s of team) if (!s.out && dist(s, C) > radius) eliminate(s, t, fx, project(s.y));
+        if (team.filter(s => !s.out).length <= 1 && team.length > 1) endAt = t + 0.72;
+      },
+      result: () => survival(team, s => -dist(s, C)),
+      hud(g, t) { label(g, `${team.filter(s => !s.out).length} standing`, 571, 15, 12); },
+      draw(g, t) {
+        clouds(g, fx.t);
+        island(g, t, radius, t % 6 > 4.9 && stage < 4, RADII[stage + 1], RADII[stage - 1], stage && RADII[stage - 1] ? t % 6 : 1);
+        const live = [];
+        for (const s of team) {
+          const y = project(s.y);
+          if (s.out) { fall(g, fx, s, y); continue; }
+          if (s.cool <= 0 && !s.charge) {
+            const a = Math.atan2(DEPTH * s.face.y, s.face.x);
+            g.save(); g.translate(s.x, y); g.rotate(a);
+            polygon(g, [[19, -5], [28, 0], [19, 5]], '#393570');
+            polygon(g, [[20, -3], [26, 0], [20, 3]], seatColor(s.p));
+            g.restore();
           }
-          s.reboot = Math.max(0, s.reboot - h);
-          if (s.reboot <= 0) {
-            fx.reaction(s.p.id, null); fx.pop(s.p.id, 'BACK IN!', s.cx, topY(s) - 86, seatCol(s.p));
-            fx.sfx('jump', s.p.id); newBlock(s, fast);
+          if (s.charge) {
+            const l = 30 + 85 * s.charge, c = seatColor(s.p);
+            oval(g, s.x, y, l / 2, l / 4, '#FFF5AE5A', c, 2);
+            line(g, c, 6, s.x, y, s.x + s.face.x * l, y + s.face.y * l * DEPTH);
           }
-          return;
+          live.push({ ...s, y });
         }
-        if (s.drop) {
-          s.drop.t += h;
-          if (s.drop.t >= DROP_T) land(s, fast);
-          return;
+        // Perspective compresses north-south contact. Separate only the
+        // projected silhouettes, never the positions used for ring-outs.
+        for (let i = 0; i < live.length; i++) for (const b of live.slice(i + 1)) {
+          const a = live[i];
+          if (Math.abs(a.y - b.y) >= 39 || Math.abs(a.x - b.x) >= 35) continue;
+          const amount = (35 - Math.abs(a.x - b.x)) / 2 * (a.x < b.x ? -1 : 1);
+          a.x += amount; b.x -= amount;
         }
-        if (!s.block) { newBlock(s, fast); return; }
-        const b = s.block;
-        const v = b.speed * (fast ? LAST5.speed : 1);
-        b.x += b.dir * v * h;
-        const c = b.x + b.w / 2 - s.cx;
-        if (c > b.range) { b.x = s.cx + b.range - b.w / 2; b.dir = -1; }
-        if (c < -b.range) { b.x = s.cx - b.range - b.w / 2; b.dir = 1; }
-        let press;
-        if (s.p.cpu) {
-          const tc = top(s).x + top(s).w / 2;
-          press = time >= s.cpu.readyAt && Math.abs(b.x + b.w / 2 - (tc + s.cpu.aim)) <= v * h * 0.6 + 0.5;
-        } else press = humans[i].pressed.a;
-        if (press) drop(s, fast ? LAST5.units : 1);
-      });
-      const hs = S.map((s) => s.h), best = Math.max(...hs);
-      fx.crown(best > 0 && hs.filter((v) => v === best).length === 1 ? S[hs.indexOf(best)].p.id : null);
-    }
-
-    function animate(s, h) {
-      // player walks under the sliding block on the stack top
-      const t = top(s);
-      const want = s.block ? s.block.x + s.block.w / 2 : s.px;
-      const tx = Math.max(t.x + 6, Math.min(t.x + t.w - 6, want));
-      const d = tx - s.px;
-      const mv = Math.sign(d) * Math.min(Math.abs(d), 120 * h);
-      s.pvx = Math.abs(d) > 1 ? Math.sign(d) : 0;
-      s.px += mv;
-      if (s.hop > 0) { s.hop += h; if (s.hop > 0.34) s.hop = 0; }
-      s.quake = Math.max(0, s.quake - JUICE.SHAKE.decay * h);
-      // column scroll: the top surface stays at y >= TOP_MIN, so the sliding block never reaches the HUD
-      const want2 = Math.max(0, TOP_MIN - topY(s));
-      s.cam += (want2 - s.cam) * Math.min(1, h * 6);
-      s.cuts = s.cuts.filter((c) => { c.t += h; c.vy += 700 * h; c.y += c.vy * h; c.x += c.vx * h; return c.t < 1.2; });
-    }
-
-    const flow = createFlow(ctx, fx, PLAY, {
-      step,
-      idle(h) { S.forEach((s) => { s.anim += h; s.walkIn = Math.min(1, s.walkIn + h); animate(s, h); }); },
-      // tallest first; a tie goes to whoever reached that height earlier
-      result() { return rankBy(players, (i) => S[i].h, (i) => -S[i].lastUp); },
+        drawTeam(g, fx, live, t);
+      },
     });
-
-    function draw(g) {
-      g.imageSmoothingEnabled = false;
-      const t = flow.st.t;
-      const card = flow.carding;
-      const dbl = flow.playing && flow.timeLeft <= 5;
-      fx.beginWorld(g);
-      if (!drawBg(g, ctx.bg)) drawOlympus(g, t, 228);
-      S.forEach((s) => {
-        const L = s.cx - COL_W / 2;
-        g.save();
-        g.beginPath(); g.rect(L, 28, COL_W, 296); g.clip();
-        // translucent column so the library art shows through (C2)
-        g.globalAlpha = 0.4; rect(g, L, 28, COL_W, 296, PAL.deep); g.globalAlpha = 1;
-        // column-local trauma shake (kit numbers: 6 px * trauma^2); deterministic, no rng
-        const qa = JUICE.SHAKE.maxPx * s.quake * s.quake;
-        if (qa > 0) g.translate(Math.round(qa * Math.sin(t * 188 + s.cx)), Math.round(qa * Math.sin(t * 145 + s.cx * 2)));
-        const oy = Math.round(s.cam);
-        // plinth
-        rect(g, s.cx - BASE_W / 2 - 7, BASE_Y + oy - 1, BASE_W + 14, 32, PAL.deep);
-        rect(g, s.cx - BASE_W / 2 - 6, BASE_Y + oy, BASE_W + 12, 30, PAL.marbleDark);
-        rect(g, s.cx - BASE_W / 2 - 6, BASE_Y + oy, BASE_W + 12, 3, PAL.marble);
-        // stack
-        let acc = 0;
-        s.stack.forEach((b, k) => {
-          if (k === 0) return;
-          acc += b.u;
-          const y = BASE_Y - acc * BH + oy;
-          if (y > 330) return;
-          blockRect(g, b.x, y, b.w, b.u, s.reboot > 0 ? PAL.marbleDark : (k % 2 ? BLOCK_A : BLOCK_B), seatCol(s.p), b.perfect);
-        });
-        s.cuts.forEach((c) => { g.globalAlpha = Math.max(0, 1 - c.t / 1.2); blockRect(g, c.x, c.y + oy, c.w, c.u, BLOCK_B, seatCol(s.p)); g.globalAlpha = 1; });
-        const ty = topY(s) + oy;
-        if (s.block) {
-          const b = s.block, u = dbl ? LAST5.units : 1;
-          blockRect(g, b.x, ty - HOVER - (u - 1) * BH, b.w, u, PAL.white, seatCol(s.p));
-          rect(g, b.x, ty - HOVER + BH + 2, 2, 4, seatCol(s.p));
-          rect(g, b.x + b.w - 2, ty - HOVER + BH + 2, 2, 4, seatCol(s.p));
-        }
-        if (s.drop) {
-          const k = Math.min(1, s.drop.t / DROP_T);
-          blockRect(g, s.drop.x, ty - HOVER - (s.drop.u - 1) * BH + (HOVER - BH) * k, s.drop.w, s.drop.u, PAL.white, seatCol(s.p));
-        }
-        if (!card) {
-          // player on top (jump arc while the block slides under)
-          const hopY = s.hop > 0 ? Math.sin(Math.min(1, s.hop / 0.34) * Math.PI) * 26 : 0;
-          const enter = Math.round((1 - Math.min(1, s.walkIn + (flow.st.phase === 'count' ? 0 : 1))) * 40);
-          const feet = ty - hopY;
-          drawPlayer(g, s.p, s.px - enter, feet, s.anim, {
-            fx, moving: (s.pvx !== 0 || enter > 0) && hopY === 0, air: hopY > 0, flip: s.pvx < 0, groundY: ty,
-          });
-          tag(g, s.p, s.px - enter, feet - 52);
-          if (fx.leader === s.p.id) fx.drawCrown(g, s.px - enter, feet - 63);
-          if (s.reboot > 0) {
-            // reboot panel with a shrinking bar and the A key cap to mash
-            const by = Math.max(70, ty - 118);
-            panel(g, s.cx - 52, by, 104, 30, PAL.deep, PAL.red);
-            text(g, 'REBOOT', s.cx - 4, by + 13, { size: 10, align: 'center', color: PAL.red });
-            rect(g, s.cx - 46, by + 19, 84, 5, PAL.stone);
-            rect(g, s.cx - 46, by + 19, Math.round(84 * s.reboot / s.rebootLen), 5, PAL.red);
-            const up = Math.floor(t * 8) % 2;
-            rect(g, s.cx + 30, by + 3 + up, 16, 14, PAL.white);
-            text(g, 'A', s.cx + 38, by + 14 + up, { size: 10, align: 'center', color: PAL.deep, shadow: 0 });
-          }
-        }
-        g.restore();
-        // column frame (dark outline, C2)
-        rect(g, L - 2, 28, 2, 296, PAL.deep); rect(g, L + COL_W, 28, 2, 296, PAL.deep);
-      });
-      fx.endWorld(g);
-      fx.drawOverlay(g);
-      if (!card) {
-        S.forEach((s) => {
-          const L = s.cx - COL_W / 2;
-          panel(g, L, 326, COL_W, 30, PAL.deep, seatCol(s.p));
-          text(g, shortName(s.p, 10), L + 8, 345, { size: 10, color: PAL.text });
-          if (s.streak > 0) for (let k = 0; k < STREAK.n; k++) rect(g, L + 76 + k * 7, 338, 5, 5, k < s.streak ? PAL.white : PAL.stoneHi);
-          text(g, String(s.h), L + COL_W - 8, 347, { size: 15, mono: true, align: 'right', color: s.reboot > 0 ? PAL.red : PAL.white });
-        });
-
-      }
-      drawHud(g, 'Context Overflow', fx, flow, 'DOUBLE BLOCKS +2!');
-      drawCountdown(g, flow, 'Press A to drop on your stack.  Miss = REBOOT (mash A)', 85, 320, 151);
-      drawFinish(g, fx, flow, players, S.map((s) => `P${seatOf(s.p) + 1}: ${s.h}`).join('    '));
-    }
-
-    return { update: (dt) => flow.update(dt), draw, dispose() {} };
   },
 };
-
-function blockRect(g, x, y, w, u, fill, edge, perfect) {
-  const X = Math.round(x), Y = Math.round(y), W = Math.max(1, Math.round(w)), H = BH * (u || 1);
-  rect(g, X, Y, W, H, PAL.deep);
-  rect(g, X + 1, Y + 1, Math.max(0, W - 2), H - 2, fill);
-  rect(g, X + 1, Y + H - 3, Math.max(0, W - 2), 2, edge);
-  if (u > 1) rect(g, X + 1, Y + BH - 1, Math.max(0, W - 2), 1, edge);
-  if (perfect) rect(g, X + 2, Y + 2, Math.max(0, W - 4), 1, PAL.white);
-}
