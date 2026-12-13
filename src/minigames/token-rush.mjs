@@ -204,7 +204,8 @@ export function arena(ctx, fx, seconds, options) {
       drawHud(g, options.title, fx, flow);
       options.hud?.(g, t, flow, viewer);
       if (flow.st.phase === 'count' || (flow.playing && t < 0.38)) {
-        const [numX, numY, y = 31] = viewer && options.personalLayout || options.layout;
+        const personal = typeof options.personalLayout === 'function' ? options.personalLayout(viewer) : options.personalLayout;
+        const [numX, numY, y = 31] = viewer && personal || options.layout;
         const hint = viewer && options.personalHint || options.hint;
         countdown(g, flow.st.countT + t, 1.8, hint, { y, numX, numY, numSize: 38, w: 410 });
       }
@@ -379,7 +380,7 @@ export default {
       score: 0, chain: 0, click: -1, ring: 0, bonusUntil: 0, stroke: 0,
       next: ctx.rng() * 0.16, pace: 0.11 + ctx.rng() ** 2 * 0.05 }));
     return arena(ctx, fx, PLAY, {
-      roster: team, personalLayout: [116, 106], personalHint: 'Mash Click / A • Time the gold flash for +6%!',
+      roster: team, personalLayout: v => [team.length === 4 && v === team[3] ? 62 : 116, 106], personalHint: 'Mash Click / A • Time the gold flash for +6%!',
       title: 'Lead Out!', hint: 'Mash A or ↑ ↓ • Time the gold flash for +6%!',
       layout: [team.length % 2 ? 397 : 320, 210, 32],
       step(h, humans, flow) {

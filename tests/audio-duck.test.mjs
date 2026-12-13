@@ -124,7 +124,7 @@ function runScene({duel = false} = {}) {
   let back = null
   const app = {
     params: {seed: 3, speed: 1}, hp: {minigamesPlayed: [], duelsPlayed: []}, audio,
-    input: {anyTake: () => false, view: () => ({down: () => false, pressed: () => false})},
+    input: {anyTake: () => false, takeTaps: () => [], view: () => ({down: () => false, pressed: () => false})},
     sprites: {frames: () => []},
     wipe: (kind, {onCovered}) => onCovered(),
     backToBoard: (ev, opts) => { back = {ev, opts} },

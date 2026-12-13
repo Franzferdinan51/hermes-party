@@ -20,15 +20,18 @@ import * as ui from '../src/ui/draw.mjs'
 import {Transition} from '../src/ui/transition.mjs'
 
 const IDS = {
-  '4way': ['token-rush', 'context-overflow', 'rate-limit-dash', 'merge-conflict', 'grounding-check', 'cache-eviction'],
-  '1v3': ['jailbreak-dodge', 'gpu-heist', 'branch-prediction'],
-  '2v2': ['pair-programming', 'all-reduce'],
-  battle: ['benchmark-shootout'],
+  '4way': [
+    'token-rush', 'context-overflow', 'rate-limit-dash', 'merge-conflict', 'grounding-check', 'cache-eviction',
+    'scroll-squirm', 'hexagon-olympus', 'domino-rush',
+  ],
+  '1v3': ['jailbreak-dodge', 'gpu-heist', 'branch-prediction', 'ambrosia-conveyor', 'claw-of-zeus'],
+  '2v2': ['pair-programming', 'all-reduce', 'chariot-hockey', 'chariot-coaster'],
+  battle: ['benchmark-shootout', 'hades-roulette'],
   duel: ['gradient-descent', 'tug-of-weights'],
 }
 
-test('registry imports the 14 minigames grouped by kind (C4)', () => {
-  assert.equal(MINIGAMES.length, 14)
+test('registry imports the 22 minigames grouped by kind (C4)', () => {
+  assert.equal(MINIGAMES.length, 22)
   for (const [kind, ids] of Object.entries(IDS)) {
     assert.deepEqual(BY_KIND[kind].map(m => m.id).sort(), [...ids].sort())
     for (const id of ids) {
@@ -46,11 +49,9 @@ test('roulette pick: rows are the kind\'s whole pool (min 3 rows), target row is
   for (const kind of Object.keys(IDS)) {
     for (let i = 0; i < 50; i += 1) {
       const {game, slots, target} = pickMinigame(kind, rng, bag)
-      // Battle (pool of 1) right after its own game falls back to a 4way game and spins the 4way pool.
-      const from = kind === 'battle' && game.kind === '4way' ? '4way' : kind
-      assert.equal(game.kind, from)
-      assert.equal(slots.length, Math.max(3, IDS[from].length))
-      assert.deepEqual([...new Set(slots.map(s => s.id))].sort(), [...IDS[from]].sort())
+      assert.equal(game.kind, kind)
+      assert.equal(slots.length, Math.max(3, IDS[kind].length))
+      assert.deepEqual([...new Set(slots.map(s => s.id))].sort(), [...IDS[kind]].sort())
       assert.equal(slots[target], game)
     }
   }
