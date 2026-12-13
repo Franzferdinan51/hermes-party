@@ -464,6 +464,241 @@
       "processing": [
         "soundfile read; keep 0.0-0.6 s; cos^2 fade 0.48-0.6 s; PCM_16 wav"
       ]
+    },
+    "assets/bgm/intro_order.ogg": {
+      "kind": "bgm",
+      "slot": "intro_order",
+      "original_track": "DK's Stone Statue",
+      "alternative_for": "The Adventure Begins",
+      "derived_from": "assets/bgm/board_alt.ogg",
+      "derived_from_sha256": "3affb057c84ec570010b00c83f3dd3ba7c9b4e70cc47b3c0337e0d40e4da5d20",
+      "sha256": "fc9792a3cf5f640bd0dcfb51f7703e2022b7f882a6884c55e76a7da32fe7db0c",
+      "processing": [
+        "trim silence, refine period by normalized xcorr; 0.4 s correlation-corrected equal-power crossfade, 1 s post-loop tail",
+        "loudnorm pass1 (I=-18.0) measured input_i=-18.26 input_tp=-4.46; pass2 static gain +0.26 dB; soundfile OGG/VORBIS q5"
+      ],
+      "track_start_s": 0.021,
+      "track_end_s": 67.8,
+      "loopStart": 8.464989,
+      "loopEnd": 41.014218,
+      "loop_len_s": 32.549229,
+      "loop_xcorr": 0.992,
+      "loop_xcorr_witness_4s": 0.9891,
+      "witness_offset_samples": 0,
+      "xfade_rho": 0.9909,
+      "measured_input_lufs": -18.26,
+      "gain_db": 0.26,
+      "shipped_lufs": -17.9,
+      "shipped_peak_dbfs": -4.2
+    },
+    "assets/bgm/star_show.ogg": {
+      "kind": "bgm",
+      "slot": "star_show",
+      "original_track": "Tips For Success",
+      "alternative_for": "Where's That Star?",
+      "derived_from": "assets/sfx/mpds-intro.flac",
+      "derived_from_sha256": "48bd14e340f2600f2b06f520702655d428e9afcb7a53b6caf8c37ed28099fe34",
+      "sha256": "f574913632e064614e8d6614fe8de2a4b092045ee9260cadc2b869649d042948",
+      "processing": [
+        "trim silence, refine period by normalized xcorr; 0.4 s correlation-corrected equal-power crossfade, 1 s post-loop tail",
+        "loudnorm pass1 (I=-18.0) measured input_i=-9.78 input_tp=0.50; pass2 static gain -8.22 dB; soundfile OGG/VORBIS q5"
+      ],
+      "track_start_s": 0.1561,
+      "track_end_s": 22.9,
+      "loopStart": 1.324989,
+      "loopEnd": 8.086984,
+      "loop_len_s": 6.761995,
+      "loop_xcorr": 0.9969,
+      "loop_xcorr_witness_4s": 0.9968,
+      "witness_offset_samples": 0,
+      "xfade_rho": 0.9978,
+      "measured_input_lufs": -9.78,
+      "gain_db": -8.22,
+      "shipped_lufs": -18.1,
+      "shipped_peak_dbfs": -7.5
+    },
+    "assets/bgm/jingle_item_get.ogg": {
+      "kind": "jingles",
+      "slot": "item_get",
+      "original_track": "Strike A Pose!",
+      "alternative_for": "An Item For You",
+      "derived_from": "assets/bgm/jingle_game_end.ogg",
+      "derived_from_sha256": "82f70230ec1060f0465885dc090132fa2805a642096546b2437ea82990b08380",
+      "sha256": "4c88b04f42ac4d3699b126a2c12f4fc083c6ec181f246259178ce486f5918640",
+      "processing": [
+        "cut 0-2.05 s; fade 5/40 ms",
+        "loudnorm pass1 (I=-18.0) measured input_i=-14.68 input_tp=-1.23; pass2 static gain -3.32 dB; soundfile OGG/VORBIS q5"
+      ],
+      "track_start_s": 0,
+      "track_end_s": 2.05,
+      "measured_input_lufs": -14.68,
+      "gain_db": -3.32,
+      "shipped_lufs": -17.9,
+      "shipped_peak_dbfs": -4.7
+    },
+    "assets/bgm/jingle_match.ogg": {
+      "kind": "jingles",
+      "slot": "match",
+      "original_track": "Easy Victory!",
+      "alternative_for": "The Numbers Match",
+      "derived_from": "assets/sfx/mpds-result.flac",
+      "derived_from_sha256": "3a23ad03cfe416066f5556ecc350258bd4128288e56a643bad9a3fcb0a3e284b",
+      "sha256": "8a925288eb98a35b62bdfea27b404504a20f6f07e9585a41c949abb9afcbcb6f",
+      "processing": [
+        "cut 0.87-4.05 s; fade 5/40 ms",
+        "loudnorm pass1 (I=-18.0) measured input_i=-11.52 input_tp=0.21; pass2 static gain -6.48 dB; soundfile OGG/VORBIS q5"
+      ],
+      "track_start_s": 0.87,
+      "track_end_s": 4.05,
+      "measured_input_lufs": -11.52,
+      "gain_db": -6.48,
+      "shipped_lufs": -17.9,
+      "shipped_peak_dbfs": -6.2
+    },
+    "assets/sfx/sfx-menu-back.wav": {
+      "kind": "sfx",
+      "slots": [
+        "menu_back"
+      ],
+      "derived_from": "assets/sfx/mpds-menu.wav",
+      "derived_from_sha256": "92acc25159bd300202e62834ef45875cd0c8e840c4abe9afcbf9dca7b92e0408",
+      "sha256": "6995d4a709ff54c6acc3bca8197d4ba1f4bfe10c3abb8cb4a920fbdd67d263aa",
+      "processing": [
+        "mono cut 0-56 ms",
+        "reverse",
+        "resample to 140 ms, rate falloff 0",
+        "fade 3/62 ms + 22 ms end guard; peak .82, PCM16 32000 Hz"
+      ]
+    },
+    "assets/sfx/sfx-coin-lose.wav": {
+      "kind": "sfx",
+      "slots": [
+        "coin_lose"
+      ],
+      "derived_from": "assets/sfx/mpds-coin-blue.wav",
+      "derived_from_sha256": "fce9bb3a07592d225a09fa6eda10461dd8d9f718fefe12240574d128d7caaf45",
+      "sha256": "591c9b2eb85708ae842c3008f1eec1cbe4f7453b896bb89454c38c4b40366e60",
+      "processing": [
+        "mono cut 0-149 ms",
+        "reverse",
+        "resample to 260 ms, rate falloff 0.74",
+        "fade 4/115 ms + 22 ms end guard; peak .82, PCM16 32000 Hz"
+      ]
+    },
+    "assets/sfx/sfx-whoosh.wav": {
+      "kind": "sfx",
+      "slots": [
+        "whoosh"
+      ],
+      "derived_from": "assets/sfx/mpds-x-whoosh.wav",
+      "derived_from_sha256": "acc0a17a0ce5a9b44b2480a6808accc90953bd9262ede04db8d0a70d18623a32",
+      "sha256": "8a46d4b07b78dbb7f6132dc52d55d93f1495667c8be931f783b7a1d0d72e0dd9",
+      "processing": [
+        "mono cut 43-88 ms",
+        "second difference high-pass",
+        "resample to 280 ms, rate falloff 0.55",
+        "fade 84/128 ms + 22 ms end guard; peak .82, PCM16 32000 Hz"
+      ]
+    },
+    "assets/sfx/sfx-throw.wav": {
+      "kind": "sfx",
+      "slots": [
+        "throw"
+      ],
+      "derived_from": "assets/sfx/mpds-item-focus.wav",
+      "derived_from_sha256": "e0e688d27ee02bd25761b8138bf68aa325a10f6353d4eba7c69e12541c825a43",
+      "sha256": "35dd7afbd9d0cf8f26497f4ccaf0021ba84007c942666b6c1aa21adc4c3decd3",
+      "processing": [
+        "mono cut 0-30 ms",
+        "resample to 130 ms, rate falloff 0.55",
+        "fade 23/60 ms + 22 ms end guard; peak .82, PCM16 32000 Hz"
+      ]
+    },
+    "assets/sfx/sfx-power-shot.wav": {
+      "kind": "sfx",
+      "slots": [
+        "power_shot"
+      ],
+      "derived_from": "assets/sfx/mpds-die-hit.wav",
+      "derived_from_sha256": "ecc3ad666302e4c25209c0302a2b434cc3e8e5b235ec5d07ab767df112830f1c",
+      "sha256": "d25625f3f9d57cf1d18e5affa4464d274a689ff8ea62e3d059fc83e5192d46b7",
+      "processing": [
+        "mono cut 238-406 ms",
+        "resample to 240 ms, rate falloff 0",
+        "fade 2/75 ms + 22 ms end guard; peak .82, PCM16 32000 Hz"
+      ]
+    },
+    "assets/sfx/sfx-hit.wav": {
+      "kind": "sfx",
+      "slots": [
+        "hit"
+      ],
+      "derived_from": "assets/sfx/mpds-board-step.wav",
+      "derived_from_sha256": "316ecf735d7d21ed4935d0b1ed56cbda8ecc242abdea1534c4c36cbeb392f77b",
+      "sha256": "468ebc63b444c365c80829746d23c54ca4bea5c537f243d897183b7cf3f8062a",
+      "processing": [
+        "mono cut 0-35 ms",
+        "resample to 150 ms, rate falloff 0",
+        "fade 2/48 ms + 22 ms end guard; peak .82, PCM16 32000 Hz"
+      ]
+    },
+    "assets/sfx/sfx-wrong.wav": {
+      "kind": "sfx",
+      "slots": [
+        "wrong"
+      ],
+      "derived_from": "assets/sfx/mpds-item-confirm.wav",
+      "derived_from_sha256": "19ce211d2bc957857d29f6b146dccd2e1237b71a0452ae17970419a1368e3a86",
+      "sha256": "780f0320077b70f7fa5c56c0858dd7a26786e417d566af89a0a613b22f1e1cd0",
+      "processing": [
+        "mono cut 0-66 ms",
+        "resample to 220 ms, rate falloff 0",
+        "fade 4/75 ms + 22 ms end guard; peak .82, PCM16 32000 Hz"
+      ]
+    },
+    "assets/sfx/sfx-jump.wav": {
+      "kind": "sfx",
+      "slots": [
+        "jump"
+      ],
+      "derived_from": "assets/sfx/mpds-die-hit.wav",
+      "derived_from_sha256": "ecc3ad666302e4c25209c0302a2b434cc3e8e5b235ec5d07ab767df112830f1c",
+      "sha256": "c4f4fa1f955bda66294653c2d8be283cf7b43abed82e3b3de1aa089d7dc039cf",
+      "processing": [
+        "mono cut 72-148 ms",
+        "resample to 130 ms, rate falloff 0",
+        "fade 3/51 ms + 22 ms end guard; peak .82, PCM16 32000 Hz"
+      ]
+    },
+    "assets/sfx/sfx-bonus.wav": {
+      "kind": "sfx",
+      "slots": [
+        "star",
+        "bonus"
+      ],
+      "derived_from": "assets/sfx/mpds-finish.wav",
+      "derived_from_sha256": "6e89dd892ca42a833ac6c073ad2b52e3a802de1f759113cb8551ff2ee8f290dc",
+      "sha256": "7be6a54d58cac1b55631b0868bb393e9b7e6c8e6002ddfbdf22e9281c968e166",
+      "processing": [
+        "mono cut 0-355 ms",
+        "resample to 360 ms, rate falloff 0",
+        "fade 2/86 ms + 22 ms end guard; peak .82, PCM16 32000 Hz"
+      ]
+    },
+    "assets/sfx/sfx-tick.wav": {
+      "kind": "sfx",
+      "slots": [
+        "tick"
+      ],
+      "derived_from": "assets/sfx/mpds-roulette.wav",
+      "derived_from_sha256": "43bab9f7c4e11d8f49c0cda199725cd7234cf12f41bb7cf4005d44bf0a48e640",
+      "sha256": "77e00e7c8cfd558adcdc180876a63bb94baad2c450c2a1e0cc930993e4772b14",
+      "processing": [
+        "mono cut 99-151 ms",
+        "resample to 60 ms, rate falloff 0",
+        "fade 2/26 ms + 22 ms end guard; peak .82, PCM16 32000 Hz"
+      ]
     }
-  }
+  },
+  "local_edit_build": "uv run --no-project --python 3.12 --with soundfile --with numpy python tools/audio/build_sfx.py --board-edits"
 }

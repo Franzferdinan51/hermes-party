@@ -2,6 +2,7 @@
 // returns via an equal-power crossfade. A fake Web Audio graph evaluates the scheduled gain automation.
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
 import {AudioDirector, DUCK_GAIN, DUCK_RAMP, XFADE} from '../src/audio.mjs'
 import {MinigameScene} from '../src/scenes/minigame.mjs'
 
@@ -92,6 +93,42 @@ test('audio: result jingle ducks the minigame BGM 9 dB (never 0), board BGM retu
   assert.ok(mg.src.stopAt >= 15.2 + XFADE)
   // Duck releases after the jingle: board BGM ends at full level.
   assert.ok(Math.abs(board.gain.gain.at(30) * a.duck.gain.at(30) - 0.8) < 1e-6)
+})
+
+test('audio: order roll → star reveal → board uses manifest loops; both reward stings duck and release', async () => {
+  const {a, ctx} = director()
+  a.setManifest(JSON.parse(readFileSync(new URL('../assets/audio-manifest.json', import.meta.url))))
+  let previous
+  for (const [slot, sting] of [['intro_order', 'match'], ['star_show', 'item_get'], ['board']]) {
+    const entry = a.manifest.bgm[slot]
+    assert.ok(entry?.file && entry.loopStart < entry.loopEnd, slot)
+    a.bgmCache.set(entry.file, Promise.resolve({duration: entry.loopEnd + 1}))
+    const now = ctx.currentTime
+    a.bgm(slot); await tick()
+    const playing = a.current
+    assert.equal(playing.key, entry.file)
+    assert.equal(playing.src.loopStart, entry.loopStart)
+    assert.equal(playing.src.loopEnd, entry.loopEnd)
+    if (previous) {
+      assert.notEqual(previous, playing, slot)
+      assert.ok(previous.src.stopAt >= now + XFADE)
+      const mid = now + XFADE / 2
+      assert.ok(playing.gain.gain.at(mid) > 0 && previous.gain.gain.at(mid) > 0)
+    }
+    previous = playing
+    if (!sting) continue
+    ctx.currentTime += XFADE + .1
+    const jingle = a.manifest.jingles[sting]
+    assert.ok(jingle?.file, sting)
+    a.small.set(jingle.file, Promise.resolve({duration: 2}))
+    a.jingle(sting); await tick()
+    const sound = ctx.sources.at(-1)
+    assert.equal(sound.loop, undefined)
+    assert.equal(a.duck.gain.at(sound.startAt), DUCK_GAIN)
+    ctx.currentTime = sound.startAt + sound.buffer.duration + DUCK_RAMP + .01
+    assert.equal(a.duck.gain.value, 1)
+    assert.equal(playing.src.stopAt, undefined)
+  }
 })
 
 test('audio: dice gate covers pending decodes, duck lead, delayed fanfare and the last sample', async () => {

@@ -25,5 +25,28 @@
     "star_get":      {"track": "You Got a Star!",       "start": 3848, "len": 4},
     "turn_start":    {"track": "Go For It, Superstar",  "start": 1228, "len": 9},
     "game_end":      {"track": "Strike A Pose!",        "start": 2061, "len": 6}
+  },
+  "board_edits": {
+    "note": "Local MPDS alternatives only. Requested chapters are reference metadata, not the sources of these edits. Times in edits are relative to the named project files.",
+    "bgm": {
+      "intro_order": {
+        "requested": {"track": "The Adventure Begins", "start": 2804, "len": 40},
+        "track": "DK's Stone Statue", "source": "assets/bgm/board_alt.ogg", "loop": [8.465, 32.549229]
+      },
+      "star_show": {
+        "requested": {"track": "Where's That Star?", "start": 3435, "len": 24},
+        "track": "Tips For Success", "source": "assets/sfx/mpds-intro.flac", "loop": [1.325, 6.761973]
+      }
+    },
+    "jingles": {
+      "item_get": {
+        "requested": {"track": "An Item For You", "start": 4, "len": 2},
+        "track": "Strike A Pose!", "source": "assets/bgm/jingle_game_end.ogg", "clip": [0, 2.05]
+      },
+      "match": {
+        "requested": {"track": "The Numbers Match", "start": 2920, "len": 3},
+        "track": "Easy Victory!", "source": "assets/sfx/mpds-result.flac", "clip": [0.87, 4.05]
+      }
+    }
   }
 }
