@@ -6,47 +6,168 @@
     "note": "start/len are the uploader's YouTube chapter marks (s). loop = [loopStart offset from track onset (s), loop period (s)] chosen by a seam scan (normalized xcorr over +-1 s around the seam, level match, 6 s look-ahead); build_bgm.py re-refines the period sample-accurately."
   },
   "bgm": {
-    "title":          {"track": "Grand Opening",          "start": 1287, "len": 71, "loop": [22.25, 17.780159]},
-    "select":         {"track": "Let's Choose Settings",  "start": 1673, "len": 30, "loop": [4.0, 9.731429]},
-    "board":          {"track": "Wiggler's Garden",       "start": 3682, "len": 94, "loop": [44.5, 39.191383]},
-    "board_alt":      {"track": "DK's Stone Statue",      "start": 825,  "len": 81, "loop": [34.25, 32.5492]},
-    "frenzy":         {"track": "Final Five Frenzy",      "start": 1034, "len": 52, "loop": [2.75, 20.629796]},
-    "minigame_intro": {"track": "How To Play",            "start": 1400, "len": 84, "loop": [15.25, 36.008367]},
-    "minigame_1":     {"track": "Fresh As Mint",          "start": 1117, "len": 60, "loop": [13.5, 24.005601]},
-    "minigame_2":     {"track": "Another Crazy Match",    "start": 6,    "len": 65, "loop": [4.25, 27.0063]},
-    "minigame_3":     {"track": "Bouncing Around",        "start": 340,  "len": 66, "loop": [16.75, 26.67288]},
-    "minigame_4":     {"track": "Get Into It",            "start": 1177, "len": 51, "loop": [10.5, 20.004649]},
-    "minigame_5":     {"track": "They're Neck & Neck",    "start": 3009, "len": 54, "loop": [4.0, 21.270567]},
-    "results":        {"track": "Congrats, Superstar",    "start": 551,  "len": 63, "loop": [23.0, 24.005578]}
+    "title": {
+      "track": "Grand Opening",
+      "start": 1287,
+      "len": 71,
+      "loop": [
+        22.25,
+        17.780159
+      ]
+    },
+    "select": {
+      "track": "Let's Choose Settings",
+      "start": 1673,
+      "len": 30,
+      "loop": [
+        4.0,
+        9.731429
+      ]
+    },
+    "board": {
+      "track": "Wiggler's Garden",
+      "start": 3682,
+      "len": 94,
+      "loop": [
+        44.5,
+        39.191383
+      ]
+    },
+    "board_alt": {
+      "track": "DK's Stone Statue",
+      "start": 825,
+      "len": 81,
+      "loop": [
+        34.25,
+        32.5492
+      ]
+    },
+    "frenzy": {
+      "track": "Final Five Frenzy",
+      "start": 1034,
+      "len": 52,
+      "loop": [
+        2.75,
+        20.629796
+      ]
+    },
+    "minigame_intro": {
+      "track": "How To Play",
+      "start": 1400,
+      "len": 84,
+      "loop": [
+        15.25,
+        36.008367
+      ]
+    },
+    "minigame_1": {
+      "track": "Fresh As Mint",
+      "start": 1117,
+      "len": 60,
+      "loop": [
+        13.5,
+        24.005601
+      ]
+    },
+    "minigame_2": {
+      "track": "Another Crazy Match",
+      "start": 6,
+      "len": 65,
+      "loop": [
+        4.25,
+        27.0063
+      ]
+    },
+    "minigame_3": {
+      "track": "Bouncing Around",
+      "start": 340,
+      "len": 66,
+      "loop": [
+        16.75,
+        26.67288
+      ]
+    },
+    "minigame_4": {
+      "track": "Get Into It",
+      "start": 1177,
+      "len": 51,
+      "loop": [
+        10.5,
+        20.004649
+      ]
+    },
+    "minigame_5": {
+      "track": "They're Neck & Neck",
+      "start": 3009,
+      "len": 54,
+      "loop": [
+        4.0,
+        21.270567
+      ]
+    },
+    "results": {
+      "track": "Congrats, Superstar",
+      "start": 551,
+      "len": 63,
+      "loop": [
+        23.0,
+        24.005578
+      ]
+    },
+    "intro_order": {
+      "track": "The Adventure Begins",
+      "start": 2804,
+      "len": 40,
+      "loop": [
+        25.5,
+        14.774263
+      ]
+    },
+    "star_show": {
+      "track": "Where's That Star?",
+      "start": 3435,
+      "len": 24,
+      "loop": [
+        10.0,
+        14.331451
+      ]
+    }
   },
   "jingles": {
-    "minigame_win":  {"track": "Easy Victory!",         "start": 984,  "len": 4},
-    "minigame_lose": {"track": "How Could I Lose",      "start": 1395, "len": 5},
-    "star_get":      {"track": "You Got a Star!",       "start": 3848, "len": 4},
-    "turn_start":    {"track": "Go For It, Superstar",  "start": 1228, "len": 9},
-    "game_end":      {"track": "Strike A Pose!",        "start": 2061, "len": 6}
-  },
-  "board_edits": {
-    "note": "Local MPDS alternatives only. Requested chapters are reference metadata, not the sources of these edits. Times in edits are relative to the named project files.",
-    "bgm": {
-      "intro_order": {
-        "requested": {"track": "The Adventure Begins", "start": 2804, "len": 40},
-        "track": "DK's Stone Statue", "source": "assets/bgm/board_alt.ogg", "loop": [8.465, 32.549229]
-      },
-      "star_show": {
-        "requested": {"track": "Where's That Star?", "start": 3435, "len": 24},
-        "track": "Tips For Success", "source": "assets/sfx/mpds-intro.flac", "loop": [1.325, 6.761973]
-      }
+    "minigame_win": {
+      "track": "Easy Victory!",
+      "start": 984,
+      "len": 4
     },
-    "jingles": {
-      "item_get": {
-        "requested": {"track": "An Item For You", "start": 4, "len": 2},
-        "track": "Strike A Pose!", "source": "assets/bgm/jingle_game_end.ogg", "clip": [0, 2.05]
-      },
-      "match": {
-        "requested": {"track": "The Numbers Match", "start": 2920, "len": 3},
-        "track": "Easy Victory!", "source": "assets/sfx/mpds-result.flac", "clip": [0.87, 4.05]
-      }
+    "minigame_lose": {
+      "track": "How Could I Lose",
+      "start": 1395,
+      "len": 5
+    },
+    "star_get": {
+      "track": "You Got a Star!",
+      "start": 3848,
+      "len": 4
+    },
+    "turn_start": {
+      "track": "Go For It, Superstar",
+      "start": 1228,
+      "len": 9
+    },
+    "game_end": {
+      "track": "Strike A Pose!",
+      "start": 2061,
+      "len": 6
+    },
+    "item_get": {
+      "track": "An Item For You",
+      "start": 4,
+      "len": 2
+    },
+    "match": {
+      "track": "The Numbers Match",
+      "start": 2920,
+      "len": 3
     }
   }
 }

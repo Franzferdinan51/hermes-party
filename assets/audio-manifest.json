@@ -88,17 +88,17 @@
     },
     "intro_order": {
       "file": "assets/bgm/intro_order.ogg",
+      "loopStart": 25.5,
+      "loopEnd": 40.274263,
       "gain": 0.8,
-      "track": "DK's Stone Statue",
-      "loopStart": 8.464989,
-      "loopEnd": 41.014218
+      "track": "The Adventure Begins"
     },
     "star_show": {
       "file": "assets/bgm/star_show.ogg",
+      "loopStart": 10.0,
+      "loopEnd": 24.331451,
       "gain": 0.8,
-      "track": "Tips For Success",
-      "loopStart": 1.324989,
-      "loopEnd": 8.086984
+      "track": "Where's That Star?"
     }
   },
   "jingles": {
@@ -129,13 +129,13 @@
     },
     "item_get": {
       "file": "assets/bgm/jingle_item_get.ogg",
-      "gain": 0.8,
-      "track": "Strike A Pose!"
+      "gain": 0.9,
+      "track": "An Item For You"
     },
     "match": {
       "file": "assets/bgm/jingle_match.ogg",
-      "gain": 0.8,
-      "track": "Easy Victory!"
+      "gain": 0.9,
+      "track": "The Numbers Match"
     }
   },
   "sfx": {

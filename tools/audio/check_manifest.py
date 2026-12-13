@@ -47,8 +47,8 @@ def main():
     errs: list[str] = []
     m = json.load(open(os.path.join(REPO, "assets", "audio-manifest.json")))
     prov = json.load(open(os.path.join(REPO, "assets", "bgm", "PROVENANCE.json")))["files"]
-    edits = json.loads(Path(__file__).with_name('tracks.json').read_text())['board_edits']
-    local = {f'{kind}.{slot}': spec for kind in ('bgm', 'jingles') for slot, spec in edits[kind].items()}
+    edits = json.loads(Path(__file__).with_name('tracks.json').read_text()).get('board_edits', {})
+    local = {f'{kind}.{slot}': spec for kind in ('bgm', 'jingles') for slot, spec in edits.get(kind, {}).items()}
     for top in ("bgm", "jingles", "sfx", "sfxGain", "sfxLoops"):
         if not isinstance(m.get(top), dict):
             errs.append("missing object %s" % top)
