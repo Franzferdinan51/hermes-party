@@ -235,7 +235,7 @@ for (const id of IDS) {
   });
 }
 
-test('token-rush: the personal camera follows the lead, keeping four race gauges on the right', async () => {
+test('token-rush: the personal camera tracks the lead and includes both adjacent jumpers', async () => {
   const { default: mod } = await import('../src/minigames/token-rush.mjs');
   const ctx = makeCtx(9, 4);
   ctx.viewerSeat = 2;
@@ -246,10 +246,13 @@ test('token-rush: the personal camera follows the lead, keeping four race gauges
   function frame() {
     const g = recG(); game.draw(g);
     const sprites = g.log.filter(e => e.op === 'img');
-    const gauges = g.log.filter(e => /^\d+%$/.test(e.s) && e.x > 440);
-    assert.equal(sprites.length, 1);
+    const gauges = g.log.filter(e => /^\d+%$/.test(e.s));
+    const visible = sprites.filter(s => s.x >= 24 && s.x <= 616 && s.y >= 82 && s.y < 300);
+    assert.equal(visible.length, 3);
+    assert.ok(Math.abs(visible[1].x - 320) < 1);
+    assert.ok(Math.abs(visible[2].x - visible[1].x - 220 * 1.32) < 1);
     assert.equal(gauges.length, 4);
-    return { pilot: sprites[0], gauges: gauges.map(e => e.s) };
+    return { pilot: visible[1], gauges: gauges.map(e => e.s) };
   }
   game.update(108 * DT);
   const start = frame();
@@ -258,7 +261,7 @@ test('token-rush: the personal camera follows the lead, keeping four race gauges
   }
   game.update(18 * DT);
   const mid = frame();
-  assert.ok(mid.pilot.y < start.pilot.y - 20);
+  assert.ok(mid.pilot.y < start.pilot.y - 9);
   assert.deepEqual(mid.gauges, ['0%', '0%', '38%', '0%']);
   game.dispose();
 });
@@ -271,6 +274,7 @@ test('token-rush: all four tags remain distinct above the bouncing clickers', as
     if (frame < 108 || frame % 6) continue;
     const g = recG();
     game.draw(g);
+    if (g.log.some(e => e.s === 'FINISH!')) break;
     const tags = g.log.filter(e => e.op === 'text' && /^P[1-4]$/.test(e.s));
     assert.equal(tags.length, 4);
     for (const [i, a] of tags.entries()) for (const b of tags.slice(i + 1)) {

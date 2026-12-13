@@ -6,9 +6,9 @@ import { gradient, polygon, halo, pill } from '../ui/draw.mjs';
 import { arena, actor, run, stick, unit, contacts, knock, drawTeam, dist, oval, line, star, label, TAU } from './token-rush.mjs';
 
 const C = { x: 320, y: 207 }, DEPTH = 0.49;
-const RADII = [234, 196, 156, 114, 67];
+const RADII = [234, 196, 156, 114];
 const project = y => C.y + (y - C.y) * DEPTH;
-const PLAY = 26;
+const PLAY = 26, SHRINK = 8, FINAL = RADII.length - 1;
 
 // 배경은 화면 전체에 따로 그린다. 보드와 달리 경기장 가장자리에서도 인물을 중앙에 둘 수 있다.
 class ArenaCamera extends Camera {
@@ -136,7 +136,7 @@ function island(g, t, radius, warning, inner, oldRadius, since) {
 
 export default {
   id: 'context-overflow', title: 'Bumper Island', kind: '4way', durationSec: PLAY + 4,
-  rules: 'Knock rivals into the clouds! Hold A for a stronger dash. Watch the rim: a ring falls every six seconds. Last one standing wins.',
+  rules: 'Knock rivals into the clouds! Hold A for a stronger dash. Rings fall every six seconds, then the rim shrinks. Last one standing wins.',
   controls: 'Move freely. A: Charge, release to dash',
   create(ctx) {
     const fx = makeJuice(ctx), rng = ctx.rng;
@@ -165,8 +165,10 @@ export default {
         const t = flow.st.playT;
         if (t >= endAt) { flow.finish(); return; }
         if (endAt < Infinity) return;
-        stage = Math.floor((t + 1e-8) / 6);
-        radius = RADII[stage] - Math.max(0, t - 24.5) * 42;
+        stage = Math.min(FINAL, Math.floor((t + 1e-8) / 6));
+        // 마지막 낙하 이후의 테두리는 판정과 그림이 같은 속도로 줄어든다.
+        const shrink = Math.max(0, 1 - flow.timeLeft / SHRINK);
+        radius = RADII[stage] - shrink * (RADII[FINAL] - 16);
         for (const [i, s] of team.entries()) if (!s.out) {
           const hm = humans[i];
           const d = hm ? { ...stick(hm), charging: hm.down.a } : cpu(s, t);
@@ -199,7 +201,9 @@ export default {
           view.recoil = recoil;
           view.camera.apply(g);
         }
-        island(g, t, radius, t % 6 > 4.9 && stage < 4, RADII[stage + 1], RADII[stage - 1], stage && RADII[stage - 1] ? t % 6 : 1);
+        const shrinking = stage === FINAL;
+        island(g, t, radius, shrinking || t % 6 > 4.9, shrinking ? radius - 6 : RADII[stage + 1],
+          RADII[stage - 1], stage ? t - stage * 6 : 1);
         const live = [];
         for (const s of team) {
           const y = project(s.y);

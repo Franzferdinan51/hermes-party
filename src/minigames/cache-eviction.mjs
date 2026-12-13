@@ -5,6 +5,7 @@ import { actor, arena, contacts, dist, drawTeam, knock, label, line, oval, run, 
 import { clouds, eliminate, fall, survival } from './context-overflow.mjs';
 
 const PLAY = 25, COLS = 7, ROWS = 5, W = 76, H = 48;
+const LATE_SPEED = 1.15;
 const at = (c, r) => ({ x: 320 + W * (c - 3), y: 209 + H * (r - 2) });
 const START = [[1, 1], [5, 3], [5, 1], [1, 3]];
 const ORNAMENT = [[-33, -15], [-26, -20], [26, -20], [33, -15], [33, 15], [26, 20], [-26, 20], [-33, 15]];
@@ -82,16 +83,17 @@ export default {
     function wave(t) {
       // Erode the outer ring first, leaving occasional holes in the interior
       // and a route towards the centre for the final scramble.
+      const speed = t < 15 ? 1 : LATE_SPEED;
       const free = tiles.filter(safe);
       const count = Math.min(free.length - 1, t > 19 ? 2 : 3);
       for (let i = 0; i < count; i++) {
         const rim = Math.min(...free.map(q => q.rim));
         const pool = free.filter(q => q.rim === rim || (i === 2 && q.rim === rim + 1 && q.rim < 2));
         const tile = pool[Math.floor(rng() * pool.length)];
-        tile.breakAt = t + Math.max(0.74, 1.28 - t * 0.022) + i * 0.095;
+        tile.breakAt = t + (Math.max(0.74, 1.28 - t * 0.022) + i * 0.095) / speed;
         free.splice(free.indexOf(tile), 1);
       }
-      next = t + (t < 15 ? 2.22 : 1.53);
+      next = t + (t < 15 ? 2.22 : 1.53 / speed);
     }
     function ai(s, t) {
       if (s.think <= t || !s.goal || s.goal.breakAt < t + 0.5) {

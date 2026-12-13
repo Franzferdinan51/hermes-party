@@ -20,7 +20,7 @@ function rig(mod, n = 4, seed = 7, cpu = false, values = [], juice = true) {
   const view = { seat: null }, pointers = [];
   const game = mod.create({ width: 640, height: 360, players, speed: 1, juice, bg: { bg: true },
     get viewerSeat() {
-      if (mod === globe || mod === sky || mod === lead) assert.ok(drawing, 'viewerSeat is render-only');
+      assert.ok(drawing, 'viewerSeat is render-only');
       return view.seat;
     },
     input: { pressed: (i, k) => keys.has(`${i}:${k}`), down: (i, k) => held.has(`${i}:${k}`),
@@ -158,7 +158,7 @@ for (const mod of [lead, island, sky, potato, globe, crumble]) {
   });
 }
 
-for (const mod of [globe, sky, lead]) {
+for (const mod of [globe, sky, lead, island, crumble]) {
   test(`${mod.title}: five render POVs replay identical human inputs, CPU RNG, events and finish tick`, () => {
     function replay(seat) {
       const r = rig(mod, 4, 31);
@@ -178,7 +178,10 @@ for (const mod of [globe, sky, lead]) {
           const local = r.draw();
           if (frame === 152 && seat != null) {
             if (mod === globe) assert.ok(Math.abs(local.player(seat).x - 320) < 2);
-            else assert.deepEqual(local.sprites.map(s => s.i), [seat]);
+            else if (mod === lead || mod === sky) {
+              assert.ok(local.player(seat));
+              assert.ok(local.sprites.some(s => Math.abs(s.i - seat) === 1));
+            }
           }
           // Sample the same overview on every peer to compare intermediate state too.
           r.view.seat = null;
@@ -195,19 +198,42 @@ for (const mod of [globe, sky, lead]) {
   });
 }
 
-test('Sky Launch: personal rail, locked dial and flight focus the real seat, not its compact index', () => {
+test('Sky Launch: personal rail and sky frame the real seat next to a visible rival', () => {
   const r = rig(sky, 2);
   r.players[1].seat = 3; r.view.seat = 3;
   r.tick(108); r.tick(1, '1:a');
-  assert.deepEqual(r.draw().sprites.map(s => s.i), [1]);
+  const rail = r.draw();
+  assert.deepEqual(rail.sprites.map(s => s.i).sort(), [0, 1]);
+  assert.ok(rail.words.some(w => w.word.includes('P4') && w.word.includes('YOU')));
   r.tick(317); r.tick(25, '1:a');
   assert.ok(r.draw().words.some(w => /45°/.test(w.word)));
   r.tick(183);
   const flight = r.draw();
-  assert.deepEqual(flight.sprites.map(s => s.i), [1]);
+  assert.deepEqual(flight.sprites.map(s => s.i).sort(), [0, 1]);
+  assert.ok(flight.player(0).x < flight.player(1).x);
   assert.ok(flight.words.some(w => /m behind/.test(w.word)));
   r.tick(80);
   assert.equal(r.draw().player(1).x, flight.player(1).x);
+});
+
+test('Sky Launch: a close pack leaves the whole pilot visible in every camera', () => {
+  const r = rig(sky, 4, 9, true);
+  r.tick(558);
+  for (let f = 0; f <= 260; f += 5) {
+    for (const seat of [null, 0, 1, 2, 3]) {
+      r.view.seat = seat;
+      const { sprites } = r.draw();
+      assert.equal(sprites.length, 4);
+      for (const [i, a] of sprites.entries()) {
+        assert.ok(a.y - a.h >= 58 && a.y <= 350, `frame ${f}: P${a.i + 1} near HUD`);
+        for (const b of sprites.slice(i + 1)) {
+          assert.ok(Math.abs(a.x - b.x) >= 44 || a.y <= b.y - b.h || b.y <= a.y - a.h,
+            `frame ${f}: P${a.i + 1} behind P${b.i + 1} for ${seat}`);
+        }
+      }
+    }
+    r.tick(5);
+  }
 });
 
 test('Globe Gunners: the globe has a full circular surface, not just an outer orbit', () => {
@@ -240,6 +266,35 @@ test('Globe Gunners: one-key aim hits, knocks the target back, then pays a three
   assert.deepEqual(scores(), [5, 0]);
   assert.equal(r.sounds.filter(k => k === 'hit').length, 3);
   assert.deepEqual(r.tick(globe.durationSec * 60).winners, ['s0']);
+});
+
+test('Bumper Island: the final eight seconds shrink the rim continuously, including across 24s', () => {
+  const r = rig(island, 1, 5, false, [], false);
+  const radius = () => Math.max(...r.draw().curves.filter(c => c.rx === c.ry && c.x === 320 && c.y === 207).map(c => c.rx));
+  r.tick(108 + 18 * 60);
+  const start = radius();
+  r.tick(60);
+  assert.ok(radius() < start && radius() > start - 18);
+  r.tick(4 * 60 + 59);
+  const before = radius();
+  r.tick(2);
+  assert.ok(before > radius() && before - radius() < 1);
+});
+
+test('Crumble Temple: the next late wave starts after 1.53 / 1.15 seconds', () => {
+  const r = rig(crumble, 1, 5, false, [], false);
+  const safeTiles = () => r.draw().curves.filter(c => c.rx === 15 && c.ry === 11).length;
+  r.tick(108 + 16 * 60);
+  const start = safeTiles();
+  let f = 0;
+  while (safeTiles() === start && ++f < 60) r.tick(1);
+  const after = safeTiles();
+  assert.equal(after, start - 3);
+  const interval = Math.ceil(60 * 1.53 / 1.15);
+  r.tick(interval - 1);
+  assert.equal(safeTiles(), after);
+  r.tick(1);
+  assert.equal(safeTiles(), after - 3);
 });
 
 test('Crumble Temple: a directional shove covers one step, opposite keys cancel', () => {
@@ -345,10 +400,25 @@ test('Lead Out!: rapid streaks earn fever, break the seal and end the race early
   for (let n = 0; n < 8; n++) r.tick(8, '2:a');
   assert.ok(valuesOnScreen(r, /^\d+%$/)[2] > 16);
   assert.ok(r.draw().words.some(w => w.word === 'FEVER'));
-  for (let n = 0; n < 30; n++) r.tick(8, '2:a');
+  // 링 두 개의 추가 12%로 31타에 결승선을 통과한다. 결과 카드가 게이지를 덮기 전에 확인한다.
+  for (let n = 0; n < 23; n++) r.tick(8, '2:a');
   assert.equal(valuesOnScreen(r, /^\d+%$/)[2], 100);
   assert.ok(r.sounds.includes('hit') && r.sounds.includes('bonus'));
   assert.deepEqual(r.tick(180)?.winners, ['s2']);
+});
+
+test('Lead Out!: timing A at each gold ring grants exactly one +6% boost per ring', () => {
+  const r = rig(lead, 2); r.tick(108);
+  // 같은 틱에 첫 링에 닿아도 섣불리 누른 쪽만 피버가 끊긴다.
+  for (let i = 0; i < 18; i++) r.tick(6, '0:a', '1:a');
+  const scores = () => valuesOnScreen(r, /^\d+%$/);
+  assert.deepEqual(scores(), [50, 50]);
+  r.tick(2, '0:a'); r.tick(6, '1:a');
+  assert.deepEqual(scores(), [52, 59]);
+  for (let i = 0; i < 7; i++) r.tick(8, '0:a', '1:a');
+  assert.deepEqual(scores(), [70, 80]);
+  r.tick(8, '0:a', '1:a');
+  assert.deepEqual(scores(), [73, 89]);
 });
 
 test('Lead Out!: simultaneous finishes tie; idle seats time out within the advertised cap', () => {

@@ -5,56 +5,65 @@ import { drawBackdrop, label, seatColor, resultByScore } from './lib-new-duel/co
 import { C, card, drawRays, gradient, halo, keyCap, pill, polygon, roundRectPath, text, wings } from '../ui/draw.mjs';
 
 const TAU = 2 * Math.PI, CX = 320, FEET = 250, ROPE = 215;
-const PLAY = 15, BEAT = 0.86, ZONE = 0.11, PULL = 2, HEAVE = 12, FULL_HEAVE = 22, WIN = 104;
+const PLAY = 15, BEAT = 0.86, ZONE = 0.11, PULL = 0.5, SLIP = 0.38, HEAVE = 14, FULL_HEAVE = 24, WIN = 104;
 const GOLD = '#FFCC42', BRIGHT = '#FFF1A3', INK = '#512739';
 const center = { align: 'center', base: 'middle', weight: 900 };
 const inGold = u => Math.abs(u % 1 - 0.5) <= ZONE;
 
 export default {
   id: 'tug-of-weights', title: 'Tug of Titans', kind: 'duel', durationSec: 21,
-  rules: 'Pull the treasure to your side! Tap in gold for a SUPER HEAVE! Cross your mark or lead when time runs out.',
-  controls: 'Tap A, Left or Right to pull.',
+  rules: 'Pull the treasure to your side! Tap once in gold for a SUPER HEAVE! Miss and you slip. Cross the mark or lead at time up.',
+  controls: 'Tap A, Left or Right in gold.',
   create(ctx) {
     const fx = makeJuice(ctx), flow = makeJuiceFlow(ctx, fx, PLAY);
     const n = ctx.players.length, size = n === 2 ? 102 : 74;
     // In multi-seat previews, extra pullers line up behind their teammate.
     const seats = ctx.players.map((p, i) => ({ p, side: i % 2 ? 1 : -1, reach: n === 2 ? 200 : i < 2 ? 154 : 253,
-      pulls: 0, supers: 0, last: -1, lastGold: -1, surge: -1, next: 0.13 + ctx.rng() * 0.13,
-      cadence: 0.23 + 0.1 * ctx.rng(), accuracy: 0.36 + 0.3 * ctx.rng() }));
+      pulls: 0, supers: 0, last: -1, lastGold: -1, surge: -1, slipUntil: 0, drag: 0,
+      target: 0.5 + (ctx.rng() - 0.5) * 0.3, accuracy: 0.66 + 0.22 * ctx.rng() }));
     for (const s of seats) s.teamSize = seats.filter(o => o.side === s.side).length;
     let chest = 0, shown = 0, beat = 0, time = 0, kick = 0;
     const position = s => CX + s.side * s.reach + shown * (n === 2 ? 0.32 : 0.15);
 
     function pull(s) {
-      if (time - s.last < 0.15 - 1e-8) return 0;
-      const power = inGold(beat) && s.lastGold !== Math.floor(beat);
-      // A full wind-up rewards rhythm. Rapid taps still pull, but cannot farm full-strength heaves.
-      const strength = power ? (time - s.last >= 0.31 ? FULL_HEAVE : HEAVE) : PULL;
+      if (time < s.slipUntil || time - s.last < 0.15 - 1e-8) return 0;
+      const windup = time - s.last;
+      const force = s.side * (flow.left <= 5 ? 1.5 : 1) / s.teamSize;
       s.pulls++; s.last = time;
-      if (power) {
+      if (inGold(beat) && s.lastGold !== Math.floor(beat)) {
         s.lastGold = Math.floor(beat); s.supers++; s.surge = time;
         fx.shake(JUICE.SHAKE.hit); fx.hitStop(42); fx.sfx('hit');
         fx.burst(position(s), FEET, [GOLD, BRIGHT, C.marble], 13);
-      } else if (!s.p.cpu || s.pulls % 3 === 1) fx.sfx('tick');
-      return s.side * strength * (flow.left <= 5 ? 1.5 : 1) / s.teamSize;
+        return force * (windup >= 0.58 ? FULL_HEAVE : HEAVE);
+      }
+      // 손에 걸리는 힘과 발이 미끄러져 줄이 팽팽해질 때의 힘을 반씩 전달한다.
+      s.slipUntil = time + SLIP;
+      s.drag = force * PULL / 2;
+      fx.squash(s.p.id, 'land');
+      if (!s.p.cpu) fx.sfx('wrong', s.p.id);
+      return s.drag;
     }
 
     function step(h) {
       time = flow.sinceGo;
       let impulse = 0;
       for (const s of seats) {
+        let tap;
         if (s.p.cpu) {
-          if (time < s.next) continue;
-          const delay = s.cadence * (0.8 + 0.45 * ctx.rng());
-          const goldIn = ((1.5 - beat % 1) % 1) * BEAT / flow.tempo;
-          // Sometimes hold the next pull for the approaching gold sector rather than mashing.
-          const aim = goldIn > 0.17 && goldIn < delay + 0.14 && ctx.rng() < s.accuracy;
-          s.next = time + (aim ? goldIn + 0.09 * (ctx.rng() - 0.5) : delay);
+          // 사람과 같은 박자를 보고 매번 한 번만 노린다. 마지막 5초에도 바늘 속도를 따라간다.
+          tap = beat >= s.target;
+          if (tap) {
+            const error = ctx.rng() < s.accuracy ? (ctx.rng() - 0.5) * 0.18 : 0.14 + ctx.rng() * 0.08;
+            s.target = Math.floor(beat) + 1.5 + error;
+          }
         } else {
           const k = flow.human(s.p);
-          if (!k.pA && !k.pLeft && !k.pRight) continue;
+          tap = k.pA || k.pLeft || k.pRight;
         }
-        impulse += pull(s);
+        if (tap) impulse += pull(s);
+        if (s.drag && time - s.last >= SLIP / 3) {
+          impulse += s.drag; s.drag = 0;
+        }
       }
       // Resolve both hands on the same tick before checking either win mark. The pictured beat owns the input.
       beat += h * flow.tempo / BEAT;
@@ -70,9 +79,10 @@ export default {
 
     function actor(g, s) {
       const pull = Math.max(0, 1 - (time - s.last) / 0.22);
-      const power = Math.max(0, 1 - (time - s.surge) / 0.55);
+      const slipping = time < s.slipUntil;
+      const power = slipping ? 0 : Math.max(0, 1 - (time - s.surge) / 0.55);
       const x = position(s), side = s.side, col = seatColor(s.p);
-      const lean = 0.055 + 0.1 * pull + 0.12 * power;
+      const lean = slipping ? -0.14 * (s.slipUntil - time) / SLIP : 0.055 + 0.1 * pull + 0.12 * power;
       const head = x + side * size * lean;
       shadow(g, x, FEET + 2, 65);
       if (pull > 0) dust(g, x + side * 13, FEET, side, 1 - pull);
@@ -88,7 +98,9 @@ export default {
       const you = !s.p.cpu, tag = label(s.p) + (you ? ' YOU' : '');
       pill(g, head - 29, ty - 10, 58, 20, { border: col, lineWidth: 1.8 });
       text(g, tag, head, ty + 1, { ...center, size: 12, shadow: null, color: col });
-      if (power > 0) {
+      if (slipping) {
+        text(g, 'SLIP!', x, ty - 27, { ...center, size: 18, color: '#FF9C9C', outline: INK });
+      } else if (power > 0) {
         const yy = ty - 31 - (1 - power) * 9;
         const xx = clamp(x, n === 2 ? 82 : 55, n === 2 ? 558 : 585);
         halo(g, xx, yy, 82, GOLD, power * 0.7, 23);
@@ -119,7 +131,7 @@ export default {
         fx.endWorld(g);
         fx.drawOverlay(g);
         if (counting) {
-          countdown(g, flow.t, flow.countSec, 'Alternate LEFT / RIGHT or tap A. Hit gold for a SUPER HEAVE!',
+          countdown(g, flow.t, flow.countSec, 'Alternate LEFT / RIGHT or tap A in gold. Miss and slip!',
             { title: 'TUG OF TITANS', titleY: 35, numY: 104, w: 462, y: 299 });
         } else {
           fx.drawTimer(g, CX, 23, flow.clockLeft);
@@ -131,7 +143,7 @@ export default {
       },
       get state() {
         return { phase: flow.phase, chest, left: flow.left, gold: inGold(beat), beat,
-          pulls: seats.map(s => s.pulls), supers: seats.map(s => s.supers) };
+          slipping: seats.map(s => time < s.slipUntil), pulls: seats.map(s => s.pulls), supers: seats.map(s => s.supers) };
       },
       dispose() {},
     };

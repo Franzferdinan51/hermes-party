@@ -9,6 +9,7 @@ import { C, gradient, halo, keyCap, ordinal, pill, polygon, text } from '../ui/d
 const TAU = Math.PI * 2, CX = 320, CY = 214, DEPTH = 0.46;
 const LIMIT = 23, SECOND = 9, TURNS = [5.7, 13.2, 18.8];
 const AIR = 0.62, JUMP = 37, SIZE = 52, INNER = 86, OUTER = 225;
+const LAND_LOCK = 0.28, INNER_GATE = 145, OUTER_GATE = 184;
 const center = { align: 'center', base: 'middle', weight: 900 };
 const project = (a, r) => [CX + Math.cos(a) * r, CY + Math.sin(a) * r * DEPTH];
 const height = s => JUMP * 4 * s.air * (AIR - s.air) / (AIR * AIR);
@@ -16,7 +17,7 @@ const ahead = (a, b, dir, span) => ((a - b) * dir % span + span) % span;
 
 export default {
   id: 'benchmark-shootout', kind: 'battle', title: 'Laser Spin Arena', durationSec: 29,
-  rules: 'Jump the spinning laser! Bump rivals into its path. Watch for reversals and a second beam. Last one standing wins!',
+  rules: 'Jump pink! Run inside or outside the tall blue beam. It swaps lanes on reversals. Last one standing wins!',
   controls: 'Move to run and bump. A: jump.',
   create(ctx) {
     const fx = makeJuice(ctx), flow = makeJuiceFlow(ctx, fx, LIMIT);
@@ -30,6 +31,8 @@ export default {
     });
     let angle = -Math.PI / 2, direction = 1, beams = 1, speed = 1.42, warning = '', t = 0;
 
+    // 반대편의 높은 빔은 한쪽 레인만 막는다. 회전 반전 예고 중에는 다음 레인을 미리 보여 준다.
+    const insideSafe = () => direction < 0;
     function spin(h) {
       const old = warning;
       warning = '';
@@ -53,10 +56,16 @@ export default {
           s.steer = (ctx.rng() - 0.5) * 140;
           s.radius = 126 + ctx.rng() * 87;
         }
-        const r = Math.hypot(s.x, s.y), radial = (s.radius - r) * 1.45;
+        const r = Math.hypot(s.x, s.y), bearing = Math.atan2(s.y, s.x);
+        const closing = Math.max(0.5, speed - direction * s.steer / r);
+        const eta = ahead(bearing, angle, direction, TAU) / closing;
+        const tall = ahead(bearing, angle + Math.PI, direction, TAU) / closing;
+        const switching = warning === 'reverse';
+        const dodge = warning === 'double' || (beams === 2 && (switching || tall < 0.95));
+        const target = dodge ? (insideSafe() !== switching ? 112 : 208) : s.radius;
+        const radial = clamp((target - r) * (dodge ? 4.8 : 1.45), -180, 180);
         dx = (s.x * radial - s.y * s.steer) / r;
         dy = (s.y * radial + s.x * s.steer) / r;
-        const eta = ahead(Math.atan2(s.y, s.x), angle, direction, TAU / beams) / Math.max(0.5, speed - direction * s.steer / r);
         jump = t > 0.8 && eta < s.lead && !s.contact && !s.air;
       } else {
         const input = flow.human(s.p);
@@ -69,7 +78,7 @@ export default {
         if (!s.air) { s.land = t; fx.squash(s.p.id, 'land'); fx.burst(CX + s.x, CY + s.y * DEPTH, C.white, 4); }
       }
       if (jump) s.queue = t + 0.095;
-      if (s.queue >= t && !s.air && t - s.land > 0.105) {
+      if (s.queue >= t && !s.air && t - s.land >= LAND_LOCK) {
         s.queue = -1; s.air = AIR;
         fx.squash(s.p.id, 'jump'); fx.sfx('jump', s.p.id);
       }
@@ -106,16 +115,17 @@ export default {
       s.x *= k; s.y *= k;
       const dot = s.x * Math.cos(angle) + s.y * Math.sin(angle);
       const gap = Math.abs(s.x * Math.sin(angle) - s.y * Math.cos(angle));
-      const touching = t > 0.8 && (beams === 2 || dot > 0) && gap <= 13;
+      const tall = beams === 2 && dot < 0 && (insideSafe() ? r >= INNER_GATE : r <= OUTER_GATE);
+      const touching = t > 0.8 && (tall || dot > 0) && gap <= (tall ? 16 : 13);
       if (!touching) s.contact = false;
-      if (touching && !s.contact) { s.contact = true; s.danger = t; }
+      if (touching && !s.contact) { s.contact = true; s.danger = t; s.blocked = tall; }
       if (s.danger == null) return;
-      // A narrow late-input window also catches fast beams that crossed between two displayed frames.
-      if (s.air || t - s.land < 0.055) {
+      // 단순히 공중에 있다는 이유로 착지 직전과 이륙 직후까지 무적이 되지는 않는다.
+      if (!s.blocked && height(s) >= 10) {
         s.danger = null; s.clears++;
         if (s.p.cpu) s.lead = ctx.rng() < 0.08 + t * 0.012 ? -1 : 0.16 + ctx.rng() * 0.19;
         fx.burst(CX + s.x, CY + s.y * DEPTH - 4, ['#79FAFF', C.white], 6);
-      } else if (t - s.danger >= 0.055) {
+      } else if (s.blocked || t - s.danger >= 0.055) {
         s.outAt = t; s.danger = null;
         s.koStart = fx.t; fx.shake(JUICE.SHAKE.ko); fx.hitStop(JUICE.HITSTOP_MS.ko);
         fx.burst(CX + s.x, CY + s.y * DEPTH - 15, [seatColor(s.p), '#FF44AA', C.white], 20);
@@ -178,8 +188,11 @@ export default {
         if (view) { g.save(); view.camera.apply(g); }
         fx.beginWorld(g);
         marble(g, fx.t);
-        if (warning === 'double') beam(g, angle + Math.PI, direction, t, true);
-        for (let i = 0; i < beams; i++) beam(g, angle + i * Math.PI, warning === 'reverse' ? -direction : direction, fx.t, false);
+        if (beams === 2) highBeam(g, angle + Math.PI, insideSafe(), t, false);
+        if (warning === 'double' || (beams === 2 && warning === 'reverse')) {
+          highBeam(g, angle + Math.PI, warning === 'double' ? insideSafe() : !insideSafe(), t, true);
+        }
+        beam(g, angle, warning === 'reverse' ? -direction : direction, fx.t);
         pillar(g, fx.t, warning);
         drawPlayers(g);
         fx.endWorld(g);
@@ -191,15 +204,20 @@ export default {
           pill(g, 10, 6, 90, 25, { border: '#89E7FF' });
           keyCap(g, 'A', 16, 10, '#8FEAFF');
           text(g, 'JUMP', 64, 19, { ...center, color: C.white, size: 13 });
+          if (beams === 2 || warning === 'double') {
+            const inner = insideSafe() !== (warning === 'reverse');
+            pill(g, 108, 6, 124, 25, { border: '#75F7FF' });
+            text(g, inner ? 'BLUE: RUN IN' : 'BLUE: RUN OUT', 170, 19, { ...center, color: '#97F8FF', size: 12 });
+          }
           const word = warning === 'double' ? 'DOUBLE!' : warning ? 'REVERSE!' : `${players.filter(s => s.outAt == null).length} LEFT`;
           pill(g, 520, 6, 110, 25, { border: warning ? C.gold : C.lilac, top: warning ? '#BA3057' : C.indigo, pulse: !!warning, t });
           text(g, word, 575, 19, { ...center, color: warning ? '#FFF794' : C.white, size: 13 });
         }
-        drawJuiceFlow(g, 640, 360, flow, fx, ctx.players, 'LASER SPIN ARENA', 'A: Jump the laser!  Run into rivals to bump them.', null,
+        drawJuiceFlow(g, 640, 360, flow, fx, ctx.players, 'LASER SPIN ARENA', 'Jump pink!  Run around blue.  Bump rivals!', null,
           { titleY: 22, numY: 79, numSize: 39, y: 322, w: 364 });
       },
       get state() {
-        return { phase: flow.phase, t, angle, direction, speed, beams, warning,
+        return { phase: flow.phase, t, angle, direction, speed, beams, warning, safeLane: beams === 2 ? (insideSafe() ? 'inner' : 'outer') : null,
           players: players.map(s => ({ id: s.p.id, x: s.x, y: s.y, height: height(s), outAt: s.outAt, clears: s.clears, bumps: s.bumps })) };
       },
       dispose() {},
@@ -258,11 +276,24 @@ function marble(g, t) {
   }
 }
 
-function beam(g, a, dir, t, ghost) {
+function highBeam(g, a, inside, t, preview) {
+  const start = project(a, inside ? INNER_GATE : 40), end = project(a, inside ? 247 : OUTER_GATE);
+  const top = ([x, y]) => [x, y - 47];
+  g.save(); g.lineCap = 'round';
+  if (preview) g.globalAlpha *= 0.32 + 0.18 * Math.sin(t * 22);
+  polygon(g, [start, end, top(end), top(start)], '#2BAEFF8C');
+  for (const edge of [[start, end], [top(start), top(end)], [start, top(start)], [end, top(end)]]) {
+    line(g, edge, '#134590', 10); line(g, edge, '#44E9FF', 7); line(g, edge, C.white, 3);
+  }
+  const [x, y] = inside ? start : end;
+  halo(g, x, y - 24, 22, '#67F8FF', 0.86);
+  g.restore();
+}
+
+function beam(g, a, dir, t) {
   const end = project(a, 259), tip = [end[0], end[1] - 7];
   g.save(); g.lineJoin = g.lineCap = 'round';
-  if (ghost) g.globalAlpha *= 0.32 + 0.13 * Math.sin(t * 28);
-  const color = ghost ? '#FF9B24' : '#FF206C';
+  const color = '#FF206C';
   for (let j = 8; j > 0; j--) {
     const b = a - dir * j * 0.03;
     polygon(g, [[CX, CY - 7], project(b, 241), project(b + dir * 0.032, 241)], `rgba(243,36,107,${0.27 - j * 0.03})`);
@@ -280,7 +311,7 @@ function beam(g, a, dir, t, ghost) {
     const b = a + dir * u, [x, y] = project(b, 257);
     g.save(); g.translate(x, y - 7); g.rotate(Math.atan2(dir * Math.cos(b) * DEPTH, -dir * Math.sin(b)));
     const chevron = [[-6, -7], [4, 0], [-6, 7]];
-    line(g, chevron, C.deep, 7); line(g, chevron, ghost ? C.gold : '#FF7092', 4); g.restore();
+    line(g, chevron, C.deep, 7); line(g, chevron, '#FF7092', 4); g.restore();
   }
   g.restore();
 }

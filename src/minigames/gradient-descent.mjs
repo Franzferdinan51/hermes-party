@@ -11,18 +11,20 @@ const seconds = t => `${t.toFixed(2)}s!`;
 
 export default {
   id: 'gradient-descent', kind: 'duel', title: 'Quick-Draw Duel', durationSec: 26,
-  rules: 'Wait for the golden bolt, then press A first! Ignore the dove. Jump the gun and your rival scores. First to two wins!',
-  controls: 'A: slash on DRAW!',
+  rules: 'Wait for the golden bolt, then press A first! Ignore the dove. Jump the gun and your rival scores. Ties replay. First to two wins!',
+  controls: 'A: slash on DRAW! • Left click also works.',
   create(ctx) {
     const fx = makeJuice(ctx), flow = makeJuiceFlow(ctx, fx, 20);
     const n = ctx.players.length, size = n === 2 ? 108 : 78;
     const fighters = ctx.players.map((p, i) => ({ p, wins: 0, side: i % 2 ? 1 : -1,
       x: 320 + (i % 2 ? 1 : -1) * (n === 2 ? 193 : i < 2 ? 152 : 250) }));
     let round = 1, phase = 'wait', age = 0, delay, trick, outcome = null, drum = 0;
-    function prepare() {
-      age = 0; phase = 'wait'; outcome = null; drum = 0.62;
-      delay = (125 + Math.floor(ctx.rng() * 80)) * STEP;
-      trick = ctx.rng() < 0.52 ? delay * (0.39 + 0.15 * ctx.rng()) : Infinity;
+    let sudden = false;
+    function prepare(replay = false) {
+      sudden = replay;
+      age = 0; phase = 'wait'; outcome = null; drum = sudden ? 0.26 : 0.62;
+      delay = (sudden ? 43 + Math.floor(ctx.rng() * 32) : 125 + Math.floor(ctx.rng() * 80)) * STEP;
+      trick = !sudden && ctx.rng() < 0.52 ? delay * (0.39 + 0.15 * ctx.rng()) : Infinity;
       for (const s of fighters) {
         if (!s.p.cpu) continue;
         s.reaction = 0.225 + ctx.rng() * 0.23;
@@ -36,16 +38,20 @@ export default {
       // Same-tick draws and double fouls are dead heats. Neither gets a free point.
       const eligible = foul ? fighters.filter(s => !pressed.includes(s)) : pressed;
       const winner = eligible.length === 1 ? eligible[0] : null;
-      if (winner) winner.wins++;
-      outcome = { winner, foul, slipped: foul ? pressed : [], time: !foul && winner ? age : null };
+      if (!winner) {
+        // 동시 입력·더블 파울·무응답은 라운드를 소모하지 않는다. 전원 무응답은 원래 제한 시간으로 종료.
+        fx.sfx(foul ? 'wrong' : 'tick');
+        prepare(true);
+        return;
+      }
+      winner.wins++;
+      outcome = { winner, foul, slipped: foul ? pressed : [], time: !foul ? age : null };
       phase = 'reveal'; age = 0;
-      if (winner || foul) {
-        fx.sfx('hit'); fx.shake(foul ? JUICE.SHAKE.bust : JUICE.SHAKE.hit);
-        fx.hitStop(JUICE.HITSTOP_MS.hit);
-        for (const s of fighters) if (s !== winner) {
-          fx.burst(s.x, BASE - (foul ? 6 : size / 2), foul ? [C.marble, C.white] : [GOLD, LIGHT, C.white], 16);
-        }
-      } else fx.sfx('tick');
+      fx.sfx('hit'); fx.shake(foul ? JUICE.SHAKE.bust : JUICE.SHAKE.hit);
+      fx.hitStop(JUICE.HITSTOP_MS.hit);
+      for (const s of fighters) if (s !== winner) {
+        fx.burst(s.x, BASE - (foul ? 6 : size / 2), foul ? [C.marble, C.white] : [GOLD, LIGHT, C.white], 16);
+      }
     }
 
     function finish() {
@@ -64,6 +70,7 @@ export default {
         }
       } else {
         const waiting = phase === 'wait';
+        // Input.view와 LAN 모두 좌클릭을 좌석별 A 에지로 전달한다. 누르고 있는 버튼은 재발동하지 않는다.
         const pressed = fighters.filter(s => s.p.cpu ? age >= (waiting ? s.early : s.reaction) : flow.human(s.p).pA);
         // Process edges before advancing to DRAW; a press on the cue-producing step was still blind.
         if (pressed.length) settle(pressed, waiting);
@@ -120,12 +127,10 @@ export default {
         thunder(g, age);
       } else {
         const { winner, foul, time } = outcome;
-        const word = foul ? 'FOUL!' : winner ? seconds(time) : 'TIE!';
+        const word = foul ? 'FOUL!' : seconds(time);
         text(g, word, 320, 111, { ...center, size: 40, color: foul ? '#FF8394' : LIGHT, outline: C.deep });
-        if (winner) {
-          pill(g, 267, 134, 106, 26, { border: seatColor(winner.p) });
-          text(g, `${label(winner.p)}  +1`, 320, 148, { ...center, size: 16, color: C.white });
-        }
+        pill(g, 267, 134, 106, 26, { border: seatColor(winner.p) });
+        text(g, `${label(winner.p)}  +1`, 320, 148, { ...center, size: 16, color: C.white });
       }
     }
 
@@ -136,28 +141,34 @@ export default {
         if (!drawBg(g, ctx.bg, phase === 'draw' ? 0.45 : 0.16)) drawBackdrop(g, 640, 360);
         if (flow.carding) { fx.drawFinishCard(g, flow.result, ctx.players, flow.banner); return; }
         const counting = flow.phase === 'count';
+        const focus = phase === 'draw' ? 1 : outcome?.time != null ? Math.max(0, 1 - age / 0.5) ** 2 : 0;
+        g.save();
+        if (focus) {
+          g.translate(320, 180); g.scale(1 + focus * 0.25, 1 + focus * 0.25); g.translate(-320, -180);
+        }
         fx.beginWorld(g);
         stage(g, fx.t);
         if (outcome?.time != null && age < 0.52) slash(g, outcome.winner, age);
         for (const s of fighters) actor(g, s);
         fx.endWorld(g);
         fx.drawOverlay(g);
+        g.restore();
         if (counting) {
-          countdown(g, flow.t, flow.countSec, 'Wait for DRAW!  Press A first.  Early = foul!',
+          countdown(g, flow.t, flow.countSec, 'Wait for DRAW!  A or click.  Early = foul!',
             { title: 'QUICK-DRAW DUEL', titleY: 62, numY: 160, w: 348, y: 305 });
           return;
         }
         wings(g, 320, 24, 67, 28, GOLD);
         pill(g, 251, 10, 138, 28, { border: GOLD, top: '#50365A' });
-        text(g, `ROUND ${round}/3`, 320, 25, { ...center, size: 15, color: LIGHT });
+        text(g, sudden ? 'SUDDEN DEATH' : `ROUND ${round}/3`, 320, 25, { ...center, size: sudden ? 13 : 15, color: LIGHT });
         cue(g);
         if (phase === 'wait') {
           text(g, 'First to 2', 320, 299, { ...center, size: 14, color: LIGHT, outline: C.deep });
-          text(g, 'A  on the golden bolt!', 320, 326, { ...center, size: 17, color: C.white, outline: C.deep });
+          text(g, 'A or click on the golden bolt!', 320, 326, { ...center, size: 17, color: C.white, outline: C.deep });
         }
       },
       get state() {
-        return { phase: flow.playing ? phase : flow.phase, round, wins: fighters.map(s => s.wins),
+        return { phase: flow.playing ? phase : flow.phase, round, sudden, wins: fighters.map(s => s.wins),
           decoy: flow.playing && decoy(), untilBolt: phase === 'wait' ? delay - age : 0, age, reaction: outcome?.time ?? null };
       },
       dispose() {},
