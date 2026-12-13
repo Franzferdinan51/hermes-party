@@ -2,6 +2,7 @@
 import { clamp, splitSolo, drawBg, drawActor, makeJuice, makeJuiceFlow, drawJuiceFlow,
   shadow, text, seatOf, tagColor } from './lib-b/common.mjs';
 import { gradient, halo, polygon, pill, wings } from '../ui/draw.mjs';
+import { tagSlots } from './lib-fx/olympus.mjs';
 
 const PLAY = 19, X = 320, Y = 88, HP = 4, ROLL = 0.24, WINDUP = 0.62;
 const TITLE = 'Zeus Cannon';
@@ -19,19 +20,24 @@ function line(g, x, y, u, v, color, width) {
   g.lineWidth = width; g.strokeStyle = color; g.stroke();
 }
 
-// Relax only the render positions of close neighbours, never the collision coordinates.
-function separate(actors, left, right) {
-  const order = actors.map(a => ({ a, x:a.x })).sort((a,b) => a.x-b.x);
-  for (let pass=0;pass<4;pass++) {
-    for (let i=0;i<order.length;i++) for (let j=i+1;j<order.length;j++) {
-      const lo=order[i], hi=order[j];
-      if (Math.abs(lo.a.y-hi.a.y) >= 63) continue;
-      const gap = 42-(hi.x-lo.x);
-      if (gap<=0) continue;
-      lo.x=clamp(lo.x-gap/2,left,right-42); hi.x=clamp(lo.x+42,left+42,right);
+// 주자를 따라가되, 살아 있는 이웃들이 한 화면에 들어오면 양쪽 끝에도 여유를 둔다.
+function follow(focus,alive) {
+  const half=320/1.35-22;
+  const xs=alive.map(r=>r.x);
+  const left=Math.max(...xs)-half, right=Math.min(...xs)+half;
+  // 세 명이 화면보다 더 멀어져도 경계에서 시점이 갑자기 튀지 않는다.
+  const x=clamp(focus.x,Math.min(left,right),Math.max(left,right));
+  return {x:clamp(x,320/1.35,640-320/1.35),y:clamp(focus.y-44,218,226)};
+}
+
+function cursor(g,angle,range) {
+  const x=X+Math.sin(angle)*range, y=Y+Math.cos(angle)*range;
+  for (const [w,c] of [[4,'#281638'],[2,light]]) {
+    g.beginPath(); g.arc(x,y,13,0,2*Math.PI); g.strokeStyle=c; g.lineWidth=w; g.stroke();
+    for (const s of [-1,1]) {
+      line(g,x+s*8,y,x+s*19,y,c,w); line(g,x,y+s*8,x,y+s*19,c,w);
     }
   }
-  return new Map(order.map(({a,x})=>[a,x]));
 }
 
 function chariot(g, angle, t, recoil, charged) {
@@ -97,7 +103,7 @@ function beam(g, ray, t) {
 export default {
   id: 'jailbreak-dodge', kind: '1v3', title: TITLE, durationSec: PLAY + 5.2,
   rules: 'Zeus must knock out every runner. Dodge the fireballs, get out of the red beam and roll through the expanding rings. One survivor wins for the team!',
-  controls: 'Zeus: ← → aim, A fire, B or ↑ thunder. Runners: move, A roll.',
+  controls: 'Zeus: mouse or ← → aim, click or A fire, B or ↑ thunder. Runners: move, A roll.',
   create(ctx) {
     const fx = makeJuice(ctx), flow = makeJuiceFlow(ctx, fx, PLAY);
     const { solo, team } = splitSolo(ctx.players);
@@ -105,14 +111,27 @@ export default {
       hp: HP, safe: 0, roll: 0, rest: 0, dx: i % 2 ? 1 : -1, dy: 0, think: 0, moving: false }));
     let balls = [], ray = null, angle = 0, target = 0, fire = 0, charge = 0, aim = 0;
     let nextWave = 3.3, wave = null, nextBeam = 2.1, volley = 0, special = false;
+    let pointer=null, cursorRange=185, shotAt=-1;
     const bearing = r => Math.atan2(r.x - X, r.y - Y);
     const range = r => Math.hypot(r.x - X, r.y - Y);
 
     function pilot(dt, alive) {
       const key = flow.human(solo), t = flow.sinceGo;
       fire -= dt; charge -= dt; aim -= dt;
-      if (key) target = clamp(target + (Number(key.right) - Number(key.left)) * dt * 2.3, -1.21, 1.21);
-      else if (aim <= 0 && alive.length) {
+      if (key) {
+        // 호스트가 전달한 입력만 읽고, 정지한 커서가 방향키를 덮어쓰지 않게 한다.
+        const pos=ctx.input.pointer?.(solo.index);
+        const turn=Number(key.right)-Number(key.left);
+        if (!Number.isFinite(pos?.x) || !Number.isFinite(pos?.y)) pointer=null;
+        else if (pos.x!==pointer?.x || pos.y!==pointer?.y) {
+          pointer={x:pos.x,y:pos.y};
+          if (!turn && pos.y>Y) {
+            target=clamp(bearing(pos),-1.21,1.21);
+            cursorRange=range(pos);
+          }
+        }
+        if (turn) target=clamp(target+turn*dt*2.3,-1.21,1.21);
+      } else if (aim <= 0 && alive.length) {
         const r = alive[Math.floor(ctx.rng() * alive.length)];
         aim = 0.36 + ctx.rng() * 0.38;
         target = bearing(r) + (ctx.rng() - 0.5) * 0.22;
@@ -121,13 +140,13 @@ export default {
       if (ray) {
         const prev = ray.delay;
         ray.delay -= dt;
-        if (prev > 0 && ray.delay <= 0) { fx.sfx('power_shot'); fx.shake(0.27); }
+        if (prev > 0 && ray.delay <= 0) { shotAt=t; fx.sfx('power_shot'); fx.shake(0.27); }
         if (ray.delay < -0.29) ray = null;
       } else if (charge <= 0 && (key ? special || key.pUp || key.up : t >= nextBeam)) {
         ray = { angle, delay: WINDUP }; charge = 3.3; nextBeam = t + 3.5 + ctx.rng();
         fx.sfx('tick');
       } else if (fire <= 0 && (!key || key.a || key.pA)) {
-        fire = 0.6 / flow.tempo; volley++;
+        fire = 0.6 / flow.tempo + 0.06; volley++; shotAt=t;
         const speed = (204 + 2*t) * flow.tempo;
         for (const spread of (volley % 3 === 0 ? [-0.31,0,0.31] : [0])) {
           const a = angle + spread, sx = Math.sin(a), sy = Math.cos(a);
@@ -159,7 +178,7 @@ export default {
           dy = r.y > 296 ? -0.7 : r.y < 206 ? 0.7 : ctx.rng() - 0.5;
           if (flash) dx = bearing(r) > ray.angle ? 1 : -1;
           if (ring) { dx = (X - r.x)/range(r); dy = (Y - r.y)/range(r); }
-          roll = (flash || ring || danger) && ctx.rng() < 0.69;
+          roll = (flash || ring || danger) && ctx.rng() < 0.65;
         }
         const m = Math.hypot(dx, dy);
         if (m) { r.dx = dx/m; r.dy = dy/m; }
@@ -192,7 +211,22 @@ export default {
     }
 
     function draw(g) {
-      const t = Math.max(0, flow.sinceGo);
+      const t = Math.max(0, flow.sinceGo), seat=ctx.viewerSeat;
+      const pilotView=seat===seatOf(solo);
+      const runner=runners.find(r=>seatOf(r.p)===seat);
+      const active=runners.filter(r=>r.hp);
+      const recoil=Math.max(0,1-(t-shotAt)/0.2)**2;
+      if (!flow.carding) {
+        g.save();
+        if (runner) {
+          const cam=follow(runner.hp ? runner : active[0] || runner,active);
+          g.translate(320,180); g.scale(1.35,1.35); g.translate(-cam.x,-cam.y);
+        } else if (pilotView && recoil && ctx.juice!==false) {
+          // 포구를 중심으로 확대해 마우스 방향은 반동 중에도 변하지 않는다.
+          const zoom=1+0.055*recoil;
+          g.translate(X,Y); g.scale(zoom,zoom); g.translate(-X,-Y);
+        }
+      }
       drawBg(g, ctx, 640, 360, () => disc(g, 320, 180, 390, '#342146'));
       if (!flow.carding) {
         fx.beginWorld(g);
@@ -204,14 +238,15 @@ export default {
           disc(g, X + Math.sin(angle)*d, Y + Math.cos(angle)*d, 1.6, '#FFE4A08A');
         }
         for (const b of balls) flame(g, b, t);
-        drawActor(g, fx, solo, X, Y - 10, { h: 42, flip: angle < 0 });
-        badge(g, solo, X, 23);
-        chariot(g, angle, t, Math.max(0, (fire - 0.46)*6), !!ray);
-        const active = runners.filter(r => r.hp);
-        const layout = separate(active,34,606);
+        if (!runner) {
+          drawActor(g,fx,solo,X,Y-10,{h:42,flip:angle<0});
+          badge(g,solo,X,23);
+          chariot(g,angle,t,recoil,!!ray);
+        }
+        const slot=tagSlots(active.map(r=>({x:r.x,y:r.y+20,h:42})));
         for (const r of [...runners].sort((a,b) => a.y - b.y)) {
           if (!r.hp) { drawActor(g, fx, r.p, r.x, r.y+20, { h: 42 }); continue; }
-          const x = layout.get(r), y = r.y-27;
+          const x = r.x;
           shadow(g, x, r.y + 20, 27);
           if (r.roll > 0) {
             for (let i = 1; i <= 4; i++) disc(g, x-r.dx*i*9, r.y+14-r.dy*i*9, 8-i, '#FFFAEB9D');
@@ -221,14 +256,25 @@ export default {
           drawActor(g, fx, r.p, 0, 20, { h: 42, flip: r.dx < 0, moving: r.moving, t,
             alpha: r.safe > 0 ? 0.73 + 0.22*Math.sin(t*35) : 1 });
           g.restore();
-          badge(g,r.p,x,y-5);
-          if (r.rest <= 0) disc(g, x+9, y-10, 2.5, '#7CFFCD');
+          const [u,v]=slot(x,r.y-26,26);
+          badge(g,r.p,u,v-6);
+          if (r.rest <= 0) disc(g,u+9,v-11,2.5,'#7CFFCD');
         }
-        fx.endWorld(g); fx.drawOverlay(g);
+        if (pilotView && flow.playing) {
+          const far=Math.min(290/Math.abs(Math.sin(angle)),240/Math.cos(angle));
+          cursor(g,angle,clamp(cursorRange,80,far));
+        }
+        fx.endWorld(g); fx.drawOverlay(g); g.restore();
         if (flow.phase !== 'slow') {
           fx.drawTimer(g, 72, 20, flow.clockLeft);
           pill(g, 133, 10, 105, 20, { border: charge <= 0 ? gold : '#AB9BC8' });
-          text(g, charge <= 0 ? '⚡  B / ↑' : `⚡  ${Math.ceil(charge)}`, 185, 20, { color: light });
+          const ready=runner ? '⚡  ZEUS' : '⚡  B / ↑';
+          text(g,charge<=0 ? ready : `⚡  ${Math.ceil(charge)}`,185,20,{color:light});
+          if (runner) {
+            pill(g,260,4,82,32,{border:gold});
+            drawActor(g,fx,solo,280,33,{h:25,flip:angle<0});
+            badge(g,solo,317,20);
+          }
           runners.forEach((r,i) => {
             const x = 387 + 87*i;
             badge(g, r.p, x, 20);
@@ -240,9 +286,10 @@ export default {
           });
         }
       }
-      drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,'← → aim   •   A fire   •   B thunder   /   A roll',
+      const hint=pilotView ? 'Mouse to aim   •   Click to fire   •   B thunder' : runner ? 'Move to dodge   •   A to roll' : '← → aim   •   A fire   •   B thunder   /   A roll';
+      drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,hint,
         [{ s: 'Zeus: aim and fire!     Runners: roll through the rings!' }],
-        { x:115, y:320, w:410, numY:flow.playing ? 74 : 183, numX:flow.playing ? 171 : 320, numSize:38 });
+        { x:115, y:320, w:410, numY:flow.playing ? 74 : runner ? 115 : 183, numX:flow.playing ? 171 : 320, numSize:38 });
     }
     return {
       update(dt) {

@@ -5,9 +5,10 @@ import { gradient, halo, polygon, pill, wings, card } from '../ui/draw.mjs';
 import { tagSlots } from './lib-fx/olympus.mjs';
 
 const DODGE = 0.18, COOLDOWN = 1.2;
-const PLAY = 26, RUN = 157, CARRY = 127, GUARD = 148, DOOR = 108;
+const PLAY = 17, RUN = 185, CARRY = 150, GUARD = 148, DOOR = 108;
+const REACH = 240, PING = 0.45;
 const gold = '#FFBD27', light = '#FFF9C2', brass = '#A65A1F';
-const schedule = [5, 12, 19, 23];
+const schedule = [4, 8, 12, 14];
 const sockets = [[332,146],[333,302],[455,222],[565,142],[567,293],[444,137],[466,304],[571,213]];
 const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
 
@@ -78,28 +79,43 @@ function dust(g,a) {
   }
 }
 
-// 손전등은 경비가 마지막으로 향한 쪽을 비춘다. 조명은 충돌이나 도둑의 무적 시간과 무관하다.
-function lantern(g,guard,t) {
-  g.fillStyle='#090C32A6'; g.fillRect(-220,-125,1080,610);
-  g.save(); g.translate(guard.x,guard.y+4); g.rotate(Math.atan2(guard.dy,guard.dx));
-  halo(g,0,0,80,gold,0.85);
-  const width=112+4*Math.sin(t*5);
-  const beam=gradient(g,8,0,236,0,'#FFFED2EC','#FFDD66A6','#FFBF3D5E','#FFC24900');
-  polygon(g,[[8,-4],[240,-width],[240,width],[8,4]],beam);
-  for (const s of [-1,1]) polygon(g,[[10,0],[238,s*width],[238,s*(width-6)]],beam);
-  halo(g,105,0,122,'#FFDA67',0.44,42);
+// 같은 삼각형을 바닥 조명, 도둑 판정, 입자 마스크에 쓴다. 충돌 판정과는 별개다.
+function inBeam(guard,a,width) {
+  const x=a.x-guard.x, y=a.y-guard.y;
+  const depth=x*guard.dx+y*guard.dy;
+  return depth>=0 && depth<=REACH && Math.abs(x*guard.dy-y*guard.dx)<=depth*width/REACH;
+}
+
+function conePath(g,guard,width) {
+  g.moveTo(guard.x,guard.y);
+  for (const s of [-1,1]) g.lineTo(guard.x+REACH*guard.dx-s*width*guard.dy,
+    guard.y+REACH*guard.dy+s*width*guard.dx);
+  g.closePath();
+}
+
+function lantern(g,guard,width) {
+  g.beginPath(); g.rect(-220,-125,1080,610); conePath(g,guard,width);
+  g.fillStyle='#090C32CA'; g.fill('evenodd');
+  g.save(); g.translate(guard.x,guard.y); g.rotate(Math.atan2(guard.dy,guard.dx));
+  halo(g,0,0,68,gold,0.76);
+  const beam=gradient(g,0,0,REACH,0,'#FFFED2EC','#FFDD66A6','#FFBF3D5E','#FFC24922');
+  polygon(g,[[0,0],[REACH,-width],[REACH,width]],beam);
+  for (const s of [-1,1]) polygon(g,[[0,0],[REACH,s*width],[REACH,s*(width-5)]],beam);
   card(g,15,-7,15,14,{r:4,fill:light,border:brass});
   for (const x of [15,27]) pill(g,x,-9,4,18,{fill:gold,border:brass});
   g.restore();
 }
 
-function ping(g,a) {
-  const age=DODGE-a.dash;
-  g.save(); g.translate(a.x-12*a.dx,a.y+17-12*a.dy); g.scale(1,0.48);
+function ping(g,origin,t) {
+  if (!origin || t-origin.t>=PING-1e-9) return;
+  const u=(t-origin.t)/PING;
+  g.save(); g.translate(origin.x,origin.y+17); g.scale(1,0.48);
+  g.globalAlpha*=1-u;
   for (const r of [11,21]) {
-    g.beginPath(); g.arc(0,0,r+age*80,0,Math.PI*2);
+    g.beginPath(); g.arc(0,0,r+u*32,0,Math.PI*2);
     g.strokeStyle=light; g.lineWidth=2; g.stroke();
   }
+  for (let i=0;i<6;i++) disc(g,Math.cos(i)*23*u,Math.sin(i)*23*u,5*(1-u),light);
   g.restore();
 }
 
@@ -121,7 +137,7 @@ function actor(p,x,y) {
 
 export default {
   id:'gpu-heist', kind:'1v3', title:'Treasure Heist', durationSec:PLAY+5.2,
-  rules:'Thieves: bring gold to the glowing vault on the left. Diamonds count triple! The guard can knock treasure loose with a tackle. Reach the goal before time runs out.',
+  rules:'Carry gold left to the vault. Diamonds count triple! Hide outside the lantern beam. Dashing leaves a dust ring. Guard: tackle carriers to knock treasure loose.',
   controls:'Move to grab and deliver. Thieves: A dodge-dash. Guard: A tackle.',
   create(ctx) {
     const fx = makeJuice(ctx), flow = makeJuiceFlow(ctx, fx, PLAY);
@@ -192,7 +208,7 @@ export default {
             a.dash = DODGE; a.rest = COOLDOWN;
             // Only the opening frames slip past a tackle. A late collision still drops loot.
             a.safe = Math.max(a.safe, 0.12);
-            fx.burst(a.x,a.y+16,[light,tagColor(a.p)],6);
+            a.ping={x:a.x,y:a.y,t:flow.sinceGo};
           }
           fx.sfx('jump',a.p.id); fx.squash(a.p.id,'jump');
         }
@@ -261,14 +277,19 @@ export default {
       if (!flow.carding) {
         if (camera) { g.restore(); g.translate(-camera.x,-camera.y); }
         fx.beginWorld(g); vault(g,t,pulse);
-        if (camera===guard) lantern(g,guard,t);
+        const guardView=camera===guard, width=112+4*Math.sin(t*5);
         for (const q of loot) {
           const bounce = q.air > 0 ? (60*q.air + 36*Math.abs(Math.sin(q.air*10.83))) : 3*Math.sin(t*5+q.x);
           shadow(g,q.x,q.y+10,21); treasure(g,q.x,q.y-6-bounce,q.mega,t);
         }
-        const actors = [guard,...thieves].sort((a,b) => a.y-b.y);
+        if (guardView) {
+          lantern(g,guard,width);
+          for (const a of thieves) ping(g,a.ping,t);
+        }
+        const seen = guardView ? thieves.filter(a=>inBeam(guard,a,width)) : thieves;
+        const actors = [guard,...seen].sort((a,b) => a.y-b.y);
         const bodies = actors.map(a => ({x:a.x, y:a.y+22, h:a===guard?58:50}));
-        for (const a of thieves) if (a.loot) bodies.push({x:a.x,y:a.y-43,h:41});
+        for (const a of seen) if (a.loot) bodies.push({x:a.x,y:a.y-43,h:41});
         const slot = tagSlots(bodies);
         for (const a of actors) {
           const x = a.x, y = a.y, boss = a === guard;
@@ -276,10 +297,7 @@ export default {
             halo(g,x,y+16,50,'#FF2244',1,16);
             for (let i=1;i<=4 && a.dash>0;i++) disc(g,x-i*11*a.dx,y-i*11*a.dy,19-i*3,'#FF8E5E88');
           }
-          if (!boss && a.dash > 0) {
-            dust(g,a);
-            if (camera===guard) ping(g,a);
-          }
+          if (!boss && a.dash>0 && !guardView) dust(g,a);
           shadow(g,x,y+20,31);
           drawActor(g,fx,a.p,x,y+20,{h:boss ? 50 : 42,moving:a.moving && a.stun<=0,flip:a.dx<0,t,air:a.dash>0});
           // Fan contested tags to opposite sides; bodies stay on their exact collision positions.
@@ -319,7 +337,12 @@ export default {
             text(g,'★',x+17*Math.cos(k),y-32+Math.sin(k)*4,{color:gold,size:13});
           }
         }
-        fx.endWorld(g); fx.drawOverlay(g);
+        if (guardView) {
+          g.beginPath(); conePath(g,guard,width); g.clip();
+          fx.drawOverlay(g);
+        }
+        fx.endWorld(g);
+        if (!guardView) fx.drawOverlay(g);
         if (camera) g.restore();
         if (flow.phase !== 'slow') {
           if (camera && camera!==guard) {
@@ -336,7 +359,7 @@ export default {
       }
       const thiefView=camera && camera!==guard;
       drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,
-        thiefView ? 'Dash to dodge the guard!' : 'Thieves: A dodge-dash   •   Guard: A tackle',
+        thiefView ? 'A: dodge-dash    •    Watch the guard!' : camera ? 'Sweep the light    •    A: tackle    •    Watch for dust!' : 'Thieves: A dodge-dash   •   Guard: A tackle',
         [{s:thiefView ? `Carry ${goal} gold to the vault!` : `Thieves: carry ${goal} gold left!     Guard: tackle the carriers!`}],
         thiefView ? {x:385,y:66,w:235,numX:501,numY:149,numSize:36} :
           {x:125,y:42,w:390,numX:camera ? 460 : 320,numY:flow.playing ? 65 : 218,numSize:36});

@@ -187,6 +187,24 @@ if (mods['branch-prediction']) {
 
 if (mods['all-reduce']) {
   const mod = mods['all-reduce'];
+  test('all-reduce: 200시드·5시점·8배속에서 결과가 일치하고 양쪽 승률이 40~60%다', t => {
+    let wins=0;
+    for (let seed=1;seed<=200;seed++) {
+      const mk=()=>makePlayers(4,DEF_TEAMS['2v2']);
+      const shared=run(mod,seed,mk(),{draw:211,viewerSeat:null});
+      checkResult(mod,shared,mk());
+      for (const viewerSeat of [0,1,2,3]) {
+        const pov=run(mod,seed,mk(),{draw:227,viewerSeat});
+        assert.equal(pov.drawRng,0);
+        assert.deepEqual([pov.res,pov.ticks,pov.sfxLog,pov.rngCalls],
+          [shared.res,shared.ticks,shared.sfxLog,shared.rngCalls],`시드 ${seed}, 시점 ${viewerSeat}`);
+      }
+      assert.deepEqual(shared.res,run(mod,seed,mk(),{dt:8/60,draw:0}).res);
+      if (shared.res.winners.includes('p0')) wins++;
+    }
+    t.diagnostic(`Marble Paint: 파랑 ${wins}/200`);
+    assert.ok(wins>=80 && wins<=120);
+  });
   test('all-reduce: every 2v2 layout x 50 seeds, winners = exactly one team ranked first; both teams win sometimes', () => {
     for (const layout of PAIR_LAYOUTS) {
       const A = layout.map((t, i) => (t === 'A' ? 'p' + i : null)).filter(Boolean).sort();
@@ -217,10 +235,15 @@ function controls(mod, {seats = [0,1,2,3], pointer} = {}) {
   const ctx = { width:640, height:360, speed:1, players, bg, rng:mulberry32(7),
     input: {down:key, pressed:key, pointer}, sfx:n => sounds.push(n) };
   const game = mod.create(ctx);
-  const g = fakeG();
+  const g = fakeG(), screen=[], circles=[], stack=[];
+  let sx=1,sy=1,tx=0,ty=0;
   g.globalAlpha = 1;
-  g.scale = (x,y) => { if (x === y) scales.push(x); };
-  g.fillText = s => labels.push(String(s));
+  g.save=()=>stack.push([sx,sy,tx,ty]);
+  g.restore=()=>{ [sx,sy,tx,ty]=stack.pop(); };
+  g.translate=(x,y)=>{ tx+=x*sx; ty+=y*sy; };
+  g.scale=(x,y)=>{ sx*=x; sy*=y; if (x===y) scales.push(x); };
+  g.arc=(x,y,r)=>circles.push([tx+x*sx,ty+y*sy,r*sy]);
+  g.fillText=(s,x,y)=>{labels.push(String(s));screen.push([String(s),tx+x*sx,ty+y*sy]);};
   g.drawImage = img => frames.push(img);
   const step = (ticks, ...buttons) => {
     keys = buttons;
@@ -231,16 +254,32 @@ function controls(mod, {seats = [0,1,2,3], pointer} = {}) {
   step(180);
   const draw = (seat = null) => {
     ctx.viewerSeat = seat;
-    labels.length = frames.length = scales.length = 0;
+    labels.length = frames.length = scales.length = screen.length = circles.length = 0;
     game.draw(g);
     assert.equal(frames[0], bg);
     assert.doesNotMatch(labels.join(' '), /\b(BANK|CI|DESYNC|NaN|EVICT|SLIP)\b/i);
     return labels;
   };
-  return {step, draw, sounds, frames, players, scales};
+  return {step, draw, sounds, frames, players, scales, screen, circles};
 }
 
 if (mods['branch-prediction']) {
+  test('Temple: 위로 달리는 이웃도 HUD 아래 24px 안전선 안에 보인다', () => {
+    const rig=controls(mods['branch-prediction']);
+    rig.step(40,'2up','1right');
+    for (const seat of [1,2]) {
+      rig.draw(seat);
+      const tag=rig.screen.find(([s])=>s==='P3');
+      assert.ok(tag && tag[2]-7*1.55>=39+24, `시점 ${seat}, 이름표 ${tag}`);
+    }
+  });
+  test('Temple: 헌터 렌즈의 바깥 테두리가 타이머 아래에 들어온다', () => {
+    const rig=controls(mods['branch-prediction']);
+    rig.step(60); rig.draw(0);
+    const rim=rig.circles.filter(([x,,r])=>x===320 && r>120);
+    assert.ok(rim.length>0);
+    for (const [,y,r] of rim) assert.ok(y-r>=39 && y+r<360, `원 중심 ${y}, 반지름 ${r}`);
+  });
   test('Temple: 포인터는 헌터의 내부 인덱스로 읽고, 방향키로 전환할 수 있다', () => {
     const pointer = i => { assert.equal(i, 0); return {x:140,y:221}; };
     for (const seat of [null,1,2,3]) {
@@ -299,6 +338,34 @@ if (mods['branch-prediction']) {
 }
 
 if (mods['all-reduce']) {
+  test('Paint: 중앙 메달리온과 4초마다 다시 나타나는 황금 폭탄', () => {
+    const rig=controls(mods['all-reduce']);
+    rig.step(60); rig.draw();
+    assert.ok(rig.screen.some(([s,x,y])=>s==='20' && x===320 && y<25));
+    const spawns=()=>rig.sounds.filter(s=>s==='bonus').length;
+    rig.step(179); assert.equal(spawns(),0);
+    for (let i=1;i<=5;i++) {
+      rig.step(1); assert.equal(spawns(),i);
+      rig.step(239); assert.equal(spawns(),i);
+    }
+  });
+  test('Paint: 황금 폭탄을 밟으면 3×3 전체가 한꺼번에 칠해진다', () => {
+    const rig=controls(mods['all-reduce']);
+    // 시드 7의 첫 폭탄은 (3,2). 같은 행으로 내린 다음 오른쪽으로 접근한다.
+    rig.step(240); rig.step(14,'0down'); rig.step(52,'0right');
+    assert.equal(rig.sounds.filter(s=>s==='power_shot').length,1);
+    // 시작 두 칸 + 접근 두 칸 + 폭탄 아홉 칸, 빨강 두 칸.
+    assert.deepEqual([...new Set(rig.draw().filter(s=>/^\d+%$/.test(s)))],['87%','13%']);
+  });
+  test('Paint: 마지막 5초에도 롤러 대시는 1.5초가 지나야 다시 쓸 수 있다', () => {
+    for (const start of [0,970]) {
+      const rig=controls(mods['all-reduce']);
+      const dashes=()=>rig.sounds.filter(s=>s==='jump').length;
+      rig.step(start); rig.step(1,'0a'); rig.step(88); rig.step(1,'0a');
+      assert.equal(dashes(),1);
+      rig.step(1,'0a'); assert.equal(dashes(),2);
+    }
+  });
   test('Paint: three-tile burst changes the live split; one held press cannot spam it', () => {
     const {draw,step,sounds} = controls(mods['all-reduce']);
     const pct = () => draw().filter(s=>/^\d+%$/.test(s)).map(s=>parseInt(s));

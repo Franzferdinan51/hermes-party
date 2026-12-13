@@ -2,14 +2,15 @@ import { splitPairs, drawBg, drawActor, makeJuice, makeJuiceFlow, drawJuiceFlow,
   shadow, text, seatOf, tagColor } from './lib-b/common.mjs';
 import { gradient, halo, polygon, pill, wings, card } from '../ui/draw.mjs';
 
-const PLAY = 19, CAPACITY = 200, BEAT = 0.25, GRACE = 0.34;
+const PLAY = 19, CAPACITY = 200, BEAT = 0.18;
+const worldW = 860, fit = 640/worldW;
 const gold = '#FFD159', cream = '#FFF5C7', brass = '#965323', ink = '#191333';
 const paints = [
   {name:'Blue', sky:'#92F7FF', light:'#40CCFF', mid:'#1D83FF', dark:'#1540AE', shade:'#172569'},
   {name:'Red', sky:'#FFD5AC', light:'#FF885E', mid:'#FC334D', dark:'#B01445', shade:'#70113D'},
 ];
 const TAU = Math.PI * 2;
-const mid = side => side ? 480 : 160;
+const mid = side => side ? 640 : 220;
 const percent = team => 100*team.air/CAPACITY;
 
 function disc(g,x,y,r,fill) {
@@ -29,7 +30,7 @@ function bolt(g,x,y,k) {
   g.restore();
 }
 
-function bellows(g,a,fx,c,t,hot) {
+function bellows(g,a,fx,c,t,hot,streak) {
   const age=t-a.last, down=age<0.175?Math.sin(Math.PI*age/0.175):0;
   const y=235+down*22;
   g.save(); g.translate(a.x,0);
@@ -46,10 +47,10 @@ function bellows(g,a,fx,c,t,hot) {
   card(g,-35,y,70,11,{r:5,fill:metal,border:ink,lineWidth:2});
   pill(g,-32,y-4,64,7,{fill:hot?gold:c.mid,border:cream});
   for (let j=-1;j<=1;j++) {
-    disc(g,j*12,291,5,ink); disc(g,j*12,291,3,a.streak>=j+2 ? gold : c.dark);
+    disc(g,j*12,291,5,ink); disc(g,j*12,291,3,streak>=j+2 ? gold : c.dark);
   }
   const feet=y-5;
-  drawActor(g,fx,a.p,0,feet,{h:49,frame:down>0.45?1:age<0.17?3:0,flip:a.x%320>160});
+  drawActor(g,fx,a.p,0,feet,{h:49,frame:down>0.45?1:age<0.17?3:0,flip:a.right});
   pill(g,-14,feet-70,28,16,{border:tagColor(a.p),lineWidth:1.5,gloss:false});
   text(g,`P${seatOf(a.p)+1}`,0,feet-62,{size:11,color:tagColor(a.p),shadow:false});
   if (hot) for (const side of [-1,1]) bolt(g,side*35,y-18+Math.sin(t*29+side)*4,0.6);
@@ -94,19 +95,19 @@ function envelope(g,c,r,hot,t) {
   g.restore();
 }
 
-function airship(g,b,t,endT,fx,close) {
+function airship(g,b,t,endT,fx) {
   const x=mid(b.side), c=paints[b.side], swell=Math.sqrt(b.air/CAPACITY);
   const pressure=b.pumps.reduce((sum,a)=>sum+Math.max(0,1-(t-a.last)/0.16),0);
   const wobble=Math.sin(t*(b.fever?25:9))*(b.fever?0.035:0.012)+pressure*0.019;
-  const r=39+55*swell, y=194-(close?17:54)*swell+Math.sin(t*3+b.side)*3;
-  const valve=close?282:259;
+  const r=44+55*swell, y=194-49*swell+Math.sin(t*3+b.side)*3;
+  const valve=266;
   const metal=gradient(g,x-30,0,x+30,0,brass,gold,cream,'#D08028',brass);
   shadow(g,x,297,54);
   for (const a of b.pumps) {
     const s=Math.sign(a.x-x);
     for (const [w,color] of [[12,ink],[8,brass],[5,gold],[2,cream]]) tube(g,a.x-s*26,282,x+s*14,valve,316,color,w);
     if (b.fever) bolt(g,x+s*50,288+Math.sin(t*30)*3,0.63);
-    bellows(g,a,fx,c,t,b.fever);
+    bellows(g,a,fx,c,t,b.fever,b.streak);
   }
   if (!b.popped) {
     for (const s of [-1,1]) {
@@ -128,7 +129,6 @@ function airship(g,b,t,endT,fx,close) {
   card(g,x-23,valve-10,46,24,{fill:metal,r:8,border:ink,lineWidth:2});
   pill(g,x-28,valve-13,56,9,{fill:metal,border:ink});
   wings(g,x,valve+3,7,23,gold); disc(g,x,valve+3,8,ink); disc(g,x,valve+3,5,c.light);
-  if (!close) promptBar(g,b,x,326);
 }
 
 function promptBar(g,b,x,y) {
@@ -151,41 +151,42 @@ function pressureBar(g,b,x,rival) {
 
 export default {
   id:'pair-programming', kind:'2v2', title:'Balloon Pump!', durationSec:PLAY+5.2,
-  rules:'Pop your balloon first! Keep both pumps moving fast for SYNC FEVER ×2! The fullest balloon wins at time up.',
-  controls:'Mash A, ↑ or ↓ to pump. Keep up with your partner!',
+  rules:'Pop your balloon first! Match three beats with your partner for SYNC FEVER ×2! The fullest balloon wins at time up.',
+  controls:'Tap A, ↑ or ↓ in time with your partner.',
   create(ctx) {
     const fx = makeJuice(ctx), flow = makeJuiceFlow(ctx,fx,PLAY);
-    const teams = splitPairs(ctx.players).map((people,side) => ({side,air:0,fever:false,popped:false,
-      pumps:people.map((p,i) => ({p, x:mid(side)+(i?111:-111), last:-1, streak:0, next:0.1+ctx.rng()*0.18}))}));
+    const teams = splitPairs(ctx.players).map((people,side) => ({side,air:0,fever:false,popped:false,streak:0,pending:null,last:-1,
+      pumps:people.map((p,i) => ({p, x:mid(side)+(i?128:-128), right:!!i, last:-1, next:0.1+ctx.rng()*0.18}))}));
 
     let soundAt=0;
     function pump(team) {
       const t=flow.sinceGo;
-      let strokes=0;
+      if (t-team.last>BEAT) { team.pending=null; team.streak=0; }
+      let strokes=0, paired=false;
       for (const a of team.pumps) {
         const k=flow.human(a.p);
-        if (t-a.last>GRACE) a.streak=0;
         if (!(k ? k.pA || k.pUp || k.pDown : t>=a.next)) continue;
         if (!k) {
-          // Individuals lose their rhythm independently; neither team reads the rival's score.
-          const pause=ctx.rng()<0.095 ? 0.21 : 0;
-          a.next=t+(0.135+ctx.rng()*0.11+pause)/flow.tempo;
+          const pause=ctx.rng()<0.055 ? 0.16 : 0;
+          a.next=t+(0.11+ctx.rng()*0.055+pause)/flow.tempo;
         }
-        a.streak=t-a.last<=BEAT ? a.streak+1 : 1;
-        a.last=t; strokes++;
+        // 한 박자에는 한 사람당 한 번만 참여한다. 같은 쪽이 먼저 또 누르면 연속 성공은 끊긴다.
+        if (team.pending===a) team.streak=0;
+        else if (team.pending) { paired=true; team.streak++; }
+        team.pending=paired ? null : a;
+        team.last=a.last=t; strokes++;
         fx.squash(a.p.id,'land');
         fx.burst(a.x,263,[cream,paints[team.side].light],3);
       }
-      // Resolve BOTH strokes after sampling both partners, including the beat that triggers fever.
-      const hot=team.pumps.length===2 && team.pumps.every(a=>a.streak>=3);
+      const hot=team.streak>=3;
       if (hot && !team.fever) {
         fx.burst(mid(team.side),204,[gold,cream],16); fx.sfx('bonus');
       }
       team.fever=hot;
       if (!strokes) return;
-      // A lone player operates a linked pair of bellows in a short-handed match.
-      const gain=hot || team.pumps.length===1 ? 2 : 1;
-      team.air=Math.min(CAPACITY,team.air+strokes*gain);
+      // 짝이 완성된 틱에만 두 번의 보너스를 준다. 한 명뿐인 팀은 두 펌프를 함께 누른다.
+      const extra=team.pumps.length===1 ? strokes : hot && paired ? 2 : 0;
+      team.air=Math.min(CAPACITY,team.air+strokes+extra);
       if (t>=soundAt) { fx.sfx('tick'); soundAt=t+0.16; }
     }
 
@@ -210,35 +211,26 @@ export default {
       const own=teams.find(b=>b.pumps.some(a=>seatOf(a.p)===seat));
       drawBg(g,ctx,640,360,()=>disc(g,320,180,390,'#161F56'));
       if (!flow.carding) {
-        if (own) {
-          // 펌프 받침을 고정하고 풍선이 자랄수록 뒤로 물러난다. 피버 진동은 시계와 압력계에 전달하지 않는다.
-          const zoom=1.72-0.47*Math.sqrt(own.air/CAPACITY);
-          const shake=own.fever && ctx.juice!==false ? 3.5 : 0;
-          g.save(); g.translate(320+shake*Math.sin(t*57),327+shake*Math.cos(t*74));
-          g.scale(zoom,zoom); g.translate(-mid(own.side),-302);
-        }
+        // 860 너비의 무대를 맞춘 뒤 두 풍선 중 더 큰 쪽에 맞춰 물러난다.
+        const swell=Math.sqrt(Math.max(...teams.map(b=>b.air))/CAPACITY);
+        const zoom=own ? 1.28-0.23*swell : 1;
+        const center=worldW/2+(own ? (own.side ? 1 : -1)*65 : 0);
+        g.save(); g.translate(320,304); g.scale(zoom,zoom); g.scale(fit,fit); g.translate(-center,-302);
         fx.beginWorld(g);
-        if (own) airship(g,own,t,flow.endT,fx,true);
-        else for (const team of teams) airship(g,team,t,flow.endT,fx,false);
-        fx.endWorld(g);
-        if (own) {
-          // 공용 효과 목록 중 상대 쪽 펌프에서 솟는 입자는 화면 밖에 둔다.
-          g.beginPath(); g.rect(mid(own.side)-160,0,320,360); g.clip();
-        }
-        fx.drawOverlay(g);
-        if (own) g.restore();
+        for (const team of teams) airship(g,team,t,flow.endT,fx);
+        fx.endWorld(g); fx.drawOverlay(g); g.restore();
         if (flow.phase!=='slow') {
           fx.drawTimer(g,320,18,flow.clockLeft);
-          if (own) {
-            pressureBar(g,own,124,false);
-            pressureBar(g,teams[1-own.side],516,true);
-            promptBar(g,own,320,338);
-          } else for (const b of teams) pressureBar(g,b,mid(b.side)+(b.side?23:-23),false);
+          for (const team of teams) {
+            const x=team.side ? 516 : 124;
+            pressureBar(g,team,x,own && own!==team);
+            if (!own || own===team) promptBar(g,team,own ? 320 : x,333);
+          }
         }
       }
-      drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,'Mash A, ↑ or ↓    •    Both pumping fast? Double air!',
+      drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,'Tap A, ↑ or ↓    •    Match three beats for double air!',
         [{s:'Pop yours first!    Pump together for SYNC FEVER ×2!'}],
-        {x:136,y:own ? 45 : 48,w:368,numX:own ? 53 : 320,numY:own ? 102 : 133,numSize:43});
+        {x:136,y:own ? 45 : 48,w:368,numX:320,numY:124,numSize:43});
     }
     return {update(dt) { flow.update(dt,step); return flow.done ? flow.result : null; }, draw, dispose() {}};
   },

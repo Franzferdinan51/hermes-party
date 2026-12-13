@@ -344,10 +344,10 @@ for (const id of IDS) {
   });
 }
 
-for (const id of ['gpu-heist', 'pair-programming'].filter(id => mods[id])) {
-  test(`${id}: 200 distinct CPU seeds stay within 40–60% and replay at speed 8`, t => {
+for (const id of IDS) {
+  test(`${id}: 200시드 밸런스·5시점 결정성·8배속 재현`, t => {
     const mod = mods[id];
-    let wins = 0;
+    let wins = 0, elapsed = 0;
     for (let seed = 1; seed <= 200; seed++) {
       const players = makePlayers(4, TEAMS[mod.kind]);
       const a = run(mod, seed, players);
@@ -361,10 +361,13 @@ for (const id of ['gpu-heist', 'pair-programming'].filter(id => mods[id])) {
         const pov = runDraw(mod, seed, makePlayers(4, TEAMS[mod.kind]), 211, viewerSeat);
         assert.deepEqual(pov, shared, `${id}: 시드 ${seed}, 시점 ${viewerSeat}`);
       }
+      elapsed += a.t;
       if (a.res.winners.includes('p0')) wins++;
     }
-    t.diagnostic(`${id}: ${mod.kind === '1v3' ? 'guard' : 'blue'} ${wins}/200`);
-    assert.ok(wins >= 80 && wins <= 120, `${id}: ${wins}/200`);
+    const minWins = mod.kind==='1v3' ? 84 : 80;
+    t.diagnostic(`${id}: P1 ${wins}/200, 평균 ${(elapsed/200).toFixed(2)}초`);
+    assert.ok(wins >= minWins && wins <= 200-minWins, `${id}: ${wins}/200`);
+    if (id==='gpu-heist') assert.ok(elapsed/200>=20 && elapsed/200<=24);
   });
 }
 
@@ -381,14 +384,21 @@ function humanRig(mod, n = 4) {
   const ctx = { width: 640, height: 360, players, speed: 1, bg,
     input: { down: key, pressed: (i, k) => fresh.includes(i + k) }, rng: mulberry32(7), sfx: s => sfx.push(s) };
   const game = mod.create(ctx);
-  const g = fakeG(), scales = [];
+  const g = fakeG(), scales = [], stack = [], screen = [];
+  let sx=1, sy=1, tx=0, ty=0;
+  g.save = () => stack.push([sx,sy,tx,ty]);
+  g.restore = () => { [sx,sy,tx,ty] = stack.pop(); };
+  g.translate = (x,y) => { tx+=x*sx; ty+=y*sy; };
   g.globalAlpha = 1;
-  g.scale = (x,y) => { if (x === y && x > 1) scales.push(x); };
-  g.fillText = (s, x, y) => labels.push([s, g.fillStyle, x, y]);
+  g.scale = (x,y) => { sx*=x; sy*=y; if (x === y && x > 1) scales.push(x); };
+  g.fillText = (s,x,y) => {
+    labels.push([s,g.fillStyle,x,y]);
+    screen.push([s,tx+x*sx,ty+y*sy]);
+  };
   g.drawImage = (img, x, y) => images.push([img, x, y]);
   function draw(seat = null) {
     ctx.viewerSeat = seat;
-    labels.length = images.length = scales.length = 0;
+    labels.length = images.length = scales.length = screen.length = 0;
     game.draw(g);
     assert.equal(images[0][0], bg);
     assert.doesNotMatch(labels.map(([s]) => s).join(' '), /\b(BANK|CI|DESYNC|NaN|H100|GPU|INJECTOR|EVICT)\b/i);
@@ -402,7 +412,7 @@ function humanRig(mod, n = 4) {
     return result;
   }
   step(180);
-  return { step, sfx, draw, labels, scales };
+  return { step, sfx, draw, labels, scales, screen, g, images, players, input:ctx.input };
 }
 
 for (const id of IDS) {
@@ -419,6 +429,33 @@ for (const id of IDS) {
 }
 
 if (mods['jailbreak-dodge']) {
+  test('Zeus: 주자 시점은 아래쪽을 1.35배로 추적하되 이웃 두 명도 보인다', () => {
+    const rig=humanRig(mods['jailbreak-dodge']);
+    rig.step(60);
+    const lanes=seat=>{
+      rig.draw(seat);
+      assert.ok(rig.scales.includes(1.35));
+      const tags=rig.screen.filter(([s,,y])=>/^P[234]$/.test(s) && y>40);
+      assert.equal(tags.length,3);
+      assert.ok(tags.every(([,x,y])=>x>15 && x<625 && y<290));
+      return tags.map(([,x])=>x);
+    };
+    assert.ok(lanes(1)[1]>lanes(2)[1] && lanes(2)[1]>lanes(3)[1]);
+    rig.draw(); assert.ok(!rig.scales.includes(1.35));
+  });
+  test('Zeus: 포인터는 실제 솔로의 입력 인덱스에 연결되고 반동 줌은 솔로만 받는다', () => {
+    const rig=humanRig(mods['jailbreak-dodge'],3);
+    rig.input.pointer=i=>{assert.equal(i,0);return {x:402.5,y:272};};
+    rig.step(60); rig.step(1,'0a'); rig.draw(1);
+    assert.ok(rig.scales[0]>1 && rig.scales[0]<1.1);
+    rig.draw(); assert.ok(!rig.scales.length);
+    rig.step(38,'0a');
+    assert.equal(rig.sfx.filter(s=>s==='throw').length,1);
+    rig.step(2,'0a');
+    assert.equal(rig.sfx.filter(s=>s==='throw').length,2);
+    rig.step(20);
+    assert.ok(rig.sfx.includes('hit'), '마우스로 오른쪽 주자를 조준할 수 있다');
+  });
   test('Zeus: Up and B wind up before thunder; A fires and a runner can roll', () => {
     for (const key of ['up', 'back', 'b']) {
       const { step, sfx, draw } = humanRig(mods['jailbreak-dodge']);
@@ -436,6 +473,26 @@ if (mods['jailbreak-dodge']) {
 }
 
 if (mods['gpu-heist']) {
+  test('Treasure: 경비의 빛이 닿지 않으면 몸·이름표를 숨기고 대시 시작점에만 0.45초 파동을 남긴다', () => {
+    const rig = humanRig(mods['gpu-heist']);
+    const drawn = i => rig.images.some(([img]) => rig.players[i].frames.includes(img));
+    rig.step(38,'2right');
+    assert.ok(rig.draw(0).includes('P3') && drawn(2));
+    rig.step(1,'0right');
+    assert.ok(!rig.draw(0).includes('P3') && !drawn(2));
+    for (const seat of [null,1,2,3]) { rig.draw(seat); assert.ok(drawn(2)); }
+    const rings=[];
+    rig.g.arc = (x,y,r) => { if (x===0 && y===0 && r>=11) rings.push(r); };
+    const count = () => {
+      rings.length=0;
+      assert.ok(!rig.draw(0).includes('P3') && !drawn(2));
+      return rings.length;
+    };
+    const idle=count();
+    rig.step(1,'2right','2a'); assert.equal(count(),idle+2);
+    rig.step(26); assert.equal(count(),idle+2);
+    rig.step(1); assert.equal(count(),idle);
+  });
   test('Treasure: 경비와 도둑은 실제 좌석을 추적하고 도둑에게만 금고·경비 방향을 표시한다', () => {
     const rig = humanRig(mods['gpu-heist'], 3);
     rig.step(60);
@@ -482,9 +539,10 @@ if (mods['gpu-heist']) {
       rig.step(1,'0a',...keys); rig.step(14);
       return rig.sfx.includes('hit');
     };
-    assert.ok(hit(58));
-    assert.ok(!hit(58,'2a','2right'));
-    assert.ok(hit(48,'2a','2right'), 'evade wears off before the burst ends');
+    // 달리기 185px/s에서 각각 약 151px, 126px 접근한 뒤 회피한다.
+    assert.ok(hit(49));
+    assert.ok(!hit(49,'2a','2right'));
+    assert.ok(hit(41,'2a','2right'), 'evade wears off before the burst ends');
   });
   test('Treasure: a thief can pick up a coin, return it and score at the left arch', () => {
     const { step, sfx, draw } = humanRig(mods['gpu-heist']);
@@ -502,20 +560,54 @@ if (mods['pair-programming']) {
   const mash = (rig, n, ...buttons) => {
     for (let i=0; i<n; i++) { rig.step(1,...buttons); rig.step(9); }
   };
-  test('Pump: 내 팀만 확대하고 팽창하면 줌을 줄이되 상대 압력도 보인다', () => {
+  test('Pump: 두 풍선이 한 무대에서 커지고 내 팀 쪽으로 시점이 치우친다', () => {
     const rig = humanRig(pump);
     rig.step(60);
-    const tags = seat => rig.draw(seat).filter(s => /^P[1-4]$/.test(s));
-    assert.deepEqual(tags(2), ['P3','P4']);
-    const initial = rig.scales[0];
-    assert.ok(initial > 1);
+    const positions = seat => {
+      assert.deepEqual(rig.draw(seat).filter(s => /^P[1-4]$/.test(s)), ['P1','P2','P3','P4']);
+      return rig.screen.filter(([s]) => /^P[1-4]$/.test(s)).map(([,x]) => x);
+    };
+    const shared = positions(null), blue = positions(0);
+    assert.equal(rig.scales[0],1.28);
+    const red = positions(2);
+    for (const xs of [blue,red,shared]) {
+      for (const x of [(xs[0]+xs[1])/2,(xs[2]+xs[3])/2]) assert.ok(x>40 && x<600, `풍선 중심 ${x}`);
+      assert.ok(xs[1]>0 && xs[2]<640, '맞은편 펌프가 보인다');
+    }
+    assert.ok(blue[0]>red[0] && blue[0]>24 && red[3]<616);
     mash(rig, 20, '2a', '3a');
     const own = rig.draw(3);
-    assert.ok(rig.scales[0] > 1 && rig.scales[0] < initial);
+    assert.ok(rig.scales[0] > 1.05 && rig.scales[0] < 1.28);
     assert.ok(own.includes('SYNC FEVER ×2!') && own.includes('RIVAL'));
-    assert.deepEqual(tags(0), ['P1','P2']);
     assert.ok(rig.draw(1).includes('38%'));
-    assert.deepEqual(tags(null), ['P1','P2','P3','P4']);
+  });
+  test('Pump: 0.18초 안에 서로 다른 펌프를 맞춰야 피버를 잇는다', () => {
+    const rig=humanRig(pump);
+    for (let i=0;i<3;i++) {
+      rig.step(1,'0a'); rig.step(9); rig.step(1,'1a'); rig.step(9);
+    }
+    assert.ok(rig.draw().includes('SYNC FEVER ×2!'));
+    rig.step(1,'0a'); rig.step(11);
+    assert.ok(!rig.draw().includes('SYNC FEVER ×2!'));
+    for (let i=0;i<5;i++) {
+      rig.step(1,'0a','1a'); rig.step(4); rig.step(1,'0a'); rig.step(4);
+    }
+    assert.ok(!rig.draw().includes('SYNC FEVER ×2!'), '같은 박자를 재사용할 수 없다');
+  });
+  test('Pump: 한 명만 10Hz로 연타해도 CPU 콤비를 이기는 문제를 막는다', t => {
+    let wins=0;
+    for (let seed=1;seed<=30;seed++) {
+      const players=makePlayers(4,TEAMS['2v2']); players[0].cpu=false;
+      let frame=0;
+      const game=pump.create({players,rng:mulberry32(seed),sfx(){},input:{down:()=>false,
+        pressed:(i,k)=>i===0 && k==='a' && frame%6===0}});
+      let result;
+      for (;frame<1500 && !result;frame++) result=game.update(1/60);
+      if (result.winners.includes('p0')) wins++;
+      game.dispose();
+    }
+    t.diagnostic(`단독 연타 ${wins}/30`);
+    assert.ok(wins<15);
   });
   test('Pump: A, up or down pump on edges only; idle teammate cannot trigger fever', () => {
     for (const button of ['a','up','down']) {

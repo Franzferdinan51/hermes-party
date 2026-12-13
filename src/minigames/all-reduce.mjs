@@ -2,8 +2,11 @@ import { clamp, splitPairs, drawBg, drawActor, makeJuice, makeJuiceFlow, drawJui
   shadow, text, seatOf, tagColor } from './lib-b/common.mjs';
 import { gradient, halo, polygon, pill, card, roundRectPath } from '../ui/draw.mjs';
 import { actionCamera } from './context-overflow.mjs';
+import { tagSlots } from './lib-fx/olympus.mjs';
 
 const PLAY = 21, COLS = 8, ROWS = 6, W = 63, H = 44, X = 68, Y = 78;
+const COOLDOWN = 1.5, BOMB_PERIOD = 4;
+const gold = '#FFCB35';
 const paint = ['#187BFF','#FF384F'], shine = ['#83DBFF','#FFA07B'], ink = ['#1546AC','#AB1742'];
 const col = x => Math.floor((x-X)/W), row = y => Math.floor((y-Y)/H);
 const tile = (i,j) => i>=0 && i<COLS && j>=0 && j<ROWS ? j*COLS+i : -1;
@@ -21,19 +24,24 @@ function line(g, x, y, u, v, color, width) {
   g.lineWidth = width; g.strokeStyle = color; g.stroke();
 }
 
-// Relax only the render positions of close neighbours, never the collision coordinates.
-function separate(actors, left, right) {
-  const order = actors.map(a => ({ a, x:a.x })).sort((a,b) => a.x-b.x);
-  for (let pass=0;pass<4;pass++) {
-    for (let i=0;i<order.length;i++) for (let j=i+1;j<order.length;j++) {
-      const lo=order[i], hi=order[j];
-      if (Math.abs(lo.a.y-hi.a.y) >= 63) continue;
-      const gap = 42-(hi.x-lo.x);
-      if (gap<=0) continue;
-      lo.x=clamp(lo.x-gap/2,left,right-42); hi.x=clamp(lo.x+42,left+42,right);
-    }
-  }
-  return new Map(order.map(({a,x})=>[a,x]));
+// 중앙과 가장자리 안쪽을 번갈아 사용해 항상 아홉 칸을 덮는다.
+const centers = [tile(3,2),tile(4,2),tile(3,3),tile(4,3)];
+const flanks = [tile(1,1),tile(6,1),tile(1,4),tile(6,4),tile(1,2),tile(6,3),tile(1,3),tile(6,2)];
+
+function goldenBomb(g,k,t) {
+  const x=cx(k), y=cy(k);
+  shadow(g,x,y+13,33);
+  g.save(); g.translate(x,y-2+Math.sin(t*7)*3);
+  halo(g,0,0,37,gold,.9);
+  disc(g,0,0,17,'#4A2150');
+  disc(g,0,0,15,gradient(g,0,-14,0,15,'#FFFAC2',gold,'#EC7218'));
+  pill(g,-6,-18,12,6,{fill:gold,border:'#56254D'});
+  line(g,0,-18,6,-24,'#522341',3);
+  const d=6+2*Math.sin(t*26);
+  polygon(g,[[6,-24-d],[8,-26],[6+d,-24],[8,-22],[6,-24+d],[4,-22],[6-d,-24],[4,-26]],'#FFFFCF');
+  for (let i=0;i<6;i++) disc(g,7*Math.cos(i*1.05),7*Math.sin(i*1.05),i%2?3:4,'#FFF7CC');
+  disc(g,0,1,7,'#FFF7CC'); disc(g,-3,1,4,paint[0]); disc(g,3,1,4,paint[1]);
+  g.restore();
 }
 
 function paving(g,tiles,t) {
@@ -73,23 +81,25 @@ function brush(g,r,x,y) {
   const s=r.x>530?-1:r.x<103?1:r.dx<0?1:-1;
   g.save(); g.translate(x+s*15,y-9); g.scale(s,1); g.rotate(r.dash>0?-.4:0);
   line(g,0,0,14,-23,'#542442',6); line(g,0,0,14,-23,'#FFCA73',3);
-  polygon(g,[[3,-4],[10,0],[5,10],[-4,5]],'#E7F4FF');
-  polygon(g,[[-5,4],[5,9],[2,17],[-14,18]],ink[r.side]);
-  disc(g,-5,13,6,paint[r.side]); disc(g,-6,10,2,shine[r.side]); g.restore();
+  const color=paint[r.side];
+  line(g,0,0,0,8,'#542442',4);
+  pill(g,-15,4,30,13,{border:'#542442',fill:gradient(g,0,4,0,17,shine[r.side],color,ink[r.side]),lineWidth:2});
+  line(g,-10,7,9,7,'#FFFFFFB8',2);
+  if (r.dash>0) for (const d of [-9,1,10]) disc(g,d,18,3,color);
+  g.restore();
 }
 
 // 화면 밖 인물은 팀색 화살표와 실제 좌석 번호로 표시한다. 같은 변에 몰린 표식은 겹치지 않게 쌓는다.
-function edgeArrows(g, camera, viewer, players, layout) {
+function edgeArrows(g, camera, viewer, players) {
   const used = [];
   for (const r of players) {
     if (r === viewer) continue;
-    const { x, y } = camera.toScreen(layout.get(r), r.y - 14);
+    const { x, y } = camera.toScreen(r.x, r.y - 14);
     if (x >= 0 && x <= 640 && y >= 32 && y <= 360) continue;
     const dx = x - 320, dy = y - 196;
     const k = Math.min(288 / Math.abs(dx), 132 / Math.abs(dy));
     let u = Math.round(320 + k * dx), v = Math.round(196 + k * dy);
     const side = u === 32 || u === 608;
-    if (u < 116 && v < 85) v = 85; // 타이머 아래
     const du = u > 320 ? -44 : 44, dv = v > 196 ? -38 : 38;
     while (used.some(p => Math.abs(p.x-u) < 43 && Math.abs(p.y-v) < 37)) {
       if (side) v += dv;
@@ -107,22 +117,24 @@ function edgeArrows(g, camera, viewer, players, layout) {
 }
 
 function score(g,percent) {
-  const split=205+2.3*percent;
-  pill(g,65,4,510,27,{border:'#FFEBC7',top:'#39346D',bottom:'#111A41',lineWidth:2});
-  for(const [x,w,c] of [[205,split-205,0],[split,435-split,1]]) {
-    if (w>0) {
-      roundRectPath(g,x,10,w,15,4); g.fillStyle=gradient(g,0,10,0,25,shine[c],paint[c],ink[c]); g.fill();
+  for (const side of [0,1]) {
+    const x=side ? 370 : 22, pct=side ? 100-percent : percent;
+    pill(g,x,5,248,26,{border:shine[side],top:'#39346D',bottom:'#111A41',lineWidth:2});
+    text(g,side?'RED':'BLUE',x+(side?216:32),18,{color:shine[side],size:14});
+    text(g,`${pct}%`,x+(side?30:218),18,{size:16});
+    pill(g,x+60,10,128,16,{border:ink[side],fill:'#111333'});
+    if (pct) {
+      const w=Math.max(3,124*pct/100);
+      roundRectPath(g,x+62+(side?124-w:0),12,w,12,4);
+      g.fillStyle=gradient(g,0,12,0,24,shine[side],paint[side],ink[side]); g.fill();
     }
   }
-  polygon(g,[[split-5,17],[split,6],[split+5,17],[split,29]],'#FFFAD2');
-  text(g,'BLUE',105,18,{color:'#9ADEFF',size:14}); text(g,`${percent}%`,166,18,{size:16});
-  text(g,`${100-percent}%`,474,18,{size:16}); text(g,'RED',535,18,{color:'#FFACAD',size:14});
 }
 
 export default {
   id:'all-reduce', kind:'2v2', title:'Marble Paint', durationSec:PLAY+5.2,
-  rules:'Run across the marble to paint it your color. Dash to splash three tiles and bump rivals out of the way. Own the most tiles when time runs out!',
-  controls:'Move to paint. A: dash and splash ahead.',
+  rules:'Paint the most tiles! Grab a golden paint bomb for a 3×3 splash. Roller Dash paints a strip and bumps rivals.',
+  controls:'Move to paint. A: Roller Dash (1.5s cooldown).',
   create(ctx) {
     const fx=makeJuice(ctx), flow=makeJuiceFlow(ctx,fx,PLAY);
     const tiles=Array.from({length:COLS*ROWS},()=>({team:-1,when:-1}));
@@ -133,6 +145,27 @@ export default {
     }));
     const counts=()=>[0,1].map(side=>tiles.reduce((n,q)=>n+Number(q.team===side),0));
     const intents=new Map();
+    let bomb=-1, nextBomb=BOMB_PERIOD;
+    function spawnBomb() {
+      const pool=nextBomb%(2*BOMB_PERIOD) ? centers : flanks;
+      const free=pool.filter(k=>players.every(r=>r.cell!==k));
+      const spots=free.length ? free : pool;
+      bomb=spots[Math.floor(ctx.rng()*spots.length)];
+      nextBomb+=BOMB_PERIOD;
+      fx.burst(cx(bomb),cy(bomb),gold,12); fx.sfx('bonus');
+    }
+    function collectBomb() {
+      const takers=players.filter(r=>r.cell===bomb && r.stun<=0);
+      if (!takers.length) return;
+      const r=takers.length===1 ? takers[0] : takers[Math.floor(ctx.rng()*takers.length)];
+      for (let j=-1;j<=1;j++) for (let i=-1;i<=1;i++) {
+        const k=bomb+j*COLS+i;
+        // 폭탄은 같은 틱의 일반 칠보다 우선한다.
+        intents.set(k,1<<r.side);
+        fx.burst(cx(k),cy(k),[paint[r.side],shine[r.side],gold],6);
+      }
+      fx.shake(.23); fx.sfx('power_shot'); bomb=-1;
+    }
     function mark(r,k) {
       if(k<0) return;
       intents.set(k,(intents.get(k)||0) | (1<<r.side));
@@ -141,9 +174,9 @@ export default {
       let cost=Infinity, target=r.cell;
       const partner=players.find(a=>a!==r && a.side===r.side);
       for(let k=0;k<tiles.length;k++) {
-        if (tiles[k].team===r.side) continue;
+        if (tiles[k].team===r.side && k!==bomb) continue;
         const d=Math.hypot(cx(k)-r.x,cy(k)-r.y)+(tiles[k].team<0?22:0)
-          +(partner?.target===k?95:0)+ctx.rng()*63;
+          +(partner?.target===k?95:0)+ctx.rng()*63-(k===bomb?215:0);
         if (d<cost) {cost=d;target=k;}
       }
       r.target=target; r.think=.14+ctx.rng()*.18;
@@ -153,7 +186,7 @@ export default {
     }
     function move(r,dt) {
       const key=flow.human(r.p);
-      r.think-=dt; r.dash-=dt; r.rest-=dt*flow.tempo; r.stun-=dt;
+      r.think-=dt; r.dash-=dt; r.rest=r.rest<=dt+1e-9 ? 0 : r.rest-dt; r.stun-=dt;
       if(r.stun>0) return;
       if(r.dash<=0 && (key || r.think<=0)) {
         const [dx,dy,go] = key ? [Number(key.right)-Number(key.left),Number(key.down)-Number(key.up),key.pA] : aim(r);
@@ -161,7 +194,7 @@ export default {
         if(n) { r.dx=dx/n; r.dy=dy/n; }
         r.moving=n>0;
         if(go && r.rest<=0 && (n || !(key?.left || key?.right || key?.up || key?.down))) {
-          r.dash=.24; r.rest=1.35;
+          r.dash=.24; r.rest=COOLDOWN;
           const horizontal=Math.abs(r.dx)>=Math.abs(r.dy);
           const i=col(r.x)+(horizontal?Math.sign(r.dx):0), j=row(r.y)+(horizontal?0:Math.sign(r.dy));
           for(let d=-1;d<=1;d++) mark(r,tile(i+(horizontal?0:d),j+(horizontal?d:0)));
@@ -184,7 +217,9 @@ export default {
     }
     function step(dt) {
       intents.clear();
+      if (flow.sinceGo>=nextBomb) spawnBomb();
       for(const r of players) move(r,dt);
+      if (bomb>=0) collectBomb();
       for(const r of players) if(r.dash>0) for(const b of players) if(b.side!==r.side) bump(r,b);
       // Resolve simultaneously, including the last frame: array order never wins a contested tile.
       for(const [k,mask] of intents) {
@@ -211,32 +246,37 @@ export default {
         if (view) { g.save(); view.camera.apply(g); }
         fx.beginWorld(g); paving(g,tiles,t);
         const sorted=[...players].sort((a,b)=>a.y-b.y);
-        const layout=separate(sorted,X+17,X+COLS*W-17);
+        const slot=tagSlots(sorted.map(r=>({x:r.x,y:r.y+6,h:r.stun>0?54:40})));
+        if (bomb>=0) goldenBomb(g,bomb,t);
         for(const r of sorted) {
-          const x=layout.get(r), y=r.y+6, c=paint[r.side];
+          const x=r.x, y=r.y+6, c=paint[r.side];
           shadow(g,x,y,32);
           if (r.dash>0) for(let i=1;i<=4;i++) disc(g,x-r.dx*i*10,y-r.dy*i*10,10-i*1.7,c);
           pill(g,x-22,y-4,44,10,{border:'#FFF2C7',fill:c});
           drawActor(g,fx,r.p,x,y,{h:40,t,moving:r.moving && r.stun<=0,flip:r.dx<0,air:r.dash>0,stars:r.stun>0});
           brush(g,r,x,y);
-          const u=x, v=y-(r.stun>0?55:44);
+          const [u,v]=slot(x,y-(r.stun>0?55:44),26);
           if (view) {
             const tag = view.camera.toScreen(u, v-6);
             if (tag.x < 18 || tag.x > 622 || tag.y < 43 || tag.y > 349 || view.camera.toScreen(x, y-20).y > 360) continue;
           }
           badge(g,r.p,u,v-6);
           if (r.rest<=0) disc(g,u+10,v-11,2.5,'#95FFCB');
+          else {
+            g.beginPath(); g.arc(u+10,v-11,3,-Math.PI/2,Math.PI*(1.5-2*r.rest/COOLDOWN));
+            g.lineWidth=1.5; g.strokeStyle='#95FFCB'; g.stroke();
+          }
         }
         fx.endWorld(g); fx.drawOverlay(g);
         if (view) g.restore();
         if(flow.phase!=='slow') {
-          if (view) edgeArrows(g, view.camera, viewer, players, layout);
+          if (view) edgeArrows(g, view.camera, viewer, players);
           const [blue,red]=counts(); score(g,Math.round(100*blue/(blue+red)));
-          fx.drawTimer(g,65,47,flow.clockLeft);
+          fx.drawTimer(g,320,18,flow.clockLeft);
         }
       }
-      drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,'Move to paint   •   A to dash and splash!',
-        [{s:'Paint the most tiles!    Dash to bump rivals.'}],{x:151,y:100,w:338,numY:flow.playing?47:205,numSize:flow.playing?22:40});
+      drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,'Move to paint   •   A: Roller Dash',
+        [{s:'Grab golden bombs for a 3×3 splash!'}],{x:151,y:100,w:338,numY:flow.playing?64:205,numSize:flow.playing?22:40});
     }
     return {update(dt){flow.update(dt,step);return flow.done?flow.result:null;},draw,dispose(){intents.clear();}};
   },
