@@ -762,6 +762,7 @@ export class BoardScene {
     v.dice.hitT = this.t
     v.jumpT = 0.45
     this.app.audio.sfx('dice_hit')
+    if (roll.values.length > 1 && new Set(roll.values).size === 1) this.app.audio.jingle?.('match')
     yield roll.values.length > 1 ? 1.3 : 0.95
     v.dice = null
     v.counter = roll.total; v.stepT = this.t
@@ -1110,9 +1111,13 @@ export class BoardScene {
         const v = this.v(e.player)
         const label = e.action === 'get' ? `Got ${ITEM_NAME[e.item]}!` : e.action === 'use' ? `${ITEM_NAME[e.item]}!` : 'Items full!'
         this.floats.push(new Float(label, v.x, v.y - 48, {color: C.peri, dur: 1.4}))
-        app.audio.sfx('item')
-        if (e.action === 'get') v.items.push(e.item)
-        else if (e.action === 'use') v.items.splice(v.items.indexOf(e.item), 1)
+        if (e.action === 'get') {
+          app.audio.jingle?.('item_get')
+          v.items.push(e.item)
+        } else {
+          app.audio.sfx('item')
+          if (e.action === 'use') v.items.splice(v.items.indexOf(e.item), 1)
+        }
         this.lastReward = this.t
         yield 0.7
         return

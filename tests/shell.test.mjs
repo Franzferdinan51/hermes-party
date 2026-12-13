@@ -480,6 +480,34 @@ test('How-to-Play: practice timer clears the opening hint in Hot Potato Bomb', (
   scene.practiceInst.dispose()
 })
 
+test('How-to-Play (PC): X does not launch practice, P launches practice, X exits practice early', () => {
+  const {app, b} = boardRig({cpu: false})
+  for (const id of b.order) b.v(id).cpu = b.v(id).seat !== 0
+  app.input = new Input()
+  const target = new EventTarget()
+  app.input.attach(target)
+  const key = code => {
+    target.dispatchEvent(Object.assign(new Event('keydown'), {code}))
+    target.dispatchEvent(Object.assign(new Event('keyup'), {code}))
+  }
+  const scene = new MinigameScene(app, {mg: BY_ID['token-rush'], board: b, pending: {kind: '4way'}})
+  scene.enter()
+  scene.showHowTo()
+  scene.anim.update(1)
+  scene.stageT = 1
+  const g = canvasRig()
+  for (const op of ['setTransform', 'arc', 'clip', 'rotate', 'drawImage', 'rect']) g[op] = () => {}
+  scene.drawHowTo(g)
+  const labels = g.calls.filter(([op]) => op === 'fillText').map(([, s]) => s)
+  assert.ok(labels.includes('P'), 'PC practice keycap shows P')
+  key('KeyX')
+  assert.equal(scene.howtoChoice(), null, 'X on rules card does not start practice')
+  app.input.endStep()
+  key('KeyP')
+  assert.equal(scene.howtoChoice(), 'practice', 'P on rules card starts practice')
+  scene.leave()
+})
+
 test('input: solo aliases are edges and holds, never shared with P2 or carried into multiplayer', () => {
   const input = new Input(), target = new EventTarget()
   input.attach(target)

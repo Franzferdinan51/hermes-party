@@ -271,7 +271,7 @@ export class MinigameScene {
       if (hit) return hit
     }
     if (this.app.input.anyTake('a', seats)) return 'start'
-    if (this.app.input.anyTake('back', seats)) return 'practice'
+    if (this.viewerSeat != null ? this.app.input.code('KeyP') : this.app.input.anyTake('back', seats)) return 'practice'
     return null
   }
 
@@ -304,7 +304,13 @@ export class MinigameScene {
       this.app.audio.bgm('minigame', {index: trackIndex})
     }})
     while (!covered) yield 0
-    while (!this.practiceDone && this.stageT < PRACTICE_SEC) yield 0
+    while (!this.practiceDone && this.stageT < PRACTICE_SEC) {
+      if (this.stageT >= 0.25 && this.app.input.anyTake('back', this.humanSeats())) {
+        this.app.audio.sfx('menu_back')
+        break
+      }
+      yield 0
+    }
     covered = false
     this.app.wipe('iris', {onCovered: () => {
       covered = true
@@ -487,7 +493,8 @@ export class MinigameScene {
 
   start() {
     try {
-      this.inst = this.mg.create(this.makeCtx(this.rng))
+      this.playCtx = this.makeCtx(this.rng)
+      this.inst = this.mg.create(this.playCtx)
     } catch (err) {
       this.fail('create', err)
     }
@@ -552,7 +559,9 @@ export class MinigameScene {
         this.freezeIn = null
         const field = this.app.canvas.cloneNode(false), g = field.getContext('2d')
         g.imageSmoothingEnabled = false
-        this.inst.draw(g)
+        const savedSeat = this.playCtx?.viewerSeat
+        if (this.playCtx) this.playCtx.viewerSeat = null
+        try { this.inst.draw(g) } finally { if (this.playCtx) this.playCtx.viewerSeat = savedSeat }
         this.finishFrame = field
       }
       if (r) {
@@ -710,7 +719,7 @@ export class MinigameScene {
     pill(g, x, y + 4, w, h - 4, {fill: C.peri2, border: C.deep})
     pill(g, x, top, w, h - 4, {top: lit ? C.white : C.indigo, bottom: lit ? color : C.navy,
       border: lit ? C.white : color, pulse: true, lineWidth: 2, t: this.t})
-    const keys = this.viewerSeat == null ? {a: 'A', b: 'B'} : PC_KEYCAPS
+    const keys = this.viewerSeat == null ? {a: 'A', b: 'B'} : {...PC_KEYCAPS, b: 'P'}
     keyCap(g, start ? keys.a : keys.b, x + 16, top + 4, color, {w: 26, h: 25, size: 16, pressed, pulse: true, t: this.t})
     text(g, start ? 'START' : 'PRACTICE', x + 104, top + 23, {size: 18, weight: 900, align: 'center',
       color: lit ? C.deep : C.white, shadow: null, maxWidth: w - 70})
@@ -844,8 +853,10 @@ export class MinigameScene {
     g.globalAlpha = 1
     const left = Math.max(0, Math.ceil(PRACTICE_SEC - this.stageT))
     // 안내 띠가 끝나는 오른쪽 여백. 팀별 상단 점수판보다 아래에 둔다.
-    pill(g, 533, 36, 101, 16, {color: C.red, pulse: true, t: this.t})
-    text(g, `PRACTICE · ${left}s`, 584, 48, {size: 10, color: C.white, align: 'center', maxWidth: 92})
+    const w = this.viewerSeat != null ? 132 : 101, x = 634 - w
+    pill(g, x, 36, w, 16, {color: C.red, pulse: true, t: this.t})
+    const label = this.viewerSeat != null ? `PRACTICE · ${left}s · X Back` : `PRACTICE · ${left}s`
+    text(g, label, x + w / 2, 48, {size: 10, color: C.white, align: 'center', maxWidth: w - 8})
   }
 
   drawResults(g) {
@@ -951,7 +962,7 @@ export class MinigameScene {
       g.save(); g.translate(x, y); g.scale(0.55 + 0.45 * Math.abs(Math.cos(8 * k)), 1)
       coinIcon(g, this.app.assets, -9, -9, 1.5); g.restore()
     }
-    if (t >= RESULT_HOLD && (!this.relay || this.relay.net.isHost) && this.board.humanSeats?.().length) {
+    if (t >= SWAP + 0.15 && (!this.relay || this.relay.net.isHost) && this.board.humanSeats?.().length) {
       text(g, this.viewerSeat == null ? 'A / Click to continue' : 'C / Click to continue', 623, 351, {size: 11, align: 'right', color: C.marble, outline: C.deep})
     }
     g.restore()
