@@ -208,8 +208,10 @@ export class ResultsScene {
     this.statsAnim.update(dt)
   }
 
+  get waitingForHost() { return this.app.net?.inRoom && !this.app.net.isHost }
+
   readMenu() {
-    const {input, audio} = this.app
+    const {input, audio, net} = this.app
     const taps = input.takeTaps()
     if (this.stage === 'stats' && input.anyTake('back')) {
       audio.sfx('menu_back')
@@ -221,10 +223,13 @@ export class ResultsScene {
     const prev = input.anyTake('left') || input.anyTake('up')
     const next = input.anyTake('right') || input.anyTake('down')
     if (prev || next) {
-      this.choice = (this.choice + (prev ? -1 : 1) + MENU.length) % MENU.length
+      const dir = prev ? -1 : 1
+      this.choice = (this.choice + dir + MENU.length) % MENU.length
+      if (this.choice === 1 && this.waitingForHost) this.choice += dir
       audio.sfx('menu_move')
     }
     const tap = MENU.findIndex(({x}) => taps.some(p => p.y >= MENU_Y && p.y < MENU_Y + MENU_H && p.x >= x && p.x < x + MENU_W))
+    if (tap === 1 && this.waitingForHost) return
     if (tap >= 0) this.choice = tap
     else if (!input.anyTake('a')) return
     audio.sfx('menu_ok')
@@ -234,8 +239,9 @@ export class ResultsScene {
       return
     }
     this.stage = 'leaving'
-    if (this.choice === 1) this.app.startSelect()
-    else this.app.startTitle()
+    if (this.choice === 2) this.app.startTitle()
+    else if (net?.inRoom) net.returnToLobby()
+    else this.app.startSelect()
   }
 
   draw(g) {
@@ -627,9 +633,13 @@ export class ResultsScene {
     const y = MENU_Y + 9 * (1 - k)
     g.save(); g.globalAlpha *= k
     MENU.forEach(({label, x}, i) => {
-      button(g, x, y, MENU_W, MENU_H, stats && i === 0 ? 'Podium' : label, {active: this.choice === i, t: this.t})
+      if (i === 0 && stats) label = 'Podium'
+      if (i === 1 && this.app.net?.inRoom) label = 'Lobby'
+      button(g, x, y, MENU_W, MENU_H, label, {active: this.choice === i, t: this.t, disabled: i === 1 && this.waitingForHost})
     })
-    text(g, stats ? 'Arrows · C Select · X Back' : 'Arrows · C Select', 469, y + 18, {size: 12, color: C.white, maxWidth: 155})
+    const hint = stats ? 'Arrows · C Select · X Back' : 'Arrows · C Select'
+    text(g, hint, 469, y + (this.waitingForHost ? 11 : 18), {size: 12, color: C.white, maxWidth: 155})
+    if (this.waitingForHost) text(g, 'Host can start rematch', 469, y + 26, {size: 11, color: C.lilac, maxWidth: 155})
     g.restore()
   }
 }

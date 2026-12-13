@@ -1439,6 +1439,30 @@ test('결산: C/X와 클릭으로 기록표 전환, 통계 누락은 0, 방향�
   }
 })
 
+test('LAN 재경기: 방장만 Lobby를 요청하고 게스트는 통계와 Title을 조작한다', () => {
+  for (const isHost of [true, false]) {
+    const {app, scene, until, step, labels} = grandFinal(0)
+    app.net = {inRoom: true, isHost, returnToLobby() { app.actions.push('return_to_lobby'); return true }}
+    until(() => scene.done)
+    const shown = labels()
+    for (const label of ['Match Stats', 'Title', 'Lobby']) assert.ok(shown.includes(label), label)
+    assert.ok(!shown.includes('Play again'))
+    app.input.pointer({x: 250, y: 332}); step()
+    if (isHost) {
+      app.input.pointer({x: 250, y: 332}); step()
+      assert.deepEqual(app.actions, ['return_to_lobby'])
+    } else {
+      assert.deepEqual(app.actions, [])
+      assert.ok(shown.includes('Host can start rematch'))
+      app.input.pointer({x: 110, y: 332}); step()
+      assert.equal(scene.stage, 'stats')
+      app.input.fresh.add('0:right'); step()
+      app.input.fresh.add('0:a'); step()
+      assert.deepEqual(app.actions, ['title'])
+    }
+  }
+})
+
 test('results: joint champions keep both places, replays and Title respond to distinct taps', () => {
   for (const [x, dest] of [[250, 'select'], [388, 'title']]) {
     const app = shellApp(), g = canvasRig()

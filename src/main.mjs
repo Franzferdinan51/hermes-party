@@ -163,8 +163,15 @@ class App {
       const info = this.hp.players.find(p => p.seat === seat)
       if (info) info.cpu = true
     })
-    this.board = null
-    this.go(new LobbyScene(this, url), 'fade')
+    const showLobby = () => {
+      if (this.net !== net) return
+      this.board?.offTakeover?.()
+      this.board = null
+      net.early.length = 0
+      this.go(new LobbyScene(this, url), 'fade')
+    }
+    net.on('return_to_lobby', showLobby)
+    showLobby()
   }
 
   disconnect() {
@@ -186,7 +193,6 @@ class App {
 
   startTitle() { this.disconnect(); this.go(new TitleScene(this), 'stripe') }
   startSelect(kind = 'stripe') {
-    if (this.scene?.name === 'results') this.disconnect()
     this.go(new SelectScene(this), kind)
   }
 

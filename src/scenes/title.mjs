@@ -45,6 +45,18 @@ export class TitleScene {
       if (hit !== -1) this.cursor = hit
     }
     this.app.canvas?.addEventListener('pointermove', this.move)
+    const params = new URLSearchParams(globalThis.location?.search)
+    const code = [params.get('join'), params.get('room')].find(value => /^[a-z0-9]{5}$/i.test(value ?? ''))
+    if (code) {
+      this.started = true
+      this.logoT = 1
+      this.cursor = 2
+      this.openJoin(code.toUpperCase())
+      params.delete('join'); params.delete('room')
+      const query = params.toString()
+      const path = location.pathname + (query ? `?${query}` : '') + location.hash
+      globalThis.history?.replaceState?.(history.state, '', path)
+    }
   }
 
   leave() {
@@ -85,7 +97,7 @@ export class TitleScene {
     }
   }
 
-  openJoin() {
+  openJoin(invite = '') {
     this.closing = false
     const d = this.dialog = document.createElement('dialog')
     d.setAttribute('aria-labelledby', 'join-title')
@@ -106,6 +118,7 @@ export class TitleScene {
       <output role="status"></output><button type="button">Cancel</button><button type="submit">Join</button></form>`
     const form = d.querySelector('form')
     form.elements.server.value = location.origin
+    form.elements.code.value = invite
     form.onsubmit = e => {
       e.preventDefault()
       if (this.leaving) return
@@ -117,9 +130,14 @@ export class TitleScene {
       }
       this.connect({url, code: code.value.toUpperCase(), nickname: nickname.value.trim()})
     }
-    d.onpointerdown = e => e.stopPropagation()
-    d.onkeydown = e => {
+    // 초대 링크로 들어오면 타이틀 대신 대화창에서 첫 입력을 받는다.
+    const interact = e => {
       e.stopPropagation()
+      if (invite && !this.app.audio.unlocked && this.app.audio.unlock()) this.app.audio.preloadSmall()
+    }
+    d.onpointerdown = interact
+    d.onkeydown = e => {
+      interact(e)
       if (e.target.tagName === 'INPUT' || this.leaving || e.isComposing || e.keyCode === 229 || e.repeat) return
       if (e.code === 'KeyX') this.closeDialog()
       else if (e.code === 'KeyC' && e.target.tagName === 'BUTTON') e.target.click()
@@ -128,6 +146,10 @@ export class TitleScene {
     d.querySelector('button').onclick = () => { if (!this.leaving) this.closeDialog() }
     document.body.append(d)
     d.showModal()
+    if (invite) {
+      form.elements.nickname.focus()
+      form.elements.nickname.select()
+    }
   }
 
   update(dt) {

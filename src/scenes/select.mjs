@@ -13,10 +13,11 @@ const GX = 140, GY = 76
 const RANDOM = -1                       // the Random tile id
 const RX = GX + COLS * STEP + 10, RY = GY + 2 * STEP
 const MODES = ['human', 'cpu', 'off']
+const PLAY_MINUTES = {5: 12, 10: 22, 15: 33, 20: 44}
 
 // 로컬과 LAN에서 같은 화면 좌표로 그리면서 같은 영역을 클릭 판정에 사용한다.
 export const RULE_PILLS = [
-  {key: 'rounds', options: ROUND_OPTIONS, bounds: [140, 246, 128, 28], label: value => `TURNS: ${value}`},
+  {key: 'rounds', options: ROUND_OPTIONS, bounds: [140, 246, 128, 28], label: value => `${value}T ~${PLAY_MINUTES[value]}m`},
   {key: 'bonusStars', options: BONUS_MODES, bounds: [276, 246, 186, 28],
     label: value => `BONUS: ${{classic: 'CLASSIC 3', party: 'PARTY 6', off: 'OFF'}[value]}`},
   {key: 'startCoins', options: START_COIN_OPTIONS, bounds: [470, 246, 142, 28], label: value => `START: ${value}c`},
@@ -37,7 +38,8 @@ export function drawPartyRules(g, rules = DEFAULT_RULES, focus, t, editable = tr
     pill(g, x, y, w, h, {t, pulse: active, border: active ? C.white : editable ? C.lilac : C.dim,
       top: active ? C.white : C.indigo, bottom: active ? C.lilac : C.deep})
     text(g, label(rules[key]), x + w / 2 - (editable ? 5 : 0), y + 19,
-      {size: 13, weight: 900, align: 'center', color: active ? C.deep : C.white, shadow: active ? null : C.deep})
+      {size: 13, weight: 900, align: 'center', maxWidth: w - (editable ? 36 : 16),
+        color: active ? C.deep : C.white, shadow: active ? null : C.deep})
     if (editable) text(g, '›', x + w - 14, y + 20, {size: 20, align: 'center', color: active ? C.navy : C.lilac, shadow: null})
   }
 }

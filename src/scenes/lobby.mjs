@@ -6,7 +6,7 @@ import {RULE_PILLS, cycleRule, drawPartyRules} from './select.mjs'
 const HOLD = 1.5
 const MODES = ['open', 'cpu', 'off']
 const center = seat => 92 + 152 * seat
-const action = [399, 289, 215, 40], edit = [166, 292, 139, 34], exit = [26, 292, 116, 34], copy = [511, 42, 87, 31]
+const action = [399, 289, 215, 40], edit = [166, 292, 139, 34], exit = [26, 292, 116, 34], copy = [500, 42, 104, 31]
 const contains = (p, [x, y, w, h]) => p.x >= x && p.x < x + w && p.y >= y && p.y < y + h
 
 export class LobbyScene {
@@ -69,20 +69,23 @@ export class LobbyScene {
 
   note(msg) { this.message = msg; this.until = this.t + 2 }
 
+  get inviteLink() { return `${this.url}/?join=${this.room.code}` }
+
   async copy() {
+    const link = this.inviteLink
     try {
-      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(this.url)
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(link)
       else {
         // LAN의 일반 HTTP 페이지는 Clipboard API가 없을 수 있다.
         const field = document.createElement('textarea')
-        field.value = this.url
+        field.value = link
         field.style.cssText = 'position:fixed;left:-1000px'
         document.body.append(field)
         field.select()
         try { if (!document.execCommand('copy')) throw new Error('copy') } finally { field.remove() }
       }
-      this.note('LAN address copied!')
-    } catch { this.note(`Copy this address: ${this.url}`) }
+      this.note('Invite link copied!')
+    } catch { this.note(`Copy this link: ${link}`) }
   }
 
   rename(value) {
@@ -242,9 +245,9 @@ export class LobbyScene {
     text(g, 'ROOM CODE', 114, 38, {size: 11, align: 'center', color: C.lilac})
     text(g, this.room.code, 114, 75, {size: 35, mono: true, align: 'center', color: C.marble})
     wings(g, 114, 63, 59, 24)
-    text(g, 'LAN CONNECT URL', 221, 40, {size: 11, color: C.lilac})
-    text(g, this.url, 221, 66, {size: 16, mono: true, color: C.white, maxWidth: 274})
-    button(g, ...copy, 'Copy', {active: this.focus === 'copy', t})
+    text(g, 'LAN INVITE LINK', 210, 40, {size: 11, color: C.lilac})
+    text(g, this.inviteLink, 210, 66, {size: 13, mono: true, color: C.white, maxWidth: 278})
+    button(g, ...copy, 'Copy Invite', {active: this.focus === 'copy', t})
     for (const s of this.room.seats) this.drawSeat(g, s, isHost)
     const ready = this.room.seats[this.seat]?.ready
     const hint = isHost ? this.canStart ? 'Open seats become CPUs at launch.' : 'Waiting for all guests to get ready.'
