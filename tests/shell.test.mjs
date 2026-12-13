@@ -245,6 +245,7 @@ function ceremonyRig({duel = false, draw = false, seed = 5, rounds = 1, stop = '
   app.hp.minigamesPlayed = []; app.hp.duelsPlayed = []
   app.wipe = (_, {onCovered}) => onCovered()
   app.backToBoard = events => app.actions.push(events)
+  app.toResults = data => app.actions.push(new ResultsScene(app, data))
   const tick = () => { scene.update(1 / 60); app.input.endStep() }
   for (let i = 0; i < 450 && scene.stage !== stop; i++) {
     if (scene.stage === 'rules') app.input.pointer({x: 220, y: 325})
@@ -308,7 +309,15 @@ test('시상식: 마지막 라운드 2→1위, 지급 중간값·역전 배지·
   assert.ok(sounds.includes('coin_one') && sounds.includes('coin_gain'))
   assert.equal(sounds.filter(n => n === 'bonus').length, 1)
   to(3.85); assert.equal(app.actions.length, 0)
-  to(4); assert.deepEqual(app.actions, [scene.events])
+  to(4); assert.equal(app.actions.length, 1)
+  const [finale] = app.actions
+  assert.ok(finale instanceof ResultsScene, '마지막 미니게임에서 보드로 돌아가지 않는다')
+  assert.equal(finale.board, b)
+  assert.deepEqual(finale.events, scene.events.filter(e => ['bonus-star', 'results'].includes(e.type)))
+  assert.equal(b.v(winner).coins, 25, '마지막 보상은 무대에 들어가기 전에 반영한다')
+  finale.enter()
+  assert.equal(app.hp.stage, 'pre')
+  assert.deepEqual(app.hp.standings.map(({name, ...r}) => r), scene.afterBoard)
   assert.equal(b.game.trace.filter(e => e.action.type === 'minigame-result').length, 1)
 })
 
@@ -319,6 +328,7 @@ test('시상식: 배틀 기여금과 실제 분배, 결투는 관전자까지 �
   assert.deepEqual(battle.scene.cards.map(c => c.delta), [-2, -2, 0, 4])
   assert.equal(battle.scene.flights.filter(f => !f.to.id).reduce((sum, f) => sum + f.value, 0), 8)
   assert.deepEqual(battle.scene.afterBoard.map(p => p.coins), [19, 17, 16, 10])
+  battle.to(4); assert.deepEqual(battle.app.actions, [battle.scene.events], '중간 라운드만 보드로 복귀')
   for (const draw of [false, true]) {
     const {scene, b, to, frame, app} = ceremonyRig({duel: true, draw})
     to(3.5)
@@ -1102,8 +1112,8 @@ test('select: solo via the original tap boxes; labelled previews do not spend ga
 })
 
 // 마지막 미니게임 직후: 보드에는 지급 전 값, results 이벤트에는 지급 후 값이 있다.
-function grandFinal(count, {tie = false, auto = false} = {}) {
-  const {app, b} = boardRig({auto, cpu: auto})
+function grandFinal(count, {tie = false, auto = false, seats = 4} = {}) {
+  const {app, b} = boardRig({auto, cpu: auto, count: seats})
   const [a, b2, c, d] = b.order
   b.rounds = count === 6 ? 20 : count === 3 ? 15 : 10
   const awards = [
@@ -1125,7 +1135,7 @@ function grandFinal(count, {tie = false, auto = false} = {}) {
   scene.enter()
   const step = (dt = 1 / 60) => { scene.update(dt); app.input.endStep() }
   const until = fn => {
-    for (let i = 0; i < 2400 && !fn(); i++) step()
+    for (let i = 0; i < 3600 && !fn(); i++) step()
     assert.ok(fn(), `${scene.stage} @ ${scene.t}: ${fn}`)
   }
   const frame = () => {
@@ -1154,14 +1164,11 @@ test('결산: Classic 3개를 차례로 지급하고 4→3→2위 이후에만 �
     assert.ok(labels().includes('+1'))
   }
   until(() => scene.stage === 'podium')
-  assert.deepEqual(wipes, ['stripe']); assert.equal(app.audio.bgmLog.at(-1), 'results')
+  assert.deepEqual(wipes, ['flash']); assert.equal(app.audio.bgmLog.at(-1), 'results')
   assert.equal(app.hp.scene, 'results'); assert.deepEqual(app.hp.winners, winners)
   assert.deepEqual(app.hp.standings, standings.map(r => ({...r, name: b.nameOf(r.id)})))
-  for (let n = 1; n <= 3; n++) {
-    until(() => scene.revealed === n); labels()
-    assert.deepEqual(app.cast, standings.slice(-n).map(r => r.id))
-    assert.equal(sounds('menu_ok'), n); assert.equal(sounds('game_end'), 0)
-  }
+  labels(); assert.deepEqual(app.cast, standings.map(r => r.id))
+  assert.equal(sounds('hit'), 3)
   until(() => scene.done)
   assert.equal(sounds('game_end'), 1); assert.equal(sounds('star_get'), 3)
   assert.equal(scene.stage, 'menu'); assert.ok(labels().includes('HERMES PARTY SUPERSTAR!'))
@@ -1177,8 +1184,11 @@ test('결산: Party 6종의 비행 중 점수 유지, 4→1위 이동, 동시 �
   const original = structuredClone(scene.events)
   for (const [i, award] of awards.entries()) {
     until(() => scene.award?.kind === award.kind)
-    step(0.65); assert.equal(sounds('roulette'), i + 1); assert.equal(sounds('bonus'), i)
-    step(1); assert.ok(labels().includes(award.title))
+    step(0.38); assert.equal(sounds('roulette'), i + 1); assert.equal(sounds('bonus'), i)
+    assert.ok(awards.some(a => a !== award && labels().includes(a.title)), '종목 이름부터 회전한다')
+    step(0.8); assert.ok(labels().includes(award.title)); assert.equal(sounds('bonus'), i)
+    until(() => sounds('star_get') === i + 1)
+    step(0.59)
     if (!i) {
       const star = {width: 16}, g = canvasRig()
       app.assets.images.set('assets/ui/star.png', star)
@@ -1187,9 +1197,9 @@ test('결산: Party 6종의 비행 중 점수 유지, 4→1위 이동, 동시 �
       assert.ok(g.calls.some(([op, im, x, y, w]) => op === 'image' && im === star && w > 30 && x > 320 && x < right && y > 95 && y < 230))
       assert.equal(b.v(last).stars, 1)
     }
-    step(0.55); assert.ok(labels().includes('+1'))
+    until(() => scene.awardT >= 2.85); assert.ok(labels().includes('+1'))
     assert.equal(sounds('star_get'), i + 1)
-    step(0.78)
+    step(0.77)
     const mid = nameX()
     step(0.72)
     if (!i) {
@@ -1201,23 +1211,87 @@ test('결산: Party 6종의 비행 중 점수 유지, 4→1위 이동, 동시 �
     assert.deepEqual(frame(), frame())
   }
   until(() => scene.done)
-  assert.equal(sounds('bonus'), 6); assert.equal(sounds('star_get'), 6)
+  assert.equal(sounds('bonus'), 7); assert.equal(sounds('star_get'), 6)
   for (const row of standings) assert.equal(b.v(row.id).stars, row.stars)
   assert.deepEqual(scene.events, original)
 })
 
-test('결산: 보너스 OFF면 바로 시상대로, 공동 1위는 같은 박자에 공개한다', () => {
-  const {app, scene, step, until, labels, sounds, winners} = grandFinal(0, {tie: true})
+test('결산: 처음부터 끝까지 시상식 무대만 그리고 보드를 불러오지 않는다', () => {
+  const {app, b, scene, step} = grandFinal(3)
+  b.draw = () => assert.fail('시상식에서 보드를 그리면 안 된다')
+  const stage = 'assets/bg/results.png', seen = new Set()
+  app.assets.img = path => {
+    assert.notEqual(path, BOARD_ART.image)
+    return path === stage ? stage : null
+  }
+  const g = canvasRig()
+  g.drawImage = img => g.calls.push(['image', img])
+  for (let i = 0; i < 400 && !scene.done; i++) {
+    step(8 / 60)
+    if (seen.has(scene.stage)) continue
+    seen.add(scene.stage); g.calls.length = 0; scene.draw(g)
+    assert.deepEqual(g.calls[0], ['image', stage]); assert.equal(g.globalAlpha, 1)
+  }
+  assert.deepEqual([...seen], ['pre', 'bonus', 'elimination', 'podium', 'menu'])
+  assert.ok(scene.done)
+})
+
+for (const [seats, tie, stamps] of [
+  [4, false, ['4TH', '3RD', '2ND']], [3, false, ['3RD', '2ND']], [2, false, ['2ND']],
+  [4, true, ['4TH', '3RD']], [2, true, []],
+]) test(`결산: 보너스 OFF, ${seats}인 ${tie ? '공동' : '단독'} 우승 — ${stamps.join(' → ') || '전원 생존'}`, () => {
+  const {app, scene, b, step, until, labels, sounds, wipes, winners} = grandFinal(0, {tie, seats})
   assert.ok(labels().some(s => s.includes('Bonus Stars are off')))
-  step(3); assert.equal(scene.stage, 'podium')
-  until(() => scene.revealed === 2); labels()
-  assert.ok(winners.every(id => !app.cast.includes(id)))
-  until(() => scene.revealed > 2); assert.equal(scene.revealed, 4)
-  until(() => scene.done); assert.ok(labels().includes('Shared victory!'))
-  assert.deepEqual(app.hp.winners, winners); assert.equal(winners.length, 2)
+  step(3); assert.equal(scene.stage, 'elimination')
+  assert.ok(labels().includes('WHO IS THE SUPERSTAR?'))
+  const visible = () => {
+    const words = labels()
+    return b.order.filter(id => words.includes(b.nameOf(id)))
+  }
+  assert.deepEqual(visible(), b.order)
+  for (const [i, stamp] of stamps.entries()) {
+    const alive = b.order.slice(0, seats - i), target = alive.at(-1)
+    const ticks = []
+    for (let j = 0; j < 240 && sounds('hit') === i; j++) {
+      const id = scene.cursor
+      if (id && ticks.at(-1)?.id !== id) ticks.push({id, t: scene.t})
+      step()
+    }
+    assert.deepEqual(new Set(ticks.map(t => t.id)), new Set(alive))
+    const gaps = ticks.slice(-4).map((tick, k, a) => k && tick.t - a[k - 1].t)
+    assert.ok(gaps[1] < gaps[2] && gaps[2] < gaps[3], '마지막 세 박자는 갈수록 느려진다')
+    assert.equal(scene.cursor, target)
+    assert.equal(sounds('hit'), i + 1); assert.ok(labels().includes(stamp))
+    assert.equal(sounds('game_end'), 0)
+    const path = []
+    for (let j = 0; j < 90 && scene.boxes.length === alive.length; j++) {
+      const pose = scene.boxPose(alive.length - 1)
+      if (pose.y > 245) path.push(pose)
+      step()
+    }
+    assert.ok(path.length > 4 && path.at(-1).y > 460, '회전하며 화면 아래까지 낙하')
+    assert.ok(Math.abs(path.at(-1).angle) > 1)
+    assert.ok(path.at(-1).y - path.at(-2).y > path[1].y - path[0].y, '중력 가속')
+    assert.equal(sounds('coin_lose'), i + 1)
+    assert.deepEqual(visible(), alive.slice(0, -1))
+  }
+  until(() => sounds('bonus') > 0)
+  assert.equal(scene.stage, 'elimination'); assert.deepEqual(visible(), winners)
+  assert.equal(sounds('roulette'), stamps.length); assert.equal(sounds('star_get'), 0)
+  until(() => scene.done)
+  assert.deepEqual(wipes, ['flash']); assert.equal(sounds('game_end'), 1)
+  assert.deepEqual(app.hp.winners, tie ? b.order.slice(0, 2) : [b.order[0]])
+  assert.equal(labels().includes('Shared victory!'), tie)
   assert.ok(winners.every(id => app.cast.includes(id)))
-  for (const name of ['roulette', 'star_get', 'bonus']) assert.equal(sounds(name), 0)
-  assert.equal(sounds('game_end'), 1)
+})
+
+test('결산: flash를 지원하지 않는 사용자 지정 전환도 자동 진행을 막지 않는다', () => {
+  for (const wipe of [undefined, () => false, () => { throw new RangeError('unknown wipe') }]) {
+    const {app, scene, step, sounds} = grandFinal(0, {auto: true, seats: 2})
+    app.wipe = wipe
+    for (let i = 0; i < 100 && !scene.done; i++) step(0.25)
+    assert.ok(scene.done); assert.equal(app.hp.scene, 'results'); assert.equal(sounds('game_end'), 1)
+  }
 })
 
 test('결산: C/X와 클릭으로 기록표 전환, 통계 누락은 0, 방향키로 재경기·타이틀 선택', () => {
@@ -1237,6 +1311,9 @@ test('결산: C/X와 클릭으로 기록표 전환, 통계 누락은 0, 방향�
     assert.ok(labels().includes('Match Stats'))
     const snapshot = structuredClone(app.hp.standings)
     key('KeyC'); assert.equal(scene.stage, 'stats')
+    step(0.12); assert.ok(scene.statsAnim.v > 0 && scene.statsAnim.v < 1)
+    assert.ok(labels().includes('Minigame wins') && labels().includes('HERMES PARTY SUPERSTAR!'))
+    step(0.3); assert.equal(scene.statsAnim.v, 1)
     const report = frame()
     for (const [i, label] of ['Minigame wins', 'Minigame coins', 'Steps walked', 'Items used', '? Spaces', 'Red Spaces'].entries()) {
       const y = report.find(([, s]) => s === label)[3]
@@ -1255,8 +1332,13 @@ test('결산: C/X와 클릭으로 기록표 전환, 통계 누락은 0, 방향�
       assert.equal(badges.filter(([, , , y, , h]) => y <= line[3] && y + h >= line[3]).length, count, label)
     }
     key('KeyX'); assert.equal(scene.stage, 'menu')
-    tap('Match Stats'); assert.equal(scene.stage, 'stats')
-    tap('Podium'); assert.equal(scene.stage, 'menu')
+    step(0.12); assert.ok(scene.statsAnim.v > 0 && scene.statsAnim.v < 1)
+    assert.ok(labels().includes('Minigame wins') && labels().includes('HERMES PARTY SUPERSTAR!'))
+    step(0.3); assert.equal(scene.statsAnim.v, 0); assert.ok(!labels().includes('Minigame wins'))
+    tap('Match Stats'); assert.equal(scene.stage, 'stats'); step(0.1)
+    const mid = scene.statsAnim.v
+    tap('Podium'); assert.equal(scene.stage, 'menu'); step(0.04)
+    assert.ok(scene.statsAnim.v > 0 && scene.statsAnim.v < mid, '전환 도중 클릭하면 현재 위치에서 되감는다')
     assert.deepEqual(app.hp.standings, snapshot); assert.ok(scene.done)
     assert.equal(app.hp.scene, 'results'); assert.deepEqual(app.actions, [])
     key('ArrowDown'); key('ArrowUp')
@@ -1272,7 +1354,6 @@ test('results: joint champions keep both places, replays and Title respond to di
     const scene = new ResultsScene(app, {board, events: []})
     scene.stage = 'menu'; scene.menuAnim = new Anim()
     scene.rows = ['a', 'b'].map(id => ({id, rank: 1, name: id, stars: 2, coins: 999}))
-    scene.revealed = 2
     scene.update(0.3); scene.draw(g)
     assert.deepEqual(app.cast, ['a', 'b'])
     app.input.pointer({x: 18, y: 98}); scene.update(0.02); app.input.endStep()

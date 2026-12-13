@@ -1,13 +1,16 @@
 // 최종 정산은 엔진이 끝냈다. 시상식은 보드 표시값만 별이 도착하는 순간에 갱신한다.
 import {rankStandings} from '../engine/engine.mjs'
-import {BOARD_ART} from '../engine/boards/olympus.mjs'
+import {Transition} from '../ui/transition.mjs'
 import {HOST} from '../ui/roster.mjs'
 import {C, SEAT, text, starIcon, coinIcon, rankMedal, card, pill, button, drawRays, drawSparkles,
-  gradient, halo, polygon, wings, rect} from '../ui/draw.mjs'
+  gradient, halo, polygon, wings, rect, ordinal} from '../ui/draw.mjs'
 import {Anim, pop} from '../ui/widgets.mjs'
-import {Co, clamp, lerp, easeInOut, easeOut, easeOutBounce} from '../ui/util.mjs'
+import {Co, clamp, lerp, easeInOut, easeOut, easeOutBack, easeOutBounce} from '../ui/util.mjs'
 
-const INTRO = 2.8, REVEAL = 0.7, FLIGHT = 1.25, LAND = 2.1, SWAP = 2.55, AWARD_TIME = 4.3
+const INTRO = 2.8, CATEGORY = 0.74, REVEAL = 1.8, FLIGHT = 2.02, LAND = 2.74, SWAP = 3.16, AWARD_TIME = 5.1
+const STAMP = 0.46, FALL = 0.68, MOVE = 0.56
+const BOX_Y = 201, AWARD_Y = 232
+const spacing = [0, 0, 196, 178, 150], sizes = [0, 1.26, 1.26, 1.12, 1]
 const CATEGORIES = {
   minigame: 'Most minigame coins won', coin: 'Most coins held at once', happening: 'Most ? Spaces landed on',
   running: 'Most steps walked', item: 'Most items used', unlucky: 'Most Red Spaces endured',
@@ -24,6 +27,14 @@ const METRICS = [
   ['? Spaces', 'happenings', 'happening'], ['Red Spaces', 'redSpaces', 'unlucky'],
 ]
 const center = {align: 'center', weight: 900, color: C.white}
+
+// 알파와 확대를 같은 기준점에 묶는다. 통계표는 전환 중에도 방향을 바꿀 수 있다.
+function layer(g, alpha, scale, draw) {
+  g.save(); g.globalAlpha *= alpha
+  g.translate(320, 180); g.scale(scale, scale); g.translate(-320, -180)
+  draw()
+  g.restore()
+}
 
 function beam(g, x, y, top, gold) {
   const paint = gold ? gradient(g, x, 0, x, y, '#FFB82738', '#FFE5848A', '#FFFAABDB')
@@ -53,7 +64,9 @@ export class ResultsScene {
     this.stage = 'pre'
     this.award = null
     this.rows = []
-    this.revealed = 0
+    this.cursor = null
+    this.statsAnim = new Anim(0.32)
+    this.statsAnim.open = false
     this.done = false
     this.choice = 0
   }
@@ -61,7 +74,7 @@ export class ResultsScene {
   enter() {
     this.app.hp.scene = 'results-intro'
     this.app.hp.stage = this.stage
-    this.app.audio.bgm(this.board.frenzy ? 'frenzy' : 'board', {fade: 0.7})
+    this.app.audio.bgm('intro_order', {fade: 0.7})
     this.app.audio.prefetch?.('results')
     // 동률은 턴 순서를 유지한다. 엔진의 최종 스냅샷에서 아직 안 날아온 별만 뺀다.
     const final = this.result.standings
@@ -77,6 +90,11 @@ export class ResultsScene {
     this.rows = this.app.hp.standings = rows.map(r => ({...r, name: this.board.nameOf(r.id)}))
   }
 
+  // Co는 큰 dt가 여러 대기 구간을 넘으면 남은 시간을 음수로 넘긴다.
+  // 기준점을 실제 큐의 시각에 두어 효과음, 애니메이션, 점수 반영이 늘 함께 움직인다.
+  get cueTime() { return this.t + this.co.wait }
+  get awardT() { return this.award ? this.t - this.awardStart : 0 }
+
   *flow() {
     const {app, result, awards} = this
     yield INTRO
@@ -84,10 +102,14 @@ export class ResultsScene {
       this.stage = app.hp.stage = 'bonus'
       this.award = award
       this.awardIndex = i
+      this.awardStart = this.cueTime
       this.before = this.rows
-      // 룰렛 파일 자체가 약 1.47초의 연속음이다. 한 번만 재생해 발표 직전에 끝낸다.
+      this.cursor = null
+      // 1.474초짜리 연속 룰렛 음원을 종목과 인물 두 구간에 걸쳐 한 번만 튼다.
       app.audio.sfx('roulette', {gain: 0.65, rate: 1.474 / REVEAL})
-      yield REVEAL
+      yield CATEGORY
+      const target = this.before.findIndex(r => award.players.includes(r.id))
+      yield* this.spin(this.before, target, REVEAL - CATEGORY, 10)
       app.audio.sfx('bonus')
       app.audio.jingle('star_get')
       yield LAND - REVEAL
@@ -99,29 +121,15 @@ export class ResultsScene {
       this.showStandings(rankStandings(this.players))
       yield AWARD_TIME - LAND
     }
-    app.wipe('stripe', {onCovered: () => {
-      this.award = null
-      this.showStandings(result.standings)
-      app.hp.winners = result.winners
-      app.hp.scene = 'results'
-      this.stage = app.hp.stage = 'podium'
-      app.audio.bgm('results')
-    }})
-    yield () => this.stage === 'podium'
-    yield 0.6
-    // 공동 순위는 한 박자에 함께 공개하고, 1위만 마지막 팡파르까지 남겨 둔다.
-    for (const rank of [4, 3, 2]) {
-      const group = this.rows.filter(row => row.rank === rank)
-      if (!group.length) continue
-      this.revealed += group.length
-      this.spotStart = this.t
-      this.spotRank = rank
-      app.audio.sfx('menu_ok')
-      yield 0.63
-    }
-    yield 0.55
-    this.revealed = this.rows.length
+    this.award = null
+    this.showStandings(result.standings)
+    yield* this.eliminate()
+    yield* this.flashToPodium()
+    app.hp.winners = result.winners
+    app.hp.scene = 'results'
+    this.stage = app.hp.stage = 'podium'
     this.crownStart = this.t
+    app.audio.bgm('results')
     app.audio.jingle('game_end')
     yield 2.4
     this.stage = app.hp.stage = 'menu'
@@ -130,13 +138,75 @@ export class ResultsScene {
     this.done = true
   }
 
+  // 목표에서 거꾸로 칸 수를 세면 난수 없이 반드시 정답에 멈춘다. 둘일 때는 자연스럽게 좌우 왕복.
+  *spin(rows, target, seconds, steps) {
+    const slow = [0.23, 0.16, 0.105]
+    const fast = (1 - slow[0] - slow[1] - slow[2]) / (steps - 3)
+    for (let left = steps; left > 0; left--) {
+      this.cursor = rows[(target + rows.length - left % rows.length) % rows.length].id
+      yield seconds * (slow[left - 1] ?? fast)
+    }
+    this.cursor = rows[target].id
+  }
+
+  *eliminate() {
+    const {app, rows} = this
+    this.stage = app.hp.stage = 'elimination'
+    this.eliminationStart = this.moveStart = this.cueTime
+    // 순위 순으로 두면 결과가 미리 드러나므로 좌석순으로 배치한다. 공동 1위는 모두 남긴다.
+    this.boxes = [...rows].sort((a, b) => this.board.v(a.id).seat - this.board.v(b.id).seat)
+    this.previous = this.boxes
+    this.cursor = null
+    yield 0.78
+    for (const row of [...rows].reverse()) {
+      if (row.rank === 1) break
+      const duel = this.boxes.length === 2
+      const duration = duel ? 2.08 : 1.52
+      app.audio.sfx('roulette', {rate: 1.474 / duration})
+      yield* this.spin(this.boxes, this.boxes.indexOf(row), duration, duel ? 21 : 13)
+      this.strikeTime = this.cueTime
+      app.audio.sfx('hit')
+      yield STAMP
+      app.audio.sfx('coin_lose')
+      yield FALL
+      this.previous = this.boxes
+      this.boxes = this.boxes.filter(box => box !== row)
+      this.moveStart = this.cueTime
+      this.strikeTime = this.cursor = null
+      if (this.boxes.some(box => box.rank > 1)) yield MOVE + 0.12
+    }
+    this.surgeStart = this.cueTime
+    app.audio.sfx('bonus')
+    yield 1.1
+  }
+
+  *flashToPodium() {
+    // 커스텀 셸이 flash를 거절하면 같은 전환을 직접 돌린다. 콜백을 누락해도 멈추지 않는다.
+    let covered = false, wipe
+    const onCovered = () => { covered = true }
+    try { wipe = this.app.wipe?.('flash', {onCovered}) }
+    catch { wipe = false }
+    if (!covered && (!this.app.wipe || wipe === false)) {
+      wipe = this.localFlash = new Transition('flash', {onCovered})
+    }
+    const deadline = this.t + (wipe?.dur ?? 0.45) + 0.1
+    yield () => covered || this.t >= deadline
+    if (!covered) {
+      this.localFlash = new Transition('flash', {onCovered})
+      yield () => covered
+    }
+  }
+
   update(dt) {
     this.t += dt
+    this.localFlash?.update(dt)
+    if (this.localFlash?.done) this.localFlash = null
     this.co?.update(dt)
     this.menuAnim?.update(dt)
     if ((this.stage === 'menu' || this.stage === 'stats') && !this.app.params.auto && this.menuAnim.v >= 1) {
       this.readMenu()
     }
+    this.statsAnim.update(dt)
   }
 
   readMenu() {
@@ -145,6 +215,7 @@ export class ResultsScene {
     if (this.stage === 'stats' && input.anyTake('back')) {
       audio.sfx('menu_back')
       this.stage = this.app.hp.stage = 'menu'
+      this.statsAnim.open = false
       this.choice = 0
       return
     }
@@ -159,7 +230,8 @@ export class ResultsScene {
     else if (!input.anyTake('a')) return
     audio.sfx('menu_ok')
     if (this.choice === 0) {
-      this.stage = this.app.hp.stage = this.stage === 'stats' ? 'menu' : 'stats'
+      this.statsAnim.open = !this.statsAnim.open
+      this.stage = this.app.hp.stage = this.statsAnim.open ? 'stats' : 'menu'
       return
     }
     this.stage = 'leaving'
@@ -168,50 +240,63 @@ export class ResultsScene {
   }
 
   draw(g) {
-    const intro = this.stage === 'pre' || this.stage === 'bonus'
-    const bg = this.app.assets.img(intro ? BOARD_ART.image : 'assets/bg/results.png')
+    const bg = this.app.assets.img('assets/bg/results.png')
     if (bg) g.drawImage(bg, 0, 0, 640, 360)
     else rect(g, 0, 0, 640, 360, C.navy)
-    if (intro) this.drawCount(g)
-    else if (this.stage === 'stats') this.drawStats(g)
-    else this.drawPodium(g)
-    if (this.menuAnim) this.drawMenu(g)
+    const {stage, t, awardT} = this
+    if (stage === 'pre' || stage === 'bonus' || stage === 'elimination') {
+      this.drawTheater(g)
+      if (stage === 'elimination') {
+        const k = easeOut((t - this.eliminationStart) / 0.45)
+        layer(g, k, 0.9 + k * 0.1, () => this.drawElimination(g))
+      } else {
+        const age = this.award ? awardT : t
+        const left = (this.award ? AWARD_TIME : INTRO) - age
+        const k = easeInOut(age / 0.32) * easeInOut(left / 0.32)
+        layer(g, k, 0.91 + k * 0.09, () => this.drawCount(g))
+      }
+    } else {
+      const stats = easeInOut(this.statsAnim.v)
+      const k = easeOut((t - (this.crownStart ?? 0)) / 0.46)
+      if (stats < 1) layer(g, k * (1 - stats), 0.9 + k * 0.1 - stats * 0.04, () => this.drawPodium(g))
+      if (stats > 0) layer(g, stats, 0.94 + stats * 0.06, () => this.drawStats(g))
+      if (this.menuAnim) this.drawMenu(g)
+    }
+    this.localFlash?.draw(g)
   }
 
-  get awardT() { return this.award ? this.t - INTRO - AWARD_TIME * this.awardIndex : 0 }
+  drawTheater(g) {
+    const t = this.t
+    rect(g, 0, 0, 640, 360, gradient(g, 0, 0, 0, 360, '#100D38ED', '#201848B0', '#0D0D24FC'))
+    // 양옆의 보랏빛 커튼과 금실 테두리. 접힌 면은 좌우 대칭으로 그린다.
+    for (const side of [-1, 1]) {
+      g.save(); g.translate(side < 0 ? 640 : 0, 0); g.scale(side, 1)
+      for (let i = 0; i < 4; i++) {
+        const w = 124 - i * 30, h = 155 - i * 19
+        const fold = [[0, 0], [w, 0], [w * 0.7, h * 0.48], [20, h], [33, 360], [0, 360]]
+        polygon(g, fold, gradient(g, 0, 0, w, 44, '#110E33', '#483376', '#1D144F'))
+        if (!i) { g.lineWidth = 2; g.strokeStyle = '#C29A61'; g.stroke?.() }
+      }
+      g.restore()
+    }
+    drawRays(g, 320, 194, 365, t, {alpha: 0.18, speed: 0.11})
+    drawSparkles(g, t, {h: 340}, {count: 62, size: 1.4})
+    for (const s of [-1, 1]) {
+      const x = 320 + s * (142 + 75 * Math.sin(t * 0.83))
+      g.save(); g.globalAlpha *= 0.36
+      beam(g, x, 307, 320 + s * 204, false)
+      g.restore()
+    }
+  }
 
   drawCount(g) {
     const {t, app, award, rows, awardT: age} = this
-    rect(g, 0, 0, 640, 360, gradient(g, 0, 0, 0, 360, '#19194C9C', '#1516439C', '#0D0D24F5'))
-    drawRays(g, 320, 115, 380, t, {alpha: 0.24, speed: 0.15})
-    drawSparkles(g, t, {x: 0, y: 0, w: 640, h: 250}, {count: 64, size: 1.4})
-    // 가로 이동 전에 두 줄로 갈라져서 추월 도중에도 이름과 점수가 서로 가리지 않는다.
-    const swap = (age - SWAP) / 0.86
-    const slide = easeInOut((swap - 0.1) / 0.8)
-    const arc = easeOut(swap / 0.2) * easeOut((1 - swap) / 0.2)
-    const cards = (award ? this.before : rows).map((row, i) => {
-      const j = rows.findIndex(r => r.id === row.id), won = award?.players.includes(row.id)
-      const lit = award && (age < REVEAL ? Math.floor(age * 10) % rows.length === i : won)
-      const x = slotX(lerp(i, j, slide), rows.length)
-      const y = 248 + (i > j ? -101 : i < j ? 22 : 0) * arc
-      if (lit) beam(g, x, y, lerp(x, 320, 0.32), age >= REVEAL)
-      return {row, x, y, i, j, lit, won}
-    })
+    const swap = (age - SWAP) / 0.9
+    const slide = easeInOut((swap - 0.2) / 0.6)
+    const moved = award && this.before.some((r, i) => rows[i].id !== r.id)
+    const arc = moved ? easeInOut(swap / 0.22) * easeInOut((1 - swap) / 0.22) : 0
     if (award) {
-      pop(g, easeOut(age / 0.22), 320, 64, () => {
-        wings(g, 320, 58, 151, 70)
-        card(g, 163, 20, 314, 83, {border: C.marble, r: 24, rivets: true})
-        pill(g, 251, 9, 138, 21, {top: C.white, bottom: C.lilac, border: C.white})
-        text(g, `BONUS STAR   ${this.awardIndex + 1} / ${this.awards.length}`, 320, 24, {...center, size: 12, color: C.navy, shadow: null})
-        text(g, award.title, 320, 57, {...center, size: 25, maxWidth: 274})
-        text(g, `${CATEGORIES[award.kind]} · ${award.value}`, 320, 78, {...center, size: 14, color: '#FFE994', maxWidth: 275})
-      })
-      g.save()
-      if (cards.some(c => c.i !== c.j)) g.globalAlpha *= 1 - arc
-      halo(g, 320, 112, 54, C.gold, 0.9)
-      starIcon(g, app.assets, 296, 88, 3)
-      drawSparkles(g, t, {x: 260, y: 78, w: 120, h: 65}, {count: 15, size: 1.6})
-      g.restore()
+      this.drawAward(g, age, arc)
     } else {
       wings(g, 320, 34, 149, 56)
       text(g, 'FINAL STANDINGS', 320, 46, {...center, size: 30, outline: C.deep})
@@ -219,37 +304,58 @@ export class ResultsScene {
       pill(g, 137, 65, 85, 85, {border: C.marble, top: C.peri2, pulse: true, t})
       app.sprites.draw(g, HOST, 0, 179, 141 + 2 * Math.sin(t * 3), 0.75, {outline: C.lilac, outlineW: 1})
       text(g, `${this.board.rounds} turns complete!`, 352, 102, {...center, size: 21})
-      text(g, this.awards.length ? `Time for ${this.awards.length} Bonus Stars!` : 'Bonus Stars are off. To the podium!',
+      text(g, this.awards.length ? `Time for ${this.awards.length} Bonus Stars!` : 'Bonus Stars are off. Who won?',
         352, 125, {...center, color: '#FFE994', size: 14, maxWidth: 252})
     }
-    for (const {row, x, y, i, j, lit, won} of cards) {
-      const up = rows[j].rank < row.rank
-      const lift = i === j ? 0 : arc
-      const color = SEAT[this.board.v(row.id).seat]
-      const hit = won && age >= LAND, pulse = hit ? 1 - easeOut((age - LAND) / 0.42) : 0
-      const jump = lit && age >= REVEAL ? 8 * (1 - lift) * Math.abs(Math.sin(6 * (age - REVEAL))) : 0
-      halo(g, x, y - 2, 55, lit ? C.gold : color, 0.95, 10)
-      const pose = lit && age >= REVEAL ? 3 : 0
-      const height = lerp(pose ? 70 : 63, 33, lift)
-      const scale = height / app.sprites.height(row.id, 1, pose)
-      app.sprites.draw(g, row.id, pose, x, y - 3 - jump, scale, {outline: color})
-      card(g, x - 68, y, 136, 78, {border: lit ? C.gold : color, reward: lit, r: 17, lineWidth: 2})
-      rankMedal(g, slide < 0.5 ? row.rank : rows[j].rank, x - 44, y, 34)
-      pill(g, x + 29, y - 9, 31, 18, {fill: color, border: C.white, gloss: false})
-      text(g, `P${this.board.v(row.id).seat + 1}`, x + 44, y + 4, {...center, size: 12, color: C.deep, shadow: null})
-      text(g, row.name, x, y + 28, {...center, size: 15, maxWidth: 120})
-      pill(g, x - 59, y + 38, 118, 30, {border: '#FFFFFF30', fill: C.deep, gloss: false})
-      score(g, app.assets, rows[j], x, y + 53, pulse)
-      if (hit && age < SWAP) {
-        text(g, '+1', x + 49, y - 49 - 32 * (age - LAND), {...center, color: C.gold, outline: C.deep, size: 22 + pulse * 5})
+    // 역전할 때만 상·하행 두 줄로 나눈 뒤 서로 지나간다. 비행 중에는 이전 순위와 잔액을 유지한다.
+    const before = award ? this.before : rows
+    before.forEach((row, i) => {
+      const j = rows.findIndex(r => r.id === row.id), won = award?.players.includes(row.id)
+      const x = slotX(lerp(i, j, slide), rows.length)
+      const y = lerp(AWARD_Y, i > j ? 156 : 276, arc)
+      const lit = award && (age < REVEAL ? row.id === this.cursor : won)
+      const pulse = won && age >= LAND ? 1 - easeOut((age - LAND) / 0.42) : 0
+      if (lit && age >= REVEAL) beam(g, x, y + 65, lerp(x, 320, 0.32), true)
+      this.drawBox(g, rows[j], x, y, {lit, pulse, scale: 1 - arc * 0.2,
+        rank: slide < 0.5 ? row.rank : rows[j].rank, full: !award})
+      if (won && age >= LAND && age < SWAP) {
+        text(g, '+1', x + 44, y - 26 - 27 * (age - LAND), {...center, color: '#FFEB76', outline: C.deep,
+          size: 23 + pulse * 6, alpha: easeOut((SWAP - age) / 0.16)})
       }
-      if (up && swap >= 1) {
-        pill(g, x - 52, y - 110, 104, 22, {top: '#FFFBD0', bottom: C.gold, border: C.deep})
-        text(g, rows[j].rank === 1 ? 'NEW 1ST!' : 'RANK UP! ↑', x, y - 94, {...center, color: C.deep, shadow: null, size: 14})
+      if (rows[j].rank < row.rank && swap >= 1) {
+        const k = easeOut((swap - 1) / 0.26), top = y + 75 + 14 * (1 - k)
+        g.save(); g.globalAlpha *= k
+        pill(g, x - 52, top, 104, 23, {top: '#FFFBD0', bottom: C.gold, border: C.deep})
+        text(g, rows[j].rank === 1 ? 'NEW 1ST!' : 'RANK UP! ↑', x, top + 16, {...center, color: C.deep, shadow: null, size: 14})
+        g.restore()
+      }
+    })
+    if (age >= FLIGHT && age < LAND) {
+      for (const id of award.players) {
+        const i = before.findIndex(r => r.id === id)
+        this.drawFlight(g, slotX(i, rows.length) - 40, (age - FLIGHT) / (LAND - FLIGHT))
       }
     }
-    if (age >= FLIGHT && age < LAND) {
-      for (const c of cards) if (c.won) this.drawFlight(g, slotX(c.i, rows.length) - 40, (age - FLIGHT) / (LAND - FLIGHT))
+  }
+
+  drawAward(g, age, arc) {
+    const {award, awards, awardIndex, t} = this
+    const ticks = Math.max(0, (CATEGORY - age) / 0.1)
+    const title = awards[(awardIndex + Math.ceil(ticks)) % awards.length].title
+    pop(g, clamp(age / 0.34, 0, 1), 320, 64, () => {
+      g.translate(0, -6 * arc)
+      wings(g, 320, 58, 151, 70)
+      card(g, 163, 20, 314, 81, {border: C.marble, r: 24, rivets: true})
+      pill(g, 251, 9, 138, 21, {top: C.white, bottom: C.lilac, border: C.white})
+      text(g, `BONUS STAR   ${awardIndex + 1} / ${awards.length}`, 320, 24, {...center, size: 12, color: C.navy, shadow: null})
+      text(g, title, 320, 57 - 7 * (ticks % 1), {...center, size: 25, maxWidth: 274})
+      text(g, `${CATEGORIES[award.kind]} · ${award.value}`, 320, 78,
+        {...center, size: 14, color: '#FFE994', maxWidth: 275, alpha: easeOut((age - CATEGORY) / 0.25)})
+    })
+    if (age < FLIGHT) {
+      halo(g, 320, 117, 54, C.gold, 0.9)
+      starIcon(g, this.app.assets, 296, 93, 3)
+      drawSparkles(g, t, {x: 260, y: 82, w: 120, h: 65}, {count: 15, size: 1.6})
     }
   }
 
@@ -257,7 +363,7 @@ export class ResultsScene {
     for (let i = 12; i >= 0; i--) {
       const u = Math.max(0, progress - i * 0.022)
       const x = lerp(320, target, u) + Math.sin(u * Math.PI) * (target < 320 ? -52 : 52)
-      const y = lerp(112, 301, u) - 44 * Math.sin(u * Math.PI)
+      const y = lerp(117, AWARD_Y + 44, u) - 44 * Math.sin(u * Math.PI)
       if (i) {
         const r = 7 - i / 2
         polygon(g, [[x, y - r], [x + r, y], [x, y + r], [x - r, y]], i % 2 ? '#FFF6A8' : C.gold)
@@ -270,26 +376,123 @@ export class ResultsScene {
     }
   }
 
+  // 한 박스가 무대 아래로 완전히 사라질 때까지 다른 박스의 출발 좌표를 고정한다.
+  boxPose(i) {
+    const {boxes, previous, t, moveStart, surgeStart} = this
+    const row = boxes[i], n = boxes.length, old = previous.length
+    const openingDuel = n === 2 && old === 2 && surgeStart == null
+    const start = 320 + (previous.indexOf(row) - (old - 1) / 2) * (openingDuel ? 300 : spacing[old])
+    const end = 320 + (i - (n - 1) / 2) * spacing[n]
+    const k = easeInOut((t - moveStart) / MOVE)
+    const surge = surgeStart == null ? 0 : easeOutBack((t - surgeStart) / 0.66)
+    const scale = lerp(openingDuel ? 1 : sizes[old], sizes[n], k) + surge * [0, 0.4, 0.09, 0.07, 0.025][n]
+    const hit = row.id === this.cursor && this.strikeTime != null ? t - this.strikeTime : -1
+    const shake = hit < 0 ? 0 : 7 * (1 - easeOut(hit / STAMP))
+    const fall = clamp((hit - STAMP) / FALL, 0, 1)
+    const side = end < 320 ? -1 : 1
+    const x = lerp(start, end, k) + shake * Math.sin(hit * 91) + side * 48 * fall
+    const y = BOX_Y + shake * Math.cos(hit * 78) + 410 * fall * fall - 74 * fall
+    return {x, y, scale, hit, angle: side * fall * 2.45}
+  }
+
+  drawElimination(g) {
+    const {t, boxes, surgeStart} = this
+    const age = surgeStart == null ? 0 : t - surgeStart
+    const glow = easeOut(age / 0.5)
+    const duel = boxes.length === 2 && boxes.some(r => r.rank !== 1)
+    const light = easeInOut((t - this.moveStart) / MOVE)
+    const poses = boxes.map((row, i) => ({row, ...this.boxPose(i)}))
+    if (glow) {
+      halo(g, 320, BOX_Y, 300, '#FFD460', glow)
+      drawRays(g, 320, BOX_Y, 410, t, {color: '#FFF0A1', speed: 0.55, alpha: glow * 0.95, count: 24})
+      g.save(); g.globalAlpha *= glow
+      for (let j = 0; j < 38; j++) {
+        const a = j * 2.4, d = (130 + j % 9 * 30) * easeOut(age / 1.36)
+        const x = 320 + Math.cos(a) * d, y = BOX_Y + Math.sin(a) * d + 32 * age * age
+        const r = 2 + j % 4
+        polygon(g, [[x, y - r * 2], [x + r, y], [x, y + r * 2], [x - r, y]], j % 2 ? C.gold : C.white)
+      }
+      g.restore()
+    }
+    for (const {row, x, y, scale, hit} of poses) {
+      const lit = row.id === this.cursor
+      if (duel || lit || glow) {
+        g.save(); g.globalAlpha *= hit >= 0 ? 1 - easeOut(hit / STAMP) : lit ? 1 : duel ? light : glow
+        beam(g, x, y + 78 * scale, duel ? (x < 320 ? 96 : 544) : lerp(x, 320, 0.48), lit || glow > 0)
+        g.restore()
+      }
+    }
+    g.save(); g.globalAlpha *= 1 - glow
+    wings(g, 320, 52, 193, 78, C.gold)
+    text(g, 'WHO IS THE SUPERSTAR?', 320, 61, {...center, size: 30, maxWidth: 377, outline: C.deep, color: '#FFEB9B'})
+    if (duel) {
+      g.globalAlpha *= light
+      pill(g, 237, 76, 166, 24, {border: C.gold, top: C.indigo})
+      text(g, 'FINAL SHOWDOWN', 320, 93, {...center, size: 14})
+    }
+    g.restore()
+    for (const {row, x, y, scale, angle, hit} of poses) {
+      this.drawBox(g, row, x, y, {scale, angle, hit, lit: row.id === this.cursor || surgeStart != null})
+    }
+  }
+
+  drawBox(g, row, x, y, {lit, scale = 1, angle = 0, hit = -1, rank, full, pulse = 0}) {
+    const {app, t} = this
+    const seat = this.board.v(row.id).seat, color = SEAT[seat]
+    const rim = hit >= 0 ? C.red : lit ? C.gold : color
+    const r = 65
+    g.save()
+    g.translate(x, y); g.rotate?.(angle); g.scale(scale, scale); g.translate(-x, -y)
+    halo(g, x, y, lit ? 121 : 101, rim, lit ? 1 : 0.7)
+    if (lit && hit < 0) {
+      const pad = r + 6 + Math.sin(t * 12)
+      card(g, x - pad, y - pad, pad * 2, pad * 2, {r: 17, border: '#FFED89', lineWidth: 3, reward: true, fill: '#A46317'})
+      for (const dx of [-1, 1]) for (const dy of [-1, 1]) {
+        const a = x + dx * (pad - 6), b = y + dy * (pad - 6)
+        polygon(g, [[a, b - 7], [a + 5, b], [a, b + 7], [a - 5, b]], C.white)
+      }
+    }
+    card(g, x - r, y - r, r * 2, r * 2, {border: rim, lineWidth: 3, r: 13,
+      top: lit ? '#915B22' : '#39347C', bottom: C.deep, shadow: !lit})
+    halo(g, x, y - 27, 58, rim, 0.62, 42)
+    if (full || !app.sprites.head) {
+      app.sprites.draw(g, row.id, 0, x, y + 6, 64 / app.sprites.height(row.id, 1), {outline: color})
+    } else {
+      app.sprites.head(g, row.id, x - 32, y - 59, 64)
+    }
+    if (rank) rankMedal(g, rank, x - 45, y - 54, 32)
+    pill(g, x + 30, y - 62, 30, 17, {fill: color, border: C.white, gloss: false})
+    text(g, `P${seat + 1}`, x + 45, y - 49, {...center, size: 12, color: C.deep, shadow: null})
+    text(g, row.name, x, y + 23, {...center, size: 15, maxWidth: 119})
+    pill(g, x - 59, y + 29, 118, 30, {border: '#FFFFFF30', fill: C.deep, gloss: false})
+    score(g, app.assets, row, x, y + 44, pulse)
+    if (hit >= 0) {
+      card(g, x - r, y - r, r * 2, r * 2, {fill: '#100B22B0', border: C.red, shadow: false})
+      const slam = 1 + 0.5 * (1 - easeOut(hit / 0.16))
+      g.translate(x, y); g.rotate?.(-0.2); g.scale(slam, slam)
+      card(g, -56, -25, 112, 50, {top: '#F14355', bottom: '#991448', border: C.white, r: 6, lineWidth: 3})
+      text(g, ordinal(row.rank).toUpperCase(), 0, 12, {...center, size: 34, outline: '#691137'})
+    }
+    g.restore()
+  }
+
   drawPodium(g) {
     const {t, rows, app} = this
     const winners = rows.filter(r => r.rank === 1).length
     const joint = winners > 1
     const age = t - (this.crownStart ?? 0)
-    const crowned = this.revealed === rows.length
-    rect(g, 0, 0, 640, 280, gradient(g, 0, 0, 0, 260, '#090933F5', '#171443C9', 'transparent'))
+    rect(g, 0, 0, 640, 280, gradient(g, 0, 0, 0, 260, '#130D43DC', '#50336A61', 'transparent'))
     rect(g, 0, 215, 640, 145, gradient(g, 0, 215, 0, 360, 'transparent', '#17174070', C.deep))
     drawSparkles(g, t, {x: 0, y: 0, w: 640, h: 180}, {count: 75})
-    if (crowned) {
-      drawRays(g, 320, 184, 280, t, {color: C.gold, speed: 0.2, alpha: 0.38})
-      this.drawFireworks(g, age)
-      this.drawConfetti(g, age)
-    }
+    halo(g, 320, 177, 218, '#FFF0AD', 0.75)
+    drawRays(g, 320, 184, 325, t, {color: C.gold, speed: 0.2, alpha: 0.52})
+    this.drawFireworks(g, age)
+    this.drawConfetti(g, age)
     if (joint) {
       const w = winners * 116
       card(g, 320 - w / 2, 212, w, 57, {border: C.gold, r: 7, top: C.marble, bottom: '#A88169'})
     }
     rows.forEach((row, i) => {
-      if (i < rows.length - this.revealed) return
       const win = row.rank === 1, color = SEAT[this.board.v(row.id).seat]
       // 공동 우승자는 같은 높이의 중앙 연단에 서고, 나머지는 양옆으로 배치한다.
       let {x, y} = PODIUM[i]
@@ -300,9 +503,8 @@ export class ResultsScene {
         x = i === 2 ? 146 : 494
         y = 249
       }
-      const elapsed = win ? age : row.rank === this.spotRank ? t - this.spotStart : 1
-      const k = easeOut(elapsed / 0.28)
-      g.save(); g.globalAlpha *= 0.2 + 0.8 * k
+      const k = easeOut(age / 0.5)
+      g.save()
       beam(g, x, y, win ? x : x - 65 + 24 * Math.sin(t * 0.6 + i), win)
       halo(g, x, y, 47, C.deep, 0.97, 9)
       const jump = Math.abs(Math.sin(t * (win ? 4 : 3) + i)) * (win ? 7 : 3) + 27 * (1 - k)
@@ -321,7 +523,6 @@ export class ResultsScene {
       text(g, String(row.coins), x + 28, py + 35, {size: 12, color: C.white, maxWidth: 20})
       g.restore()
     })
-    if (!crowned) return
     pop(g, easeOut((age - 0.68) / 0.34), 320, 39, () => {
       wings(g, 320, 38, 183, 83, C.gold)
       card(g, 134, 13, 372, 48, {border: C.gold, reward: true, lineWidth: 2, r: 22, rivets: true})
@@ -416,7 +617,7 @@ export class ResultsScene {
   }
 
   drawMenu(g) {
-    const k = this.menuAnim.k, stats = this.stage === 'stats'
+    const k = this.menuAnim.k, stats = this.statsAnim.open
     const y = MENU_Y + 9 * (1 - k)
     g.save(); g.globalAlpha *= k
     MENU.forEach(({label, x}, i) => {
