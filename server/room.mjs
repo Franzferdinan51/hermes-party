@@ -1,4 +1,5 @@
 import {randomInt} from 'node:crypto'
+import {BONUS_MODES, DEFAULT_RULES, ROUND_OPTIONS, START_COIN_OPTIONS} from '../src/engine/engine.mjs'
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const PICK = ['pick_cursor', 'pick_lock', 'enter_board']
@@ -74,6 +75,7 @@ class Room {
     this.hostSeat = 0
     this.phase = 'lobby'
     this.seed = null
+    this.rules = {...DEFAULT_RULES}
     this.seats = [0, 1, 2, 3].map(i => emptySeat(i))
     this.members = new Map()
   }
@@ -91,8 +93,8 @@ class Room {
 
   // 개인별 좌석 번호를 포함한 스냅샷이 전환 이벤트보다 먼저 도착한다.
   state(type, data = {}) {
-    const {code, hostSeat, phase, seed, seats} = this
-    const room = {code, hostSeat, phase, seed, seats}
+    const {code, hostSeat, phase, seed, seats, rules} = this
+    const room = {code, hostSeat, phase, seed, seats, rules}
     for (const [seat, peer] of this.members) {
       peer.send(JSON.stringify({type: 'room_state', seat, room}))
     }
@@ -181,6 +183,15 @@ class Room {
         if (host) return error(peer, 'HOST_READY')
         self.ready = !self.ready
         break
+      case 'set_rules': {
+        if (!host) return error(peer, 'HOST_ONLY')
+        const {rules} = msg
+        if (!rules || typeof rules !== 'object' || Array.isArray(rules) || Object.keys(rules).length !== 3 ||
+            !ROUND_OPTIONS.includes(rules.rounds) || !BONUS_MODES.includes(rules.bonusStars) ||
+            !START_COIN_OPTIONS.includes(rules.startCoins)) return error(peer, 'INVALID_RULES')
+        this.rules = rules
+        break
+      }
       case 'set_seat_mode': {
         if (!host) return error(peer, 'HOST_ONLY')
         if (!Number.isInteger(msg.seat) || !this.seats[msg.seat]) return error(peer, 'INVALID_SEAT')

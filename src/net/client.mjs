@@ -89,6 +89,7 @@ export class NetClient {
   setNickname(nickname) { return this.send('set_nickname', {nickname}) }
   toggleReady() { return this.send('toggle_ready') }
   setSeatMode(seat, mode) { return this.send('set_seat_mode', {seat, mode}) }
+  setRules(rules) { return this.send('set_rules', {rules}) }
   startMatch() { return this.send('start_match') }
   clientLoaded() { return this.send('client_loaded') }
 

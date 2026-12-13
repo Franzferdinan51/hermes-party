@@ -1,6 +1,7 @@
 import {C, FONT, SEAT, button, card, drawRays, drawSparkles, gradient, halo, pill, polygon, text, wings} from '../ui/draw.mjs'
 import {PC_KEY_HELP} from '../ui/input.mjs'
 import {rngFrom} from '../ui/util.mjs'
+import {RULE_PILLS, cycleRule, drawPartyRules} from './select.mjs'
 
 const HOLD = 1.5
 const MODES = ['open', 'cpu', 'off']
@@ -26,10 +27,18 @@ export class LobbyScene {
     this.app.hp.stage = 'lobby'
     this.app.audio.bgm('select')
     this.off = [
-      this.net.on('room_state', ({room}) => { this.room = room }),
+      this.net.on('room_state', ({room}) => {
+        this.room = room
+        if (this.pendingRules && RULE_PILLS.every(({key}) => room.rules[key] === this.pendingRules[key])) {
+          this.pendingRules = null
+        }
+      }),
       this.net.on('match_loading', () => this.load()),
       this.net.on('enter_pick', () => { this.pick = true; this.advance() }),
-      this.net.on('error', ({code}) => { this.starting = false; this.note(code.replaceAll('_', ' ')) }),
+      this.net.on('error', ({code}) => {
+        if (code === 'INVALID_RULES') this.pendingRules = null
+        this.starting = false; this.note(code.replaceAll('_', ' '))
+      }),
     ]
     // 방 승계 직후나 화면 전환 도중 수신한 상태도 놓치지 않는다.
     this.room = this.net.room ?? this.room
@@ -144,8 +153,9 @@ export class LobbyScene {
   controls() {
     const controls = new Map([['exit', exit], ['edit', edit], ['action', action], ['copy', copy]])
     for (const s of this.room.seats) {
-      if (this.net.isHost && !s.connected) controls.set(s.seat, [center(s.seat) - 68, 111, 136, 130])
+      if (this.net.isHost && !s.connected) controls.set(s.seat, [center(s.seat) - 68, 111, 136, 120])
     }
+    if (this.net.isHost) for (const {key, bounds} of RULE_PILLS) controls.set(key, bounds)
     return controls
   }
 
@@ -158,6 +168,14 @@ export class LobbyScene {
     this.app.audio.sfx('menu_ok')
     if (key === 'copy') return void this.copy()
     if (key === 'edit') return this.editName()
+    if (RULE_PILLS.some(p => p.key === key)) {
+      if (!net.isHost) return
+      // 에코 전 연속 입력은 마지막 요청에 누적하되, 화면은 서버 스냅샷만 표시한다.
+      const rules = cycleRule(this.pendingRules ?? this.room.rules, key)
+      if (net.setRules(rules)) this.pendingRules = rules
+      this.focus = key
+      return
+    }
     if (key === 'action') {
       if (net.isHost) { this.starting = true; net.startMatch() }
       else net.toggleReady()
@@ -177,17 +195,20 @@ export class LobbyScene {
     if (this.field || this.starting || this.room.phase !== 'lobby') return
     const input = this.app.input, controls = this.controls(), keys = [...controls.keys()]
     if (!controls.has(this.focus)) this.focus = 'action'
-    const [tap] = input.takeTaps()
-    if (tap) {
+    const taps = input.takeTaps()
+    for (const tap of taps) {
       if (contains(tap, [center(this.net.seat) - 66, 140, 132, 44])) return this.activate('edit')
       const hit = keys.find(k => contains(tap, controls.get(k)))
       if (hit !== undefined) this.activate(hit)
-      return
+      if (!RULE_PILLS.some(p => p.key === hit)) return
     }
+    if (taps.length) return
     if (input.anyPressed('back')) return this.activate('exit')
     const dir = input.anyPressed('left') || input.anyPressed('up') ? -1 : input.anyPressed('right') || input.anyPressed('down') ? 1 : 0
     if (dir) {
-      this.focus = keys[(keys.indexOf(this.focus) + dir + keys.length) % keys.length]
+      if (this.net.isHost && this.focus === 'action' && input.anyPressed('up')) this.focus = RULE_PILLS[0].key
+      else if (RULE_PILLS.some(p => p.key === this.focus) && input.anyPressed('down')) this.focus = 'action'
+      else this.focus = keys[(keys.indexOf(this.focus) + dir + keys.length) % keys.length]
       this.app.audio.sfx('menu_move')
     }
     if (input.anyPressed('a')) this.activate(this.focus)
@@ -212,18 +233,19 @@ export class LobbyScene {
     const ready = this.room.seats[net.seat]?.ready
     const hint = net.isHost ? this.canStart ? 'Open seats become CPUs at launch.' : 'Waiting for all guests to get ready.'
       : ready ? 'Ready! Waiting for the host.' : 'Choose Ready when you’re set.'
-    text(g, t < this.until ? this.message : hint, 320, 271, {size: 13, color: C.white, align: 'center', outline: C.deep, maxWidth: 590})
+    drawPartyRules(g, this.room.rules, this.focus, t, net.isHost)
+    text(g, t < this.until ? this.message : hint, 26, 349, {size: 12, color: C.white, outline: C.deep, maxWidth: 430})
     button(g, ...exit, 'Leave', {t, active: this.focus === 'exit'})
     button(g, ...edit, 'Edit Name', {t, active: this.focus === 'edit'})
     button(g, ...action, net.isHost ? 'START GAME' : ready ? 'UNREADY' : 'READY',
       {t, size: 16, color: C.green, active: this.focus === 'action', disabled: net.isHost && !this.canStart})
-    text(g, this.field ? 'Enter / Esc · Done' : PC_KEY_HELP, 320, 349, {size: 11, color: C.marble, align: 'center', outline: C.deep})
+    text(g, this.field ? 'Enter / Esc · Done' : PC_KEY_HELP, 614, 349, {size: 11, color: C.marble, align: 'right', outline: C.deep})
   }
 
   drawSeat(g, s) {
     const x = center(s.seat), me = this.net.seat === s.seat, host = this.room.hostSeat === s.seat
     const tint = s.mode === 'off' ? C.dim : SEAT[s.seat]
-    card(g, x - 68, 111, 136, 130, {border: me ? C.marble : tint, r: 18, glow: me ? 0.8 : 0, lineWidth: 2})
+    card(g, x - 68, 111, 136, 120, {border: me ? C.marble : tint, r: 18, glow: me ? 0.8 : 0, lineWidth: 2})
     halo(g, x, 134, 65, tint, 0.4, 44)
     text(g, `P${s.seat + 1}${me ? '  ·  YOU' : ''}`, x, 138, {size: 13, align: 'center', color: C.white})
     if (host) {

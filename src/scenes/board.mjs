@@ -1,6 +1,6 @@
 // Board play: order roll, turns (items, dice, walking, branches, star, spaces, duels), camera, HUD,
 // minigame roulette hand-off, frenzy. Everything is driven by engine events played back one by one.
-import {BoardGame, effectiveType} from '../engine/engine.mjs'
+import {BoardGame, DEFAULT_RULES, effectiveType} from '../engine/engine.mjs'
 import {OLYMPUS, BOARD_ART, GEOMETRY} from '../engine/boards/olympus.mjs'
 import {chooseAction} from '../engine/cpu.mjs'
 import {pickMinigame, KIND_LABEL, MinigameBag} from '../minigames/registry.mjs'
@@ -326,8 +326,9 @@ export class BoardScene {
   name = 'board'
 
   /** players: [{id (login), name, seat, cpu}] in seat order. */
-  constructor(app, players) {
+  constructor(app, players, rules = app.net?.room?.rules ?? app.rules ?? DEFAULT_RULES) {
     this.app = app
+    this.rules = rules
     this.spaces = new Map(OLYMPUS.spaces.map(s => [s.id, s]))
     this.traps = new Map() // 엔진은 이동을 미리 계산하므로, 화면에서는 발동 연출까지 소유자를 유지한다.
     this.eventSpaces = [...this.spaces.values()].filter(s => s.type === 'event')
@@ -338,7 +339,7 @@ export class BoardScene {
     this.net = app.net?.inRoom ? app.net : null
     app.input.setHumanSeats?.(this.net ? [] : this.humanSeats())
     this.view = new Map(players.map(p => [p.id, {
-      ...p, ...this.layoutSpace(start.id, p.seat), space: start.id, coins: 10, stars: 0, items: [],
+      ...p, ...this.layoutSpace(start.id, p.seat), space: start.id, coins: rules.startCoins, stars: 0, items: [],
       walk: 0, flip: false, alpha: 1, hop: 0, jumpT: 0, dice: null, counter: null,
     }]))
     this.input = this.net ? roomInput(app.input) : app.input
@@ -365,7 +366,7 @@ export class BoardScene {
     this.lastSpeech = -9
     this.game = null
     this.round = 1
-    this.rounds = 10
+    this.rounds = rules.rounds
     this.frenzy = false
     this.active = null
     this.branch = null
@@ -529,7 +530,7 @@ export class BoardScene {
       this.floats.push(new Float(`+${coins}`, v.x, v.y - 86, {icon: 'coin', color: C.gold}))
     }
     this.updateStandings()
-    yield* this.banner('10 Coins Each!', {color: C.gold, y: 100, hold: 1})
+    yield* this.banner(`${this.rules.startCoins} Coins Each!`, {color: C.gold, y: 100, hold: 1})
     yield* this.say('Bring me 20 coins and I will trade you a Star. Here is where it waits right now!', {seats: this.humanSeats()})
     const star = this.spaces.get(this.starSpace)
     this.app.audio.bgm('star_show')
@@ -592,7 +593,8 @@ export class BoardScene {
     yield 1.2
     this.orderRanks = null
     this.order = rows.map(row => row.id)
-    this.game = new BoardGame(OLYMPUS, {seed: this.app.params.seed, players: this.order})
+    const {rounds, bonusStars, startCoins} = this.rules
+    this.game = new BoardGame(OLYMPUS, {seed: this.app.params.seed, players: this.order, rounds, bonusStars, startCoins})
     const st = this.game.state
     this.rounds = st.rounds
     this.round = st.round

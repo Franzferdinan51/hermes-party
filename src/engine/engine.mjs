@@ -2,7 +2,11 @@
 
 import {EVENT_GAMES} from './boards/olympus.mjs'
 
-export const STARTING_COINS = 10
+export const ROUND_OPTIONS = Object.freeze([10, 15, 20])
+export const BONUS_MODES = Object.freeze(['classic', 'party', 'off'])
+export const START_COIN_OPTIONS = Object.freeze([10, 20, 30])
+export const DEFAULT_RULES = Object.freeze({rounds: 10, bonusStars: 'classic', startCoins: 10})
+export const STARTING_COINS = DEFAULT_RULES.startCoins
 export const STAR_PRICE = 20
 export const COIN_CAP = 999
 export const ITEM_CAP = 3
@@ -97,11 +101,16 @@ const BONUS_STARS = [
   {kind: 'minigame', title: 'Minigame Star', stat: 'minigameCoins'},
   {kind: 'coin', title: 'Coin Star', stat: 'maxCoins'},
   {kind: 'happening', title: 'Happening Star', stat: 'happenings'},
+  {kind: 'running', title: 'Running Star', stat: 'steps'},
+  {kind: 'item', title: 'Item Star', stat: 'itemsUsed'},
+  {kind: 'unlucky', title: 'Unlucky Star', stat: 'redSpaces'},
 ]
 
 /** MPDS bonus stars from player stats; every tied leader receives the star. */
-export function bonusStars(players) {
-  return BONUS_STARS.map(({kind, title, stat}) => {
+export function bonusStars(players, mode = DEFAULT_RULES.bonusStars) {
+  if (mode === 'off') return []
+  const awards = mode === 'party' ? BONUS_STARS : BONUS_STARS.slice(0, 3)
+  return awards.map(({kind, title, stat}) => {
     const value = Math.max(...players.map(player => player.stats[stat]))
     return {kind, title, value, players: players.filter(p => p.stats[stat] === value).map(p => p.id)}
   })
@@ -217,6 +226,7 @@ export class BoardGame {
   #starSpots
   #players
   #rounds
+  #bonusMode
   #frenzyRound
   #frenzy = false
   #seed
@@ -238,10 +248,12 @@ export class BoardGame {
   #bonusStars = []
   #trace = []
 
-  constructor(board, {seed = 1, rounds = 10, players = DEFAULT_PLAYERS, start, starts = {}, star, coins = {},
-    items = {}} = {}) {
+  constructor(board, {seed = 1, rounds = DEFAULT_RULES.rounds, bonusStars = DEFAULT_RULES.bonusStars,
+    startCoins = STARTING_COINS, players = DEFAULT_PLAYERS, start, starts = {}, star, coins = {}, items = {}} = {}) {
     requireRule(Number.isSafeInteger(seed), 'The seed must be an integer')
     requireRule(Number.isSafeInteger(rounds) && rounds > 0, 'Round count must be a positive integer')
+    requireRule(BONUS_MODES.includes(bonusStars), 'Invalid bonusStars mode')
+    requireRule(START_COIN_OPTIONS.includes(startCoins), 'Invalid startCoins amount')
     requireRule(Array.isArray(players) && players.length > 0 && players.length <= 4 && players.every(isId) &&
       new Set(players).size === players.length, 'Players need 1-4 distinct IDs')
     const source = structuredClone(board)
@@ -262,12 +274,14 @@ export class BoardGame {
     const startingItems = this.#perPlayer(items, players, 'Items', list => Array.isArray(list) &&
       list.length <= ITEM_CAP && list.every(item => ITEMS.includes(item)))
     this.#players = players.map(id => {
-      const balance = Math.min(COIN_CAP, startingCoins.get(id) ?? STARTING_COINS)
+      const balance = Math.min(COIN_CAP, startingCoins.get(id) ?? startCoins)
       return {id, space: startingSpaces.get(id) ?? startingSpace, coins: balance, stars: 0,
         items: [...(startingItems.get(id) ?? [])],
-        lastSpace: null, stats: {minigameCoins: 0, maxCoins: balance, happenings: 0}}
+        lastSpace: null, stats: {minigameCoins: 0, maxCoins: balance, happenings: 0, steps: 0, itemsUsed: 0,
+          redSpaces: 0, starsBought: 0, minigamesWon: 0, duelsWon: 0, trapsTriggered: 0}}
     })
     this.#rounds = rounds
+    this.#bonusMode = bonusStars
     // Final 5 Frenzy starts with the 5th-to-last round; games shorter than 6 rounds have none.
     this.#frenzyRound = rounds - 4 >= 2 ? rounds - 4 : null
     if (star === undefined) {
@@ -461,6 +475,7 @@ export class BoardGame {
   #useItem(item, events) {
     const player = this.#player
     player.items.splice(player.items.indexOf(item), 1)
+    player.stats.itemsUsed += 1
     this.#usedItem = true
     events.push({type: 'item', player: player.id, item, action: 'use'})
     if (item === 'golden-pipe') {
@@ -606,6 +621,7 @@ export class BoardGame {
       return
     }
     const winner = this.#players.find(p => p.id === winnerId)
+    winner.stats.duelsWon += 1
     const loser = this.#players.find(p => p.id === (winnerId === player ? rival : player))
     const amount = Math.min(stake, loser.coins)
     events.push({type: 'duel-result', winner: winner.id, loser: loser.id, amount})
@@ -634,7 +650,10 @@ export class BoardGame {
     if (edge.cost) this.#changeCoins(player, -edge.cost, 'branch', events)
     player.space = edge.to
     const shop = this.#spaces.get(edge.to).shop
-    if (!shop) this.#remaining -= 1
+    if (!shop) {
+      this.#remaining -= 1
+      player.stats.steps += 1
+    }
     events.push({type: 'move', player: player.id, from, to: edge.to, remaining: this.#remaining})
     if (shop && player.coins >= SHOP_MIN && player.items.length < ITEM_CAP) {
       const pool = [...ITEMS]
@@ -657,6 +676,7 @@ export class BoardGame {
     const space = this.#star
     this.#changeCoins(this.#player, -STAR_PRICE, 'star', events)
     this.#player.stars += 1
+    this.#player.stats.starsBought += 1
     const candidates = this.#starSpots.filter(spot => spot !== space)
     if (candidates.length) this.#setStar(candidates[this.#randomInt(candidates.length)])
     events.push({type: 'star', player: this.#player.id, space, stars: this.#player.stars, next: this.#star})
@@ -672,6 +692,7 @@ export class BoardGame {
     const owner = this.#traps.get(space.id)
     if (owner && owner !== player.id) {
       this.#traps.delete(space.id)
+      player.stats.trapsTriggered += 1
       const recipient = this.#players.find(p => p.id === owner)
       const amount = Math.min(5, player.coins, COIN_CAP - recipient.coins)
       events.push({type: 'trap-trigger', player: player.id, owner, space: space.id, amount})
@@ -684,6 +705,7 @@ export class BoardGame {
         this.#changeCoins(player, 3 * multiplier, 'blue', events)
         break
       case 'red':
+        player.stats.redSpaces += 1
         this.#changeCoins(player, -3 * multiplier, 'red', events)
         break
       case 'item':
@@ -807,6 +829,7 @@ export class BoardGame {
     const {kind} = this.#pending
     this.#pending = null
     const rewards = {}
+    for (const player of this.#players) if (winners.includes(player.id)) player.stats.minigamesWon += 1
     if (kind === 'battle') {
       const contributions = {}
       let pot = 0
@@ -863,12 +886,14 @@ export class BoardGame {
   }
 
   #finish(events) {
-    this.#bonusStars = bonusStars(this.#players)
+    this.#bonusStars = bonusStars(this.#players, this.#bonusMode)
     for (const award of this.#bonusStars) {
       for (const id of award.players) this.#players.find(p => p.id === id).stars += 1
       events.push({type: 'bonus-star', ...structuredClone(award)})
     }
-    this.#standings = rankStandings(this.#players)
+    this.#standings = rankStandings(this.#players).map(row => ({
+      ...row, stats: {...this.#players.find(p => p.id === row.id).stats},
+    }))
     this.#phase = 'results'
     events.push({type: 'results', standings: structuredClone(this.#standings),
       winners: this.#standings.filter(row => row.rank === 1).map(row => row.id)})

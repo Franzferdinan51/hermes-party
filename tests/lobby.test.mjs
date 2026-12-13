@@ -70,6 +70,35 @@ test('로비: 이름·좌석·준비 상태가 양쪽에 반영되고 전원 로
   assert.equal(a.params.seed, b.net.room.seed)
 })
 
+test('파티 규칙: 방장만 로비에서 변경하고 로딩·선택에도 같은 설정을 받는다', {timeout: 4000}, async t => {
+  const [a, b] = await pair(t), host = a.net, guest = b.net
+  const both = type => Promise.all([next(host, type), next(guest, type)])
+  const defaults = {rounds: 10, bonusStars: 'classic', startCoins: 10}
+  const rules = {rounds: 20, bonusStars: 'off', startCoins: 30}
+  assert.deepEqual(host.room.rules, defaults)
+  assert.deepEqual(guest.room.rules, defaults)
+  async function reject(net, value, code) {
+    const error = next(net, 'error')
+    net.setRules(value)
+    assert.equal((await error).code, code)
+  }
+  await reject(guest, rules, 'HOST_ONLY')
+  for (const invalid of [null, [], {rounds: 15}, {...rules, seed: 1}, {...rules, rounds: 1},
+    {...rules, rounds: '15'}, {...rules, bonusStars: 'bonus'}, {...rules, startCoins: 25}]) {
+    await reject(host, invalid, 'INVALID_RULES')
+  }
+  const ready = both('room_state'); guest.toggleReady(); await ready
+  assert.deepEqual(host.room.rules, defaults)
+  const synced = both('room_state'); host.setRules(rules); await synced
+  assert.deepEqual(host.room.rules, rules)
+  assert.deepEqual(guest.room.rules, rules)
+  const loading = both('match_loading'); host.startMatch()
+  for (const msg of await loading) assert.deepEqual(msg.room.rules, rules)
+  await reject(host, defaults, 'ALREADY_STARTED')
+  const pick = both('enter_pick'); host.clientLoaded(); guest.clientLoaded()
+  for (const msg of await pick) assert.deepEqual(msg.room.rules, rules)
+})
+
 async function picking(t) {
   const [host, guest] = await pair(t)
   const both = type => Promise.all([host, guest].map(app => next(app.net, type)))
@@ -333,6 +362,52 @@ test('로비: 게스트 방향키로 준비 버튼에 돌아와 C로 준비하�
   assert.equal(host.net.room.seats[1].ready, true)
   const left = next(host.net, 'room_state'); press('KeyX'); await left
   assert.equal(host.net.room.seats[1].connected, false)
+})
+
+test('파티 규칙: 로컬 좌석에서 방향키·C와 클릭으로 바꾸고 다시 선택해도 유지한다', () => {
+  const app = shell(), scene = new SelectScene(app), press = keyboard(app, scene)
+  scene.enter(); app.step(scene, null, 0.4)
+  const defaults = labels(scene)
+  for (const label of ['PARTY RULES', 'TURNS: 10', 'BONUS: CLASSIC 3', 'START: 10c']) assert.ok(defaults.has(label), label)
+  press('ArrowDown'); press('KeyC'); press('ArrowRight'); press('KeyC')
+  app.step(scene, {x: 540, y: 265})
+  assert.deepEqual(app.rules, {rounds: 15, bonusStars: 'party', startCoins: 20})
+  app.step(scene, {x: 200, y: 265}); app.step(scene, {x: 370, y: 265}); app.step(scene, {x: 540, y: 265})
+  assert.deepEqual(app.rules, {rounds: 20, bonusStars: 'off', startCoins: 30})
+  app.step(scene, {x: 250, y: 328}); assert.equal(scene.stage, 'pick')
+  assert.ok(!labels(scene).has('PARTY RULES'))
+  scene.leave(); app.startSelect()
+  const replay = labels(app.next)
+  for (const label of ['TURNS: 20', 'BONUS: OFF', 'START: 30c']) assert.ok(replay.has(label), label)
+})
+
+test('파티 규칙: 로비에서 방장 키·클릭 입력은 즉시 공유하고 게스트 클릭은 무시한다', {timeout: 4000}, async t => {
+  const [a, b] = await pair(t)
+  const {LobbyScene} = await import('../src/scenes/lobby.mjs')
+  const host = new LobbyScene(a), guest = new LobbyScene(b), press = keyboard(a, host)
+  host.enter(); guest.enter()
+  t.after(() => { host.leave(); guest.leave() })
+  const changed = () => Promise.all([next(a.net, 'room_state'), next(b.net, 'room_state')])
+  assert.ok(labels(guest).has('PARTY RULES'))
+  const errors = []
+  b.net.on('error', e => errors.push(e.code))
+  b.step(guest, {x: 200, y: 260})
+  assert.equal(b.net.room.seats[1].ready, false)
+  const turns = changed(); press('ArrowUp'); press('KeyC'); await turns
+  const bonus = changed(); press('ArrowRight'); press('KeyC'); await bonus
+  const coins = changed(); a.step(host, {x: 540, y: 260}); await coins
+  assert.deepEqual(errors, [])
+  for (const scene of [host, guest]) {
+    const shown = labels(scene)
+    for (const label of ['TURNS: 15', 'BONUS: PARTY 6', 'START: 20c']) assert.ok(shown.has(label), label)
+  }
+  assert.equal(b.net.room.seats[1].ready, false)
+  // 이전 요청의 에코를 받기 전에 다른 항목을 바꿔도 앞선 선택을 잃지 않는다.
+  const settled = next(b.net, 'match_loading')
+  const ready = changed(); b.step(guest, 'a'); await ready
+  a.step(host, {x: 200, y: 260}); a.step(host, {x: 370, y: 260}); a.step(host, {x: 540, y: 260})
+  a.step(host, {x: 500, y: 306})
+  assert.deepEqual((await settled).room.rules, {rounds: 20, bonusStars: 'off', startCoins: 30})
 })
 
 test('캐릭터 선택: 방향키와 C로 고르고 X로 잠금 해제 → 좌석 → 타이틀로 돌아간다', () => {

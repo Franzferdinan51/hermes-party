@@ -6,6 +6,7 @@ import {Transition} from './ui/transition.mjs'
 import {rngFrom} from './ui/util.mjs'
 import {buildRoster, HOST} from './ui/roster.mjs'
 import {BOARD_ART} from './engine/boards/olympus.mjs'
+import {DEFAULT_RULES} from './engine/engine.mjs'
 import {TitleScene} from './scenes/title.mjs'
 import {LobbyScene} from './scenes/lobby.mjs'
 import {NetClient} from './net/client.mjs'
@@ -54,8 +55,10 @@ class App {
     this.g = canvas.getContext('2d')
     this.params = readParams()
     this.rng = rngFrom(this.params.seed)
+    this.rules = DEFAULT_RULES
     this.hp = {
-      scene: 'loading', stage: null, round: 0, rounds: 10, standings: [], events: [], errors: [], minigamesPlayed: [],
+      scene: 'loading', stage: null, round: 0, rounds: this.rules.rounds, rules: this.rules,
+      standings: [], events: [], errors: [], minigamesPlayed: [],
       seed: this.params.seed, transitions: [], maxCovered: 0, winners: [], duelsPlayed: [],
     }
     window.__HP = this.hp
@@ -194,7 +197,10 @@ class App {
     this.hp.minigamesPlayed = []
     this.hp.duelsPlayed = []
     this.hp.round = 0
-    this.board = new BoardScene(this, players)
+    const rules = this.net?.room?.rules ?? this.rules ?? DEFAULT_RULES
+    this.hp.rounds = rules.rounds
+    this.hp.rules = rules
+    this.board = new BoardScene(this, players, rules)
     this.go(this.board, 'stripe')
   }
 

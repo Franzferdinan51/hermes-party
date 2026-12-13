@@ -3,6 +3,7 @@ import test from 'node:test'
 import {BoardGame, ITEMS, SHOP_PRICES, STAR_PRICE, battlePayout, bonusStars, effectiveType, pickMinigame, rankStandings,
   spaceColor}
   from '../src/engine/engine.mjs'
+import {chooseAction, randomMinigameResult, seededRng} from '../src/engine/cpu.mjs'
 import {OLYMPUS, BOARD_ART, GEOMETRY, EVENT_GAMES} from '../src/engine/boards/olympus.mjs'
 
 const ROLL = {type: 'roll'}
@@ -21,6 +22,18 @@ function loop({fill = 'blue', types = {}, next = {}, starSpots = ['S'], events} 
 
 const coinsOf = (game, id) => game.state.players.find(p => p.id === id).coins
 const playerOf = (game, id) => game.state.players.find(p => p.id === id)
+
+test('파티 규칙: 시작 코인과 최초 최고 잔액, 좌석별 시작금 우선 적용', () => {
+  for (const startCoins of [10, 20, 30]) {
+    const game = new BoardGame(loop(), {startCoins, coins: {p2: 0}})
+    for (const p of game.state.players) {
+      assert.equal(p.coins, p.id === 'p2' ? 0 : startCoins)
+      assert.equal(p.stats.maxCoins, p.coins)
+    }
+  }
+  assert.throws(() => new BoardGame(loop(), {startCoins: 15}), /startCoins/)
+  assert.throws(() => new BoardGame(loop(), {bonusStars: 'all'}), /bonusStars/)
+})
 
 test('blue +3, red -3 (floored at 0), start does nothing', () => {
   const blue = new BoardGame(loop({fill: 'blue'}), {players: ['p1'], star: 'S'})
@@ -194,6 +207,8 @@ test('trap-hex: land only, owner immune, no stacking, one capped transfer before
     const events = game.dispatch(ROLL)
     assert.deepEqual(events.find(e => e.type === 'trap-trigger'),
       {type: 'trap-trigger', player: 'p3', owner: 'p1', space: 'p3', amount})
+    assert.equal(playerOf(game, 'p3').stats.trapsTriggered, 1)
+    assert.equal(playerOf(game, 'p1').stats.trapsTriggered, 0)
     assert.deepEqual(game.state.traps, {p1: 'p2'})
     assert.equal(coinsOf(game, 'p1'), 13 + amount)
     assert.equal(coinsOf(game, 'p3'), balance - amount + 3)
@@ -308,6 +323,7 @@ test('duel space (from the Frenzy): stake 5/10 on a rival, resolved by a later d
   const [c1, c2] = [coinsOf(game, 'p1'), coinsOf(game, 'p2')]
   const events = game.dispatch({type: 'duel-result', winner: 'p1'})
   assert.deepEqual(events[0], {type: 'duel-result', winner: 'p1', loser: 'p2', amount: 10})
+  assert.equal(playerOf(game, 'p1').stats.duelsWon, 1)
   assert.equal(coinsOf(game, 'p1'), c1 + 10)
   assert.equal(coinsOf(game, 'p2'), c2 - 10)
   assert.equal(game.state.phase, 'end')
@@ -691,6 +707,56 @@ test('bonus stars: Minigame, Coin and Happening stars; ties all receive', () => 
   assert.deepEqual(awards.map(({kind, players}) => [kind, players]),
     [['minigame', ['a', 'b']], ['coin', ['a', 'c']], ['happening', ['b', 'c']]])
 })
+
+test('파티 규칙: 클래식은 기존 순서·동률을 유지하고 파티는 세 부문을 더한다', () => {
+  const players = [
+    {id: 'a', stats: {minigameCoins: 10, maxCoins: 30, happenings: 1, steps: 80, itemsUsed: 3, redSpaces: 2}},
+    {id: 'b', stats: {minigameCoins: 5, maxCoins: 30, happenings: 2, steps: 60, itemsUsed: 3, redSpaces: 4}},
+  ]
+  const classic = bonusStars(players)
+  assert.equal(classic.length, 3)
+  assert.deepEqual(bonusStars(players, 'classic'), classic)
+  assert.deepEqual(bonusStars(players, 'party'), [...classic,
+    {kind: 'running', title: 'Running Star', value: 80, players: ['a']},
+    {kind: 'item', title: 'Item Star', value: 3, players: ['a', 'b']},
+    {kind: 'unlucky', title: 'Unlucky Star', value: 4, players: ['b']},
+  ])
+  assert.deepEqual(bonusStars(players, 'off'), [])
+})
+
+for (const [rounds, frenzy, mode, awards, startCoins] of [
+  [10, 6, 'classic', 3, 10], [15, 11, 'party', 6, 20], [20, 16, 'off', 0, 30],
+]) {
+  test(`파티 규칙: CPU ${rounds}턴 완주 · ${frenzy}턴 프렌지 · ${mode} · 기록표`, () => {
+    const game = new BoardGame(OLYMPUS, {rounds, bonusStars: mode, startCoins, seed: rounds})
+    const rng = seededRng(rounds), log = []
+    for (let i = 0; i < 5000; i++) {
+      const state = game.state
+      if (state.phase === 'results') break
+      const action = state.phase === 'minigame' ? randomMinigameResult(state.pending, state.order, rng)
+        : state.phase === 'duel-result' ? {type: 'duel-result', winner: state.pending.rival} : chooseAction(state, rng)
+      log.push(...game.dispatch(action))
+    }
+    const events = type => log.filter(e => e.type === type)
+    assert.equal(log.at(-1).type, 'results')
+    assert.equal(game.state.round, rounds)
+    assert.equal(events('minigame-result').length, rounds)
+    assert.deepEqual(events('frenzy'), [{type: 'frenzy', round: frenzy, roundsLeft: 5}])
+    assert.equal(events('bonus-star').length, awards)
+    for (const {id, stars, stats} of log.at(-1).standings) {
+      const mine = type => events(type).filter(e => e.player === id)
+      assert.deepEqual(stats, playerOf(game, id).stats)
+      assert.equal(stats.steps, mine('roll').reduce((sum, e) => sum + e.total, 0))
+      assert.equal(stats.itemsUsed, mine('item').filter(e => e.action === 'use').length)
+      assert.equal(stats.redSpaces, mine('land').filter(e => e.kind === 'red').length)
+      assert.equal(stats.starsBought, mine('star').filter(e => e.reason !== 'frenzy').length)
+      assert.equal(stats.minigamesWon, events('minigame-result').filter(e => e.winners.includes(id)).length)
+      assert.equal(stats.duelsWon, events('duel-result').filter(e => e.winner === id).length)
+      assert.equal(stats.trapsTriggered, mine('trap-trigger').length)
+      assert.equal(stars, mine('star').length + events('bonus-star').filter(e => e.players.includes(id)).length)
+    }
+  })
+}
 
 test('results: bonus stars are added, standings by stars then coins, ties share a rank', () => {
   assert.deepEqual(rankStandings([

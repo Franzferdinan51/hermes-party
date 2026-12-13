@@ -5,6 +5,7 @@
 import {C, SEAT, text, card, pill, button, keyCap, drawRays, drawSparkles, gradient, halo, polygon, wings, roundRectPath} from '../ui/draw.mjs'
 import {KEY_HELP, KEYCAPS, PC_KEY_HELP, PC_KEYCAPS} from '../ui/input.mjs'
 import {Banner} from '../ui/widgets.mjs'
+import {BONUS_MODES, DEFAULT_RULES, ROUND_OPTIONS, START_COIN_OPTIONS} from '../engine/engine.mjs'
 import {clamp, easeOut, pick, shuffle} from '../ui/util.mjs'
 
 const COLS = 7, ROWS = 5, CELL = 40, STEP = 44
@@ -12,6 +13,34 @@ const GX = 140, GY = 76
 const RANDOM = -1                       // the Random tile id
 const RX = GX + COLS * STEP + 10, RY = GY + 2 * STEP
 const MODES = ['human', 'cpu', 'off']
+
+// 로컬과 LAN에서 같은 화면 좌표로 그리면서 같은 영역을 클릭 판정에 사용한다.
+export const RULE_PILLS = [
+  {key: 'rounds', options: ROUND_OPTIONS, bounds: [140, 246, 128, 28], label: value => `TURNS: ${value}`},
+  {key: 'bonusStars', options: BONUS_MODES, bounds: [276, 246, 186, 28],
+    label: value => `BONUS: ${{classic: 'CLASSIC 3', party: 'PARTY 6', off: 'OFF'}[value]}`},
+  {key: 'startCoins', options: START_COIN_OPTIONS, bounds: [470, 246, 142, 28], label: value => `START: ${value}c`},
+]
+const SEAT_ROWS = [[0, 1, 2, 3], RULE_PILLS.map(p => p.key), [4, 5]]
+const SEAT_ORDER = SEAT_ROWS.flat()
+
+export function cycleRule(rules, key) {
+  const {options} = RULE_PILLS.find(p => p.key === key)
+  return {...rules, [key]: options[(options.indexOf(rules[key]) + 1) % options.length]}
+}
+
+export function drawPartyRules(g, rules = DEFAULT_RULES, focus, t, editable = true) {
+  card(g, 20, 240, 600, 40, {r: 16, border: C.peri, top: C.indigo, bottom: C.navy})
+  text(g, 'PARTY RULES', 80, 264, {size: 13, weight: 900, align: 'center', color: C.marble})
+  for (const {key, bounds, label} of RULE_PILLS) {
+    const [x, y, w, h] = bounds, active = editable && key === focus
+    pill(g, x, y, w, h, {t, pulse: active, border: active ? C.white : editable ? C.lilac : C.dim,
+      top: active ? C.white : C.indigo, bottom: active ? C.lilac : C.deep})
+    text(g, label(rules[key]), x + w / 2 - (editable ? 5 : 0), y + 19,
+      {size: 13, weight: 900, align: 'center', color: active ? C.deep : C.white, shadow: active ? null : C.deep})
+    if (editable) text(g, '›', x + w - 14, y + 20, {size: 20, align: 'center', color: active ? C.navy : C.lilac, shadow: null})
+  }
+}
 
 export class SelectScene {
   name = 'select'
@@ -29,7 +58,8 @@ export class SelectScene {
       think: null,           // CPU roll state
     }))
     this.stage = auto ? 'pick' : 'seats'
-    this.cursor = 0          // seats-stage cursor: 0..3 seats, 4 START, 5 WATCH
+    this.cursor = 0          // 0..3 좌석, 규칙 키, 4 START, 5 WATCH
+    if (this.stage === 'seats' && !app.net?.inRoom) app.rules ??= DEFAULT_RULES
     this.banner = null
     this.done = false
     this.enterT = 0
@@ -231,12 +261,25 @@ export class SelectScene {
       const hit = this.hitSeats(tap)
       if (hit !== null) { this.cursor = hit; this.activateSeatsItem() }
     }
-    if (inp.anyPressed('left') || inp.anyPressed('up')) { this.cursor = (this.cursor + 5) % 6; this.app.audio.sfx('menu_move') }
-    if (inp.anyPressed('right') || inp.anyPressed('down')) { this.cursor = (this.cursor + 1) % 6; this.app.audio.sfx('menu_move') }
+    const dx = inp.anyPressed('left') ? -1 : inp.anyPressed('right') ? 1 : 0
+    const dy = inp.anyPressed('up') ? -1 : inp.anyPressed('down') ? 1 : 0
+    if (dy) {
+      const row = SEAT_ROWS.findIndex(keys => keys.includes(this.cursor))
+      const next = SEAT_ROWS[(row + dy + SEAT_ROWS.length) % SEAT_ROWS.length]
+      this.cursor = next[Math.min(SEAT_ROWS[row].indexOf(this.cursor), next.length - 1)]
+    } else if (dx) {
+      this.cursor = SEAT_ORDER[(SEAT_ORDER.indexOf(this.cursor) + dx + SEAT_ORDER.length) % SEAT_ORDER.length]
+    }
+    if (dx || dy) this.app.audio.sfx('menu_move')
     if (inp.anyPressed('a')) this.activateSeatsItem()
   }
 
   activateSeatsItem() {
+    if (typeof this.cursor === 'string') {
+      this.app.rules = cycleRule(this.app.rules, this.cursor)
+      this.app.audio.sfx('menu_ok')
+      return
+    }
     if (this.cursor < 4) return this.cycle(this.cursor)
     if (this.cursor === 4) {
       if (!this.canStart) { this.app.audio.sfx('menu_back'); return }
@@ -252,6 +295,9 @@ export class SelectScene {
 
   hitSeats({x, y}) {
     for (let i = 0; i < 4; i += 1) if (x >= 8 + i * 158 && x < 8 + i * 158 + 150 && y >= 6 && y < 62) return i
+    for (const {key, bounds: [left, top, w, h]} of RULE_PILLS) {
+      if (x >= left && x < left + w && y >= top && y < top + h) return key
+    }
     if (y >= 318 && y < 344) { if (x >= 190 && x < 310) return 4; if (x >= 330 && x < 450) return 5 }
     return null
   }
@@ -392,15 +438,15 @@ export class SelectScene {
   drawStage(g) {
     const t = this.t
     const active = this.hover ?? this.cursor
-    halo(g, 320, 101, 196, C.deep, 0.85, 46)
-    wings(g, 320, 103, 102, 44)
-    text(g, 'Choose players', 320, 109, {size: 23, weight: 900, color: C.white, align: 'center', outline: C.navy})
+    halo(g, 320, 88, 196, C.deep, 0.85, 46)
+    wings(g, 320, 90, 102, 44)
+    text(g, 'Choose players', 320, 96, {size: 23, weight: 900, color: C.white, align: 'center', outline: C.navy})
     const preview = ['teknium1', 'kshitijk4poor', 'BearHuddleston', 'helix4u']
     this.seats.forEach((s, i) => {
       const x = 83 + i * 158, off = s.mode === 'off', sel = active === i
       const color = off ? C.dim : SEAT[i]
       const wave = Math.sin(3 * t + i * 1.8)
-      const feet = 256
+      const feet = 221
       const light = gradient(g, x, 130, x, feet, 'transparent', color)
       g.save(); g.globalAlpha *= sel ? 0.47 : 0.22
       polygon(g, [[x - 23, 130], [x + 23, 130], [x + 56, feet], [x - 56, feet]], light)
@@ -413,7 +459,7 @@ export class SelectScene {
         return
       }
       const frame = sel && t % 3 < 0.4 ? 3 : 0
-      this.app.sprites.draw(g, preview[i], frame, x, feet - 3 + wave * 2 - (frame ? 5 : 0), sel ? 1.2 : 0.95,
+      this.app.sprites.draw(g, preview[i], frame, x, feet - 3 + wave * 2 - (frame ? 5 : 0), sel ? 1.04 : 0.91,
         {outline: color, outlineW: sel ? 3 : 2, flip: i > 1})
     })
   }
@@ -478,11 +524,12 @@ export class SelectScene {
   drawBottom(g) {
     if (this.stage === 'seats') {
       const cursor = this.hover ?? this.cursor
-      const help = this.canStart ? 'Tap a seat or press C to switch between Human, CPU and Off.' : 'Add a human to start, or watch the CPUs play.'
+      drawPartyRules(g, this.app.rules, cursor, this.t)
+      const help = this.canStart ? 'Arrows to move  ·  C or click to change seats and rules' : 'Add a human to start, or watch the CPUs play.'
       text(g, help, 320, 300, {size: 12, align: 'center', color: C.white, outline: C.deep})
-      button(g, 190, 318, 120, 26, 'START', {active: cursor <= 4 && this.canStart, disabled: !this.canStart, t: this.t})
+      button(g, 190, 318, 120, 26, 'START', {active: typeof cursor === 'number' && cursor <= 4 && this.canStart, disabled: !this.canStart, t: this.t})
       button(g, 330, 318, 120, 26, 'WATCH CPUS', {active: cursor === 5, disabled: !this.canWatch, t: this.t, pulse: true})
-      if (cursor >= 4) {
+      if (cursor === 4 || cursor === 5) {
         const x = cursor === 4 ? 250 : 390
         polygon(g, [[x - 5, 307], [x + 5, 307], [x, 313]], C.marble)
       }
