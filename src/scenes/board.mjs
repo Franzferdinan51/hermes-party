@@ -10,7 +10,7 @@ import {Speech, Menu, Banner, Float, pop} from '../ui/widgets.mjs'
 import {createEventGame} from '../ui/event-games.mjs'
 import {Roulette} from '../ui/roulette.mjs'
 import {Camera} from '../ui/camera.mjs'
-import {KEYCAPS} from '../ui/input.mjs'
+import {KEYCAPS, PC_KEYCAPS, PC_KEY_HELP} from '../ui/input.mjs'
 import {Co, clamp, lerp, easeOut, easeOutBack, easeInOut, rngFrom, shuffle} from '../ui/util.mjs'
 
 // 온라인에서는 어느 키 묶음을 쓰든 이 브라우저의 좌석만 조작한다.
@@ -22,8 +22,12 @@ function roomInput(input) {
     down: (_, key) => [0, 1, 2, 3].some(i => input.down(i, key)),
     takeTaps: () => input.takeTaps(),
     code: code => input.code(code),
+    codeDown: code => input.codeDown(code),
+    get localSeat() { return input.localSeat },
   }
 }
+
+const keycaps = (input, seat) => input.localSeat != null ? PC_KEYCAPS : KEYCAPS[seat]
 
 export const ITEM_NAME = {'double-dice': 'Double Dice', 'triple-dice': 'Triple Dice', 'golden-pipe': 'Golden Pipe',
   'steal-item': 'Hermes Glove', 'trap-hex': 'Lightning Trap'}
@@ -32,14 +36,14 @@ const ITEM_HELP = {'double-dice': 'Roll two dice', 'triple-dice': 'Roll three di
 
 const playerPose = v => v.jumpT > 0 ? 3 : v.hop > 0 ? 1 + Math.floor(v.walk / 0.09) % 2 : 0
 
-function bagSlots(g, items, x, y) {
+function bagSlots(g, items, x, y, h = 18) {
   for (let i = 0; i < 3; i++) {
     const left = x + i * SLOT_STEP
-    roundRectPath(g, left, y, 21, 18, 5)
+    roundRectPath(g, left, y, 21, h, 4)
     g.fillStyle = C.deep; g.fill?.()
     g.strokeStyle = items[i] ? C.lilac : '#7074A6'; g.lineWidth = 1; g.stroke?.()
-    if (items[i]) itemIcon(g, items[i], left + 3, y + 1, 16)
-    else { g.fillStyle = C.dim; g.fillRect(left + 9, y + 8, 3, 2) }
+    if (items[i]) itemIcon(g, items[i], left + (21 - h) / 2 + 1, y + 1, h - 2)
+    else { g.fillStyle = C.dim; g.fillRect(left + 9, y + h / 2 - 1, 3, 2) }
   }
 }
 
@@ -54,7 +58,7 @@ class TurnMenu extends Menu {
     pop(g, this.anim.k, x, y, () => {
       card(g, left, rowsY - 30, w, this.height, {r: 16, border: color, lineWidth: 2})
       text(g, this.title, left + 14, rowsY - 10, {size: 13, weight: 900, maxWidth: w - 52, color: C.white})
-      if (this.seat != null) keyCap(g, KEYCAPS[this.seat].a, left + w - 30, rowsY - 24, color,
+      if (this.seat != null) keyCap(g, keycaps(this.app.input, this.seat).a, left + w - 30, rowsY - 24, color,
         {pulse: true, pressed: this.chosen !== null, t})
       this.options.forEach(({label, icon, enabled, sub}, i) => {
         const top = rowsY + i * 31, selected = this.index === i
@@ -144,7 +148,7 @@ class ShopMenu extends Menu {
       })
       if (v.cpu) text(g, 'CPU', 320, 297, {size: 12, align: 'center'})
       else {
-        const keys = KEYCAPS[v.seat]
+        const keys = keycaps(app.input, v.seat)
         keyCap(g, keys.a, 245, 285, C.green, {t, pulse: true})
         text(g, 'Buy', 270, 298, {size: 12, color: C.white})
         keyCap(g, keys.b, 325, 285)
@@ -153,23 +157,24 @@ class ShopMenu extends Menu {
     })
   }
 }
-const STEP_T = 0.18
+const STEP_T = 0.21, COIN_BEAT = 0.16
 const SCALE = 0.76                 // ~73 px tall characters (sprites are ~96 px); khope: bigger
 const TILE = 56                    // 엔진 좌표가 곧 타일 중심이다.
 const FAN = 52                     // x spacing of players sharing a space (73 px chars; 44 still overlapped 4-up)
 export const REACT_ZOOM = 1.3      // ?/star/duel/friend reaction close-up
-export const PUNCH = 0.15          // turn-start zoom punch (1.0 -> 1.15 -> 1.0)
+const BOARD_ZOOM = 1.06, WALK_ZOOM = 0.92
+export const PUNCH = 0.055         // 턴 시작에도 1.12배 이내로 유지
 const LEAD = 40                    // camera look-ahead while walking (world px)
-const FOCUS_DY = 26                // camera looks at the character's body, not its feet
+const FOCUS_DY = 68                // 머리 위의 블록과 발밑 경로를 함께 담는다.
 export const OVERVIEW = Math.min(640 / BOARD_ART.width, 360 / BOARD_ART.height)   // whole board in view
 const WORLD_W = BOARD_ART.width, WORLD_H = BOARD_ART.height
 export const REWARD_HOLD = 1.6
 export const SPEECH_HOLD = 0.8
-const CARD_W = 126, CARD_H = 56
+const CARD_W = 126, CARD_H = 46
 const CARD_POS = [7, 140, 374, 507]
-const HUD_Y = 7
-const STAR_X = 51, COUNT_Y = 26
-const SLOT_X = 46, SLOT_Y = 35, SLOT_STEP = 25
+const HUD_Y = 5
+const STAR_X = 50, COUNT_Y = 22
+const SLOT_X = 46, SLOT_Y = 30, SLOT_STEP = 25
 const STANDS = [-84, -28, 28, 84]
 
 // 원화의 아테나상, 번개 신전, 원형 경기장, 서쪽 구름섬, 동쪽 대리석 테라스 중심점.
@@ -347,7 +352,7 @@ export class BoardScene {
     }
     this.order = players.map(p => p.id)
     // B3: one camera owns x, y and zoom; every pan/zoom is an eased shot (>= 0.5 s).
-    this.cam = new Camera({worldW: WORLD_W, worldH: WORLD_H, x: start.x, y: start.y - FOCUS_DY})
+    this.cam = new Camera({worldW: WORLD_W, worldH: WORLD_H, x: start.x, y: start.y - FOCUS_DY, zoom: BOARD_ZOOM})
     this.follow = null            // current shot target: {x,y} or () => {x,y}
     this.duelOutcome = null
     this.duelCount = 0
@@ -374,10 +379,19 @@ export class BoardScene {
   }
 
   enter() {
-    this.app.audio.bgm(this.frenzy ? 'frenzy' : 'board')
+    const humans = this.humanSeats()
+    this.localSeat = this.net?.seat ?? (humans.length === 1 ? humans[0] : null)
+    this.app.input.setLocalSeat?.(this.localSeat)
+    if (this.game) this.boardMusic()
+    else {
+      this.app.audio.stopBgm()
+      this.app.audio.prefetch('intro_order')
+    }
     this.app.hp.scene = 'board'
     this.app.hp.stage = null
   }
+
+  boardMusic() { this.app.audio.bgm(this.frenzy ? 'frenzy' : 'board') }
 
   // ---------------- helpers ----------------
   layoutSpace(id, seat) {
@@ -419,9 +433,9 @@ export class BoardScene {
   /** Start an eased camera shot (pan and/or zoom, >= 0.5 s) without waiting. */
   aim(target, opts = {}) { this.follow = target; this.cam.go(target, opts) }
   /** Eased camera shot, then wait until it arrives. */
-  *shot(target, {zoom = 1, dur = 0.8, max = 3} = {}) { this.aim(target, {zoom, dur}); yield* this.waitCam(max) }
+  *shot(target, {zoom = BOARD_ZOOM, dur = 0.8, max = 3} = {}) { this.aim(target, {zoom, dur}); yield* this.waitCam(max) }
   /** Ease back to the active player at normal zoom if a reaction close-up is still on. */
-  *unzoom() { if (this.active && Math.abs(this.cam.base - 1) > 0.01) yield* this.shot(this.focusOf(this.active), {zoom: 1, dur: 0.6}) }
+  *unzoom() { if (this.active && Math.abs(this.cam.base - BOARD_ZOOM) > 0.01) yield* this.shot(this.focusOf(this.active), {zoom: BOARD_ZOOM, dur: 0.6}) }
 
   *waitCam(max = 3) { const t0 = this.t; while (!this.cam.settled && this.t - t0 < max) yield 0 }
   *waitHold() {
@@ -492,25 +506,41 @@ export class BoardScene {
     // Overview → the actual central temple → four staggered arrivals on the last beats.
     // The decoded buffer clock, not a guessed duration or the dialogue speed, releases the dice.
     this.aim({x: WORLD_W / 2, y: WORLD_H / 2}, {zoom: OVERVIEW})
+    for (const v of this.view.values()) v.coins = 0
     this.app.audio.jingle('turn_start')
     yield* this.banner('OLYMPUS COLOSSEUM', {sub: `${this.rounds} Turns · Collect Stars!`, color: C.gold, hold: 1.8, y: 180})
     yield* this.shot({x: GEOMETRY.templeCx, y: GEOMETRY.templeCy}, {zoom: 1.12, dur: 1.4})
     yield* this.banner('STAR SHRINE', {sub: '20 Coins for a Star!', color: C.gold, hold: 1.0, y: 270})
-    yield* this.shot({x: start.x, y: start.y - FOCUS_DY}, {zoom: 1.25, dur: 1.8})
+    yield* this.shot({x: start.x, y: start.y - 98}, {zoom: 1.10, dur: 1.8})
     for (const p of this.players) {
       this.v(p.id).jumpT = 0.45
       this.app.audio.sfx('jump', {gain: 0.55, rate: 1 + p.seat * 0.08})
       yield 0.24
     }
     yield* this.waitJingle()
+    this.app.audio.bgm('intro_order')
+    this.app.audio.prefetch('star_show')
     yield* this.orderRoll()
+    // 엔진이 이미 지급한 시작금을 보여 주기만 한다. 시작 잔액은 중복 가산하지 않는다.
+    this.app.audio.sfx('coin_big')
+    for (const {id, coins} of this.state.players) {
+      const v = this.v(id)
+      this.apply({type: 'coins', player: id, amount: coins, balance: coins})
+      this.floats.push(new Float(`+${coins}`, v.x, v.y - 86, {icon: 'coin', color: C.gold}))
+    }
+    this.updateStandings()
+    yield* this.banner('10 Coins Each!', {color: C.gold, y: 100, hold: 1})
     yield* this.say('Bring me 20 coins and I will trade you a Star. Here is where it waits right now!', {seats: this.humanSeats()})
     const star = this.spaces.get(this.starSpace)
-    yield* this.shot({x: star.x, y: star.y - FOCUS_DY}, {zoom: 1, dur: 1.0, max: 4})
-    yield 0.7
-    yield* this.shot(this.focusOf(this.order[0]), {zoom: 1, dur: 0.9, max: 4})
+    this.app.audio.bgm('star_show')
+    this.app.audio.prefetch('board')
+    yield* this.shot({x: star.x, y: star.y - 40}, {zoom: 1.08, dur: 1, max: 4})
+    this.starPop = 0
+    yield* this.banner(`FIRST STAR · ${landmarkOf(star)}!`, {color: C.gold, hold: 1.6, y: 286})
+    yield* this.shot(this.focusOf(this.order[0]), {zoom: BOARD_ZOOM, dur: 0.9, max: 4})
     this.app.audio.sfx('turn_banner')
     yield* this.banner(`TURN 1/${this.rounds}`, {turn: true, sub: 'Let the games begin!'})
+    this.boardMusic()
     this.skipNextTurnBanner = true
     yield* this.loop()
   }
@@ -524,7 +554,7 @@ export class BoardScene {
     for (const p of this.players) this.v(p.id).dice = {spin: true, faces: [1], shown: null, t: this.app.rng() * 10}
     const net = this.net, sent = new Set()
     const human = this.players.filter(p => !p.cpu && (!net || p.seat === net.seat))
-    this.prompt = human.length ? `${human.map(p => `P${p.seat + 1} · ${KEYCAPS[p.seat].a}`).join(' / ')}   Hit your block!` : null
+    this.prompt = human.length ? `${human.map(p => `P${p.seat + 1} · ${keycaps(this.input, p.seat).a}`).join(' / ')}   Hit your block!` : null
     const t0 = this.t
     while (this.players.some(p => this.v(p.id).dice.spin)) {
       this.players.forEach((p, i) => {
@@ -546,7 +576,7 @@ export class BoardScene {
     }
     this.prompt = null
     spin.stop()
-    yield 0.78
+    yield 0.95
     let rows = this.players.map((p, i) => ({id: p.id, value: values[i]})).sort((a, b) => b.value - a.value)
     if (net) {
       let published = false
@@ -569,7 +599,6 @@ export class BoardScene {
     this.starSpace = st.star
     this.app.hp.round = this.round
     this.app.hp.rounds = this.rounds
-    this.updateStandings()
   }
 
   *loop() {
@@ -586,14 +615,15 @@ export class BoardScene {
     const v = this.v(id)
     yield* this.waitHold()
     this.active = id
-    // B3: the camera belongs to the active player: ease from the previous player (0.8 s in-out),
-    // zoom punch 1.0 -> 1.15 -> 1.0, "<Name>'s Turn!" banner, jump frame.
-    yield* this.shot(this.focusOf(id), {zoom: 1, dur: 0.8})
+    yield* this.shot(this.focusOf(id), {dur: 0.9})
     this.cam.punchZoom(PUNCH, 0.9)
     v.jumpT = 0.45
     if (this.skipNextTurnBanner) this.skipNextTurnBanner = false
     else this.app.audio.sfx('turn_banner')
-    yield* this.banner(`${v.name}'s Turn!`, {turn: true, sub: v.cpu ? `CPU · P${v.seat + 1} · Hold Shift / Space for 2×` : `P${v.seat + 1} · ${KEYS_SHORT[v.seat]}`, color: SEAT[v.seat], hold: v.cpu ? 0.34 : 0.7})
+    const keys = this.localSeat != null ? PC_KEY_HELP : KEYS_SHORT[v.seat]
+    const sub = v.cpu ? `CPU · P${v.seat + 1} · Hold Shift / Space for 2×` : `P${v.seat + 1} · ${keys}`
+    yield* this.banner(`${v.name}'s Turn!`, {turn: true, sub, color: SEAT[v.seat], hold: v.cpu ? 0.85 : 1.1})
+    yield 0.25
     // 강탈과 함정 선택은 주사위를 굴리기 전의 같은 턴 안에서 끝난다.
     for (;;) {
       const s = this.game.state
@@ -601,6 +631,7 @@ export class BoardScene {
         yield* this.waitHold()
         const end = yield* this.confirm(v, {type: 'end'})
         yield* this.play(this.dispatch(end))
+        yield 0.85
         return
       }
       if (s.phase === 'minigame' || s.phase === 'results') return
@@ -709,7 +740,7 @@ export class BoardScene {
     } else while (!move()) yield 0
     this.app.audio.sfx('menu_back')
     this.mapView = null
-    yield* this.shot(this.focusOf(v.id), {zoom: 1, dur: 0.62})
+    yield* this.shot(this.focusOf(v.id), {zoom: BOARD_ZOOM, dur: 0.62})
   }
 
   *rollDice(v) {
@@ -720,7 +751,7 @@ export class BoardScene {
     const spin = this.app.audio.loop('dice_spin')
     const delay = 0.6 + this.app.rng() * 0.6
     const t0 = this.t
-    this.prompt = v.cpu ? null : `P${v.seat + 1} · ${KEYCAPS[v.seat].a}   Hit the block!`
+    this.prompt = v.cpu ? null : `P${v.seat + 1} · ${keycaps(this.input, v.seat).a}   Hit the block!`
     const action = yield* this.confirm(v, {type: 'roll'}, () => v.cpu ? this.t - t0 >= delay : this.input.take(v.seat, 'a'))
     v.dice.spin = false
     this.prompt = null
@@ -731,8 +762,7 @@ export class BoardScene {
     v.dice.hitT = this.t
     v.jumpT = 0.45
     this.app.audio.sfx('dice_hit')
-    yield 0.6
-    if (roll.values.length > 1) yield 0.4
+    yield roll.values.length > 1 ? 1.3 : 0.95
     v.dice = null
     v.counter = roll.total; v.stepT = this.t
     yield* this.play(events.filter(e => e !== roll))
@@ -842,7 +872,8 @@ export class BoardScene {
     let index = Math.max(0, opts.findIndex(o => o.enabled))
     const target = cpu ? Math.max(0, opts.findIndex(o => o.id === cpu.option)) : null
     this.branch = {from: s.players.find(p => p.id === v.id).space, options: opts, index}
-    this.prompt = v.cpu ? null : `P${v.seat + 1}: pick a path with your arrows, A to go`
+    const keys = this.localSeat != null ? 'Arrows · C' : KEYS_SHORT[v.seat]
+    this.prompt = v.cpu ? null : `P${v.seat + 1} · ${keys}   Pick a path`
     const t0 = this.t
     const inp = this.input
     const select = preview => {
@@ -901,7 +932,7 @@ export class BoardScene {
   }
 
   /** Called by the app while the screen is covered after a duel minigame. */
-  resumeDuel(outcome) { this.duelOutcome = outcome ?? {winner: null}; this.cam.go(this.focusOf(this.active ?? this.order[0]), {zoom: 1, dur: 0.6}) }
+  resumeDuel(outcome) { this.duelOutcome = outcome ?? {winner: null}; this.cam.go(this.focusOf(this.active ?? this.order[0]), {zoom: BOARD_ZOOM, dur: 0.6}) }
 
   *toMinigame(st) {
     yield* this.waitHold()
@@ -936,6 +967,7 @@ export class BoardScene {
     const rest = events.slice(idx + 1)
     if (rest.some(e => e.type === 'results')) {
       yield* this.say("That was the last minigame! Let's head to the awards stage.")
+      this.app.input.setLocalSeat?.(null)
       this.app.input.setHumanSeats?.([]) // 다음 좌석 선택에서 Enter는 다시 P2의 키다.
       this.offTakeover?.()
       this.app.toResults({board: this, events: rest})
@@ -945,7 +977,7 @@ export class BoardScene {
     yield* this.loop()
   }
 
-  /** The displayed balance is authoritative immediately; only the icon and digits bounce. */
+  // 엔진 잔액을 변경하지 않고 재생 중인 금액만 HUD에 반영한다.
   apply(e) {
     const v = this.v(e.player)
     if (e.type === 'coins') {
@@ -953,6 +985,22 @@ export class BoardScene {
       v.coinColor = e.amount > 0 ? C.gold : C.red
     }
     if (e.type === 'star') { v.stars = e.stars; v.starT = this.t }
+  }
+
+  *spaceCoins(e, v) {
+    const count = Math.abs(e.amount), sign = Math.sign(e.amount)
+    this.coinPop = {v, count, sign, start: this.t}
+    for (let i = 0; i < count; i++) {
+      if (sign < 0) this.app.audio.sfx('coin_lose', {rate: 1.1 - i * 0.07})
+      else if (i >= count - count % 3) this.app.audio.sfx('coin_one')
+      else if (i % 3 === 0) this.app.audio.sfx('coin_gain')
+      this.apply({...e, balance: e.balance - sign * (count - i - 1)})
+      this.updateStandings()
+      this.lastReward = this.t
+      if (i + 1 < count) yield COIN_BEAT
+    }
+    yield 0.55
+    this.coinPop = null
   }
 
   // ---------------- event playback ----------------
@@ -971,10 +1019,13 @@ export class BoardScene {
         app.audio.sfx('step')
         // B3: lead slightly ahead in the walk direction (smoothed by the camera).
         if (e.player === this.active) {
+          // 이동 중에는 경로를 더 펼쳐 보이고, 연속 걸음마다 이징을 다시 시작하지 않는다.
+          if (this.cam.shot?.zoom !== WALK_ZOOM) this.aim(this.focusOf(e.player), {zoom: WALK_ZOOM, dur: 0.6})
           const len = Math.hypot(to.x - from.x, to.y - from.y) || 1
           this.cam.leadTarget = {x: (to.x - from.x) / len * LEAD, y: (to.y - from.y) / len * LEAD * 0.6}
         }
-        const duration = STEP_T * Math.max(1, Math.hypot(to.x - from.x, to.y - from.y) / 130)
+        const stride = Math.max(1, Math.hypot(to.x - from.x, to.y - from.y) / 130)
+        const duration = STEP_T * stride * (e.remaining === 0 ? 1.25 : 1)
         let k = 0
         while (k < 1) {
           k = Math.min(1, k + this.dt / duration)
@@ -990,6 +1041,7 @@ export class BoardScene {
       }
       case 'coins': {
         const v = this.v(e.player)
+        if (e.reason === 'blue' || e.reason === 'red') return yield* this.spaceCoins(e, v)
         this.apply(e)
         this.floats.push(new Float(`${e.amount > 0 ? '+' : ''}${e.amount}`, v.x, v.y - app.sprites.height(v.id, SCALE) - 8,
           {color: v.coinColor, icon: 'coin'}))
@@ -1072,7 +1124,7 @@ export class BoardScene {
         const to = this.layoutSpace(e.to, v.seat)
         v.x = to.x; v.y = to.y; v.space = e.to
         app.audio.sfx('bonus')
-        yield* this.shot(this.focusOf(e.player), {zoom: 1, dur: 0.8, max: 4})
+        yield* this.shot(this.focusOf(e.player), {zoom: BOARD_ZOOM, dur: 0.8, max: 4})
         for (let k = 0; k < 1; k += this.dt / 0.3) { v.alpha = k; yield 0 }
         v.alpha = 1
         return
@@ -1088,7 +1140,7 @@ export class BoardScene {
         const slot = from.items.indexOf(e.item)
         if (slot >= 0) from.items.splice(slot, 1)
         // 상대가 카메라 밖에 있어도 양쪽 가방은 항상 보인다.
-        const y = this.hudY() + SLOT_Y + 9
+        const y = this.hudY() + SLOT_Y + 7
         const bag = (id, index) => CARD_POS[this.order.indexOf(id)] + SLOT_X + 10 + SLOT_STEP * clamp(index, 0, 2)
         this.flyers.push({item: e.item, x0: bag(e.target, slot), x1: bag(e.player, to.items.length), y0: y, y1: y, t: 0, dur: 1.1})
         app.audio.sfx('whoosh')
@@ -1103,9 +1155,9 @@ export class BoardScene {
         this.traps.set(e.space, e.player)
         this.flash = {space: e.space, t: 0, color: SEAT[this.v(e.player).seat], dur: 0.85}
         app.audio.sfx('power_shot')
-        yield* this.shot(s, {zoom: 1, dur: 0.55})
+        yield* this.shot(s, {zoom: BOARD_ZOOM, dur: 0.55})
         yield 0.36
-        yield* this.shot(this.focusOf(e.player), {zoom: 1, dur: 0.55})
+        yield* this.shot(this.focusOf(e.player), {zoom: BOARD_ZOOM, dur: 0.55})
         return
       }
       case 'trap-trigger':
@@ -1118,7 +1170,6 @@ export class BoardScene {
         return
       case 'event-resolved':
       case 'end':
-      case 'handoff':
         yield* this.unzoom()
         return
       case 'swap-coins': {
@@ -1142,7 +1193,7 @@ export class BoardScene {
       case 'round': {
         this.round = e.round
         this.app.hp.round = e.round
-        yield* this.shot(this.focusOf(e.active), {zoom: 1, dur: 0.8})
+        yield* this.shot(this.focusOf(e.active), {zoom: BOARD_ZOOM, dur: 0.8})
         this.app.audio.sfx('turn_banner')
         yield* this.banner(`TURN ${e.round}/${this.rounds}`, {turn: true, sub: e.round === this.rounds ? 'Final turn!' : ''})
         this.skipNextTurnBanner = true
@@ -1157,12 +1208,12 @@ export class BoardScene {
         yield* this.shot({x: WORLD_W / 2, y: WORLD_H / 2}, {zoom: OVERVIEW, dur: 1.0, max: 4})
         yield* this.banner('LAST 5 TURNS!', {sub: 'Final 5 Frenzy', color: C.red, hold: 1.4})
         yield* this.say('It is the Final 5 Frenzy! Blue and red spaces give and take double coins, and Friend Spaces are now Duel Spaces!', {seats: this.humanSeats()})
-        yield* this.shot(back ?? this.focusOf(this.order[0]), {zoom: 1, dur: 1.0, max: 4})
+        yield* this.shot(back ?? this.focusOf(this.order[0]), {zoom: BOARD_ZOOM, dur: 1.0, max: 4})
         return
       }
       case 'frenzy-roulette': {
         const v = this.v(e.player)
-        yield* this.shot(this.focusOf(e.player), {zoom: 1, dur: 0.8, max: 4})
+        yield* this.shot(this.focusOf(e.player), {zoom: BOARD_ZOOM, dur: 0.8, max: 4})
         yield* this.say(`${v.name}, you are in last place. Let me spin the roulette for you!`, {seats: this.humanSeats()})
         yield* this.ui(new Roulette(app, {title: `Frenzy Roulette: ${v.name}`, items: PRIZES.map(p => PRIZE_LABEL[p]),
           target: PRIZES.indexOf(e.prize), start: Math.floor(app.rng() * 4), color: C.red}))
@@ -1176,6 +1227,7 @@ export class BoardScene {
   }
 
   *moveStar(from, to, player) {
+    this.app.audio.bgm('star_show')
     // 같은 함수를 카메라와 유성이 읽는다. 이동 중 새로 샷을 시작하면 이징 때문에 뒤처진다.
     const meteor = this.starMeteor = {from, to, start: this.t, phase: 'rise'}
     this.aim(() => this.meteorPosition(), {zoom: 0.72, dur: RISE_SEC})
@@ -1191,7 +1243,8 @@ export class BoardScene {
     this.app.audio.sfx('bonus')
     yield* this.banner(`NEW STAR · ${landmarkOf(to)}!`, {y: 39, color: C.gold, hold: 1.2})
     this.starMeteor = null
-    yield* this.shot(this.focusOf(player), {zoom: 1, dur: 0.9})
+    this.boardMusic()
+    yield* this.shot(this.focusOf(player), {zoom: BOARD_ZOOM, dur: 0.9})
   }
 
   meteorPosition() {
@@ -1264,6 +1317,7 @@ export class BoardScene {
     if (this.starMeteor?.phase === 'land') this.drawStarlight(g)
     this.drawSpaces(g)
     this.drawPlayers(g)
+    if (this.coinPop) this.drawCoinPop(g)
     if (this.starMeteor && this.starMeteor.phase !== 'land') this.drawMeteor(g)
     this.drawBranch(g)
     if (this.lightning) this.drawLightning(g)
@@ -1294,11 +1348,13 @@ export class BoardScene {
         starIcon(g, app.assets, x - 8 * s, y - 8 * s, s)
       }
     }
-    if (this.prompt) {
-      const w = Math.min(540, measure(g, this.prompt, 12) + 32)
-      const y = !this.game || this.v(this.active)?.space === OLYMPUS.start ? 329 : 315
-      pill(g, 320 - w / 2, y, w, 24, {border: C.marble, pulse: true, t: this.t})
-      text(g, this.prompt, 320, y + 16, {size: 12, color: C.white, align: 'center', maxWidth: w - 22})
+    const menu = this.widgets.find(w => w instanceof Menu && !(w instanceof ShopMenu) && w.seat === this.localSeat)
+    const prompt = this.prompt ?? (menu && this.localSeat != null ? PC_KEY_HELP : null)
+    if (prompt) {
+      const w = Math.min(540, measure(g, prompt, 12) + 32)
+      const y = 333
+      pill(g, 320 - w / 2, y, w, 21, {border: C.marble, pulse: true, t: this.t})
+      text(g, prompt, 320, y + 15, {size: 12, color: C.white, align: 'center', maxWidth: w - 22})
     }
     for (const w of this.widgets) w.draw(g)
   }
@@ -1482,6 +1538,25 @@ export class BoardScene {
     }
   }
 
+  drawCoinPop(g) {
+    const {v, sign, count, start} = this.coinPop
+    const top = Math.max(this.safeTop() + 53, v.y - this.app.sprites.height(v.id, SCALE) - 10)
+    for (let i = 0; i < count; i++) {
+      const t = (this.t - start - i * COIN_BEAT) / 0.55
+      if (t < 0 || t >= 1) continue
+      const x = v.x + (i % 3 - (Math.min(count, 3) - 1) / 2) * 23
+      const y = top - 42 * (sign > 0 ? easeOut(t) : 1 - t * t)
+      g.save(); g.globalAlpha *= Math.min(1, (1 - t) * 4)
+      g.translate(x, y); g.scale(0.6 + 0.4 * Math.abs(Math.cos(t * 8)), 1)
+      coinIcon(g, this.app.assets, -9, -9, 1.5)
+      if (sign < 0) {
+        ring(g, 0, 0, 8, C.red, 1, 3)
+        g.fillStyle = '#BD163B'; g.fillRect(-5, -2, 10, 4)
+      }
+      g.restore()
+    }
+  }
+
   drawPlayers(g) {
     const app = this.app
     // B2: players resting on the same space fan out (FAN px apart, alternating depth) so none hides another.
@@ -1523,10 +1598,11 @@ export class BoardScene {
       else if (v.counter > 0) {
         const k = clamp((this.t - (v.stepT ?? 0)) / STEP_T, 0, 1)
         const pop = Math.sin(k * Math.PI), accent = SEAT[v.seat]
-        const nearTop = this.cam.toScreen(x, top).y < 47
+        const safeTop = this.safeTop(), nearTop = top - 45 < safeTop
         const beside = this.spaces.get(v.space).shop ? 83 : nearTop ? 54 : 0
         const dx = x < WORLD_W / 2 ? beside : -beside
-        g.save(); g.translate(x + dx, top + (beside ? 20 : -20) - pop * 5)
+        const cy = Math.max(safeTop + 21, top + (beside ? 20 : -20) - pop * 5)
+        g.save(); g.translate(x + dx, cy)
         g.scale(1 + pop * 0.13, 1 + pop * 0.13)
         pill(g, -19, -16, 38, 32, {top: C.indigo, border: accent, lineWidth: 2.5})
         text(g, String(v.counter), 0, 8, {size: 23, weight: 900, color: C.white, align: 'center', outline: C.deep})
@@ -1541,12 +1617,15 @@ export class BoardScene {
     const hit = !d.spin && d.shown
     const age = hit ? this.t - d.hitT : 0
     const burst = clamp(age / 0.36, 0, 1)
-    const topEdge = this.cam.y - 180 / this.cam.zoom
-    const size = 42, step = 56
-    const above = y - topEdge >= (n > 1 ? 92 : 68)
-    // At the northern rim there is no room above the hair. Float beside the player instead.
-    if (!above) x += (x < WORLD_W / 2 ? 1 : -1) * (49 + n * step / 2)
-    const cy = above ? y - 32 : Math.max(topEdge + (n > 1 ? 78 : 48), y + 24)
+    const safeTop = this.safeTop(), size = 56, step = 68
+    // 타격 때 위로 튀는 14px과 늘어나는 면, 여러 개면 합계 배지까지 예약한다.
+    const minY = safeTop + (n > 1 ? 84 : 58)
+    const beside = this.game && y - 42 < minY
+    if (!this.game) x += (v.seat - 1.5) * 20   // 광장의 발판보다 블록이 넓다.
+    else if (beside) x += (x < this.cam.x ? 1 : -1) * (42 + n * step / 2)
+    const reach = 320 / this.cam.zoom - (n - 1) * step / 2 - 42
+    x = clamp(x, this.cam.x - reach, this.cam.x + reach)
+    const cy = Math.max(minY, y + (beside ? 20 : -48))
     for (let i = 0; i < n; i++) {
       const dx = x + (i - (n - 1) / 2) * step
       const bob = hit ? -Math.sin(easeOut(clamp(age / 0.28, 0, 1)) * Math.PI) * 14 : Math.sin(d.t * 8.5 + i * 1.4) * 4
@@ -1581,8 +1660,8 @@ export class BoardScene {
     }
     if (hit && n > 1) {
       const sum = d.shown.reduce((a, b) => a + b, 0)
-      pill(g, x - 25, cy - 62, 50, 20, {border: accent, reward: sum >= 15})
-      text(g, `= ${sum}`, x, cy - 47, {size: 14, color: C.white, align: 'center'})
+      pill(g, x - 25, cy - 82, 50, 20, {border: accent, reward: sum >= 15})
+      text(g, `= ${sum}`, x, cy - 67, {size: 14, color: C.white, align: 'center'})
     }
   }
 
@@ -1653,11 +1732,11 @@ export class BoardScene {
   }
 
   drawMapHUD(g) {
-    const {distance, seat} = this.mapView, keys = KEYCAPS[seat]
+    const {distance, seat} = this.mapView, keys = keycaps(this.input, seat)
     pill(g, 8, 6, 173, 26, {border: C.gold})
     starIcon(g, this.app.assets, 17, 10, 1.1)
     text(g, `Star · ${distance} ${distance === 1 ? 'step' : 'steps'} away`, 41, 24, {size: 13, color: C.white})
-    for (const [x,w,label] of [[245,154,'WASD / Arrows · Pan'],[404,135,`${keys.a} / Z · ${this.mapView.zoom === OVERVIEW ? 'Zoom in' : 'Full map'}`],[544,89,`${keys.b} / Esc · Back`]]) {
+    for (const [x,w,label] of [[245,154,'Arrows / WASD · Pan'],[404,135,`${keys.a} · ${this.mapView.zoom === OVERVIEW ? 'Zoom in' : 'Full map'}`],[544,89,`${keys.b} · Back`]]) {
       pill(g, x, 6, w, 26, {border: SEAT[seat]})
       text(g, label, x + w / 2, 23, {size: 12, align: 'center', color: C.white, maxWidth: w - 10})
     }
@@ -1673,12 +1752,12 @@ export class BoardScene {
     })
   }
 
-  // The camera clamps at the north rim: the active player's dice need the top edge there.
-  hudY() {
-    const focus = typeof this.follow === 'function' ? this.follow() : this.follow
-    if (!focus || this.cam.toScreen(focus.x, focus.y).y >= 142) return HUD_Y
-    const lowerEdge = this.widgets.some(w => w instanceof Speech && !w.top) ? 257 : this.prompt ? 305 : 352
-    return lowerEdge - CARD_H
+  hudY() { return HUD_Y }
+
+  // 화면 상단이 아니라 HUD 하단 + 18px을 월드 좌표로 바꾼다. 카메라 펀치도 반영한다.
+  safeTop() {
+    const {y, zoom} = this.cam
+    return y - 180 / zoom + (this.hudY() + CARD_H + 18) / zoom
   }
 
   // The overview leaves just a narrow strip of sky. Fold the ribbons into one-line medals
@@ -1730,25 +1809,25 @@ export class BoardScene {
       roundRectPath(g, 5, 5, 34, 34, 9)
       g.fillStyle = C.navy; g.fill?.(); g.strokeStyle = accent; g.lineWidth = 3; g.stroke?.()
       g.clip?.(); app.sprites.head(g, id, 5, 5, 34, playerPose(v)); g.restore()
-      roundRectPath(g, 5, 39, 34, 14, 5); g.fillStyle = accent; g.fill?.()
-      text(g, `P${v.seat + 1}`, 22, 50, {size: 11, weight: 900, color: C.deep, align: 'center', shadow: null})
-      if (this.game) rankMedal(g, rank, 109, 11, 25)
+      roundRectPath(g, 3, 31, 20, 13, 4); g.fillStyle = accent; g.fill?.()
+      text(g, `P${v.seat + 1}`, 13, 41, {size: 10, weight: 900, color: C.deep, align: 'center', shadow: null})
+      if (this.game) rankMedal(g, rank, 110, 9, 22)
       if (t - v.rankUpT < 1.15) {
-        const age = t - v.rankUpT, dy = y === HUD_Y ? 69 : -14
+        const age = t - v.rankUpT, dy = CARD_H + 13
         drawSparkles(g, age, {x: 85, y: -8, w: 46, h: 39}, {color: C.gold, size: 2, count: 12})
         text(g, rank === 1 ? 'NEW 1ST!' : 'RANK UP! ↑', 74, dy + 4, {align: 'center', size: 14, weight: 900,
           color: C.gold, outline: C.deep, alpha: easeOut((1.15 - age) / 0.3)})
       }
-      text(g, v.name, 45, 14, {size: 11, color: C.white, maxWidth: this.game ? 48 : 74})
+      text(g, v.name, 44, 12, {size: 11, color: C.white, maxWidth: this.game ? 52 : 74})
       const lift = since => since >= 0 && since < 0.42 ? Math.sin(Math.PI * since / 0.42) : 0
       const star = lift(t - v.starT), coin = lift(t - v.coinT)
-      starIcon(g, app.assets, STAR_X - 7 - star, COUNT_Y - 7 - 3 * star, 0.9 + star * 0.12)
-      text(g, String(v.stars), 60, 31 - 2 * star, {size: 14 + 2 * star, weight: 900, maxWidth: 16,
+      starIcon(g, app.assets, STAR_X - 7 - star, COUNT_Y - 6 - star, 0.8 + star * 0.1)
+      text(g, String(v.stars), 59, 27 - star, {size: 13 + star, weight: 900, maxWidth: 16,
         color: star ? C.gold : C.white})
-      coinIcon(g, app.assets, 79 - coin, COUNT_Y - 6 - 3 * coin, 1 + coin * 0.17)
-      text(g, String(v.coins), 94, 31 - 2 * coin, {size: 14 + 2 * coin, weight: 900, maxWidth: 26,
+      coinIcon(g, app.assets, 79 - coin, COUNT_Y - 6 - coin, 1 + coin * 0.12)
+      text(g, String(v.coins), 94, 27 - coin, {size: 13 + coin, weight: 900, maxWidth: 26,
         color: coin ? v.coinColor : C.white})
-      bagSlots(g, v.items, SLOT_X, SLOT_Y)
+      bagSlots(g, v.items, SLOT_X, SLOT_Y, 14)
       g.restore()
       if (g !== screen) {
         this.hudCards.set(id, {key, layer})
@@ -1769,7 +1848,9 @@ export class BoardScene {
     const rank = rows.findIndex(row => row.id === v.id) + 1
     const accent = ['#FFD95A', '#9AE8FF', '#FFA772', '#EAA9FF'][rank - 1]
     const age = this.t - start, k = easeOutBack(age / 0.27)
-    g.save(); g.translate(x, top - 25 - 3 * Math.sin(age * 6)); g.scale(k, k)
+    const safeTop = this.safeTop()
+    const cy = Math.max(safeTop + 42, top - 29 - 3 * Math.sin(age * 6))
+    g.save(); g.translate(x, cy); g.scale(k, k)
     if (rank === 1) {
       drawRays(g, 0, -8, 48, age, {color: C.gold, alpha: 0.85, count: 10})
       polygon(g, [[-14,-29],[-6,-23],[0,-35],[6,-23],[14,-29],[11,-12],[-11,-12]],

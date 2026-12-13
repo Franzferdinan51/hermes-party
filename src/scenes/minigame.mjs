@@ -9,13 +9,14 @@ import {KIND_LABEL, bgPath} from '../minigames/registry.mjs'
 import {C, SEAT, FONT, text, coinIcon, starIcon, rankMedal, rect, card, pill, keyCap, gradient, halo,
   polygon, drawRays, drawSparkles, roundRectPath, sweep, wings} from '../ui/draw.mjs'
 import {Anim, Banner, pop} from '../ui/widgets.mjs'
-import {KEYCAPS} from '../ui/input.mjs'
+import {KEYCAPS, PC_KEYCAPS} from '../ui/input.mjs'
 import {Co, wrap, easeOut, easeOutBack, clamp, lerp, rngFrom} from '../ui/util.mjs'
 import {seatOrderedPlayers, minigameInput} from './seats.mjs'
 
 const TEAM_COL = {A: '#3D5CF2', B: '#F26D6D'}
 const TEAM_NAME = {'1v3': ['SOLO', 'TEAM'], '2v2': ['BLUE', 'RED'], duel: ['CHALLENGER', 'RIVAL']}
 export const RULES_AUTO = 4
+export const FINISH_HOLD = 2.4
 export const RESULT_HOLD = 1.6
 export const PRACTICE_SEC = 10
 
@@ -56,8 +57,8 @@ export function duelOutcome(winners, order, stake, coinsOf) {
 
 // Shared by drawing, hover and tap handling. The gap between the buttons is inert.
 const ACTIONS = {
-  start: {x: 132, y: 310, w: 180, h: 38},
-  practice: {x: 328, y: 310, w: 180, h: 38},
+  start: {x: 132, y: 311, w: 180, h: 36},
+  practice: {x: 328, y: 311, w: 180, h: 36},
 }
 export function howtoTap({x, y}) {
   for (const [choice, box] of Object.entries(ACTIONS)) {
@@ -227,6 +228,8 @@ export class MinigameScene {
   enter() {
     this.previousSeat = this.app.input.localSeat ?? null
     this.app.input.setLocalSeat?.(this.viewerSeat)
+    // 같은 좌석이면 setLocalSeat가 초기화하지 않는다. 보드의 포인터를 조준에 넘기지 않는다.
+    if (this.previousSeat === this.viewerSeat) this.app.input.reset?.()
     this.app.hp.scene = 'minigame'
     this.app.hp.stage = 'teams'
     this.app.audio.bgm('minigame_intro')
@@ -337,16 +340,19 @@ export class MinigameScene {
       covered = true
       this.stage = 'play'
       this.app.hp.stage = 'play'
+      this.playStart = this.t
       this.stageT = 0
       this.start()
       this.app.audio.bgm('minigame', {index: trackIndex})
     }})
     while (!covered) yield 0
     while (!this.result) yield 0
-    // FINISH: the win/lose jingle ducks the minigame BGM (shared jingle duck, never a cut); the BGM keeps
-    // playing under the results card and crossfades to the board BGM on the iris back (BoardScene.enter).
-    // Round minigames and duels take this same path.
-    yield 0.5
+    // 앱에서 이미 배속을 적용했다. 자체 종료 연출도 같은 2.4초 안에 포함한다.
+    while (this.stageT + 1e-9 < FINISH_HOLD) yield 0
+    covered = false
+    this.app.wipe('iris', {onCovered: () => { covered = true }})
+    while (!covered) yield 0
+    this.finishFrame = null
     const humans = this.players.filter(p => !p.cpu).map(p => p.id)
     const won = humans.length === 0 || humans.some(id => this.result.winners.includes(id))
     this.app.audio.jingle(won ? 'minigame_win' : 'minigame_lose', {duck: true})
@@ -438,12 +444,27 @@ export class MinigameScene {
 
   /** Called by the app once the next scene is in place (screen covered): free the minigame instance now. */
   leave() {
+    if (this.app.input.localSeat === this.previousSeat) this.app.input.reset?.()
     this.app.input.setLocalSeat?.(this.previousSeat ?? null)
     this.relay?.close()
     this.app.canvas?.removeEventListener?.('pointermove', this.hoverButton)
     this.app.canvas?.removeEventListener?.('pointerleave', this.clearHover)
     try { this.inst?.dispose?.() } catch {}
-    this.inst = null
+    this.inst = this.finishFrame = null
+  }
+
+  beginFinish(internal = false) {
+    if (this.stage !== 'play') return
+    this.stage = this.app.hp.stage = 'finishHold'
+    this.stageT = 0
+    this.app.audio.sfx('finish')
+    if (!internal || !this.app.canvas?.cloneNode) return
+    // arena(lib-a)는 카드로 바뀐 뒤 휘슬이 울려 직전 필드를 보존한다. 팀전·결투·
+    // 레이저(lib-b)는 득점 시점에 울리므로 짧은 플래시 뒤의 슬로모션 프레임을 쓴다.
+    if (this.mg.kind === '4way' || this.mg.id === 'hades-roulette') {
+      this.finishFrame = this.app.canvas.cloneNode(false)
+      this.finishFrame.getContext('2d').drawImage(this.app.canvas, 0, 0)
+    } else this.freezeIn = 0.1
   }
 
   /** C1: ctx.bg = the loaded HD-2D background of this game, or null (draw-only, never changes results). */
@@ -453,7 +474,10 @@ export class MinigameScene {
       width: 640, height: 360, viewerSeat: this.viewerSeat, // 그리기 전용
       players: this.relay ? this.players : this.players.map(p => ({...p})),
       input: this.relay?.input ?? minigameInput(app.input, this.players),
-      sfx: name => app.audio.sfx(name),
+      sfx: (name, options) => {
+        if (name === 'finish' && this.stage !== 'practice') this.beginFinish(true)
+        else app.audio.sfx(name, options)
+      },
       drawHead: (g, id, x, y, size) => app.sprites.head?.(g, id, x, y, size),
       rng,
       speed: app.params.speed,
@@ -508,19 +532,29 @@ export class MinigameScene {
         this.practiceDone = true
       }
     }
-    if (this.stage !== 'play' || this.result) return
-    if (!this.relay) return this.simulate(dt, this.stageT)
+    if (this.stage !== 'play' && this.stage !== 'finishHold') return
     const relay = this.relay
-    relay.update(dt, this.app, () => this.simulate(TICK, relay.tick * TICK))
-    // 방장 이탈 직전의 마지막 프레임을 받은 새 방장도 확정 메시지를 보낼 수 있다.
-    if (this.proposed) relay.publish(this.proposed)
-    if (relay.finish) this.result = this.validate(relay.finish)
+    if (!this.result && relay) {
+      relay.update(dt, this.app, () => this.simulate(TICK, relay.tick * TICK))
+      // 방장 이탈 직전의 마지막 프레임을 받은 새 방장도 확정 메시지를 보낼 수 있다.
+      if (this.proposed) relay.publish(this.proposed)
+      if (relay.finish) this.result = this.validate(relay.finish)
+    } else if (!this.result) this.simulate(dt, this.t - this.playStart)
+    if (this.result) this.beginFinish()
   }
 
   simulate(dt, elapsed) {
     if (!this.inst || this.proposed) return
     try {
       const r = this.inst.update(dt)
+      // LAN이 한 프레임에 여러 틱을 따라잡아도 자체 카드로 넘어가기 전에 캡처한다.
+      if (this.freezeIn != null && (this.freezeIn -= dt) <= 0) {
+        this.freezeIn = null
+        const field = this.app.canvas.cloneNode(false), g = field.getContext('2d')
+        g.imageSmoothingEnabled = false
+        this.inst.draw(g)
+        this.finishFrame = field
+      }
       if (r) {
         const good = this.validate(r)
         if (!good) this.fail('result', new Error(`invalid result ${JSON.stringify(r)}`))
@@ -535,24 +569,34 @@ export class MinigameScene {
     if (this.stage === 'teams') return this.drawTeams(g)
     if (this.stage === 'rules') return this.drawHowTo(g)
     if (this.stage === 'practice') return this.drawPractice(g)
-    // play and results: the minigame keeps drawing its final frame under the results card.
-    if (this.inst) {
-      try {
-        g.save(); this.inst.draw(g); g.restore()
-        g.imageSmoothingEnabled = false
-      } catch (err) { g.restore(); this.fail('draw', err) }
-    } else this.drawHowTo(g, true)
     if (this.stage === 'results') {
-      // Fade to the same arena without the previous FINISH overlay behind the payouts.
       const bg = this.app.assets?.img(bgPath(this.mg.id))
-      g.save(); g.globalAlpha *= this.anim.k
+      g.save()
       if (bg) g.drawImage(bg, 0, 0, 640, 360)
       else rect(g, 0, 0, 640, 360, C.deep)
       drawRays(g, 320, 160, 350, this.t, {alpha: 0.28})
       drawSparkles(g, this.t, {}, {count: 52, speed: 26})
       g.restore()
-      this.drawResults(g)
+      return this.drawResults(g)
     }
+    if (this.finishFrame) g.drawImage(this.finishFrame, 0, 0)
+    else if (this.inst) {
+      g.save()
+      try { this.inst.draw(g) }
+      catch (err) { this.fail('draw', err) }
+      finally { g.restore() }
+    } else this.drawHowTo(g, true)
+    if (this.stage === 'finishHold') this.drawFinish(g)
+  }
+
+  drawFinish(g) {
+    // 중앙의 마지막 승부는 비워 두고 타이머 자리로 착지한다.
+    const scale = 1.18 - 0.18 * easeOutBack(this.stageT / 0.3)
+    g.save(); g.translate(320, 27); g.scale(scale, scale)
+    wings(g, 0, 0, 83, 48, C.gold)
+    pill(g, -90, -22, 180, 44, {top: C.peri2, bottom: C.navy, border: C.gold, lineWidth: 2.5})
+    text(g, 'FINISH!', 0, 11, {size: 31, weight: 900, color: C.white, align: 'center', outline: C.deep})
+    g.restore()
   }
 
   drawTeams(g) {
@@ -639,8 +683,8 @@ export class MinigameScene {
     drawRays(g, 320, -70, 550, t, {color: C.lilac, alpha: 0.22})
     drawSparkles(g, t)
     pop(g, this.anim.k, 320, 180, () => {
-      wings(g, 320, 21, 88, 56)
-      text(g, 'HOW TO PLAY', 320, 29, {size: 22, weight: 900, color: C.marble, outline: C.deep, align: 'center'})
+      wings(g, 320, 18, 86, 46)
+      text(g, 'HOW TO PLAY', 320, 26, {size: 20, weight: 900, color: C.marble, outline: C.deep, align: 'center'})
       this.drawPreview(g)
       this.drawRules(g)
       if (this.viewerSeat !== null) this.drawPCControls(g)
@@ -666,13 +710,14 @@ export class MinigameScene {
     pill(g, x, y + 4, w, h - 4, {fill: C.peri2, border: C.deep})
     pill(g, x, top, w, h - 4, {top: lit ? C.white : C.indigo, bottom: lit ? color : C.navy,
       border: lit ? C.white : color, pulse: true, lineWidth: 2, t: this.t})
-    keyCap(g, start ? 'A' : 'B', x + 16, top + 4, color, {w: 27, h: 27, size: 16, pressed, pulse: true, t: this.t})
+    const keys = this.viewerSeat == null ? {a: 'A', b: 'B'} : PC_KEYCAPS
+    keyCap(g, start ? keys.a : keys.b, x + 16, top + 4, color, {w: 26, h: 25, size: 16, pressed, pulse: true, t: this.t})
     text(g, start ? 'START' : 'PRACTICE', x + 104, top + 23, {size: 18, weight: 900, align: 'center',
       color: lit ? C.deep : C.white, shadow: null, maxWidth: w - 70})
   }
 
   drawPreview(g) {
-    const t = this.t, x = 19, y = 47, w = 304, h = 171, cx = x + w / 2
+    const t = this.t, x = 15, y = 43, w = 320, h = 180, cx = x + w / 2
     card(g, x - 5, y - 5, w + 10, h + 10, {r: 18, border: C.marble, glow: 0.38, lineWidth: 2, top: C.peri2})
     g.save()
     roundRectPath(g, x, y, w, h, 16); g.clip?.()
@@ -699,10 +744,12 @@ export class MinigameScene {
 
   drawRules(g) {
     const x = 355, w = 256
-    card(g, 340, 42, 286, 181, {r: 17, border: C.lilac, top: C.indigo, lineWidth: 2, rivets: true})
+    card(g, 345, 38, 281, 190, {r: 17, border: C.lilac, top: C.indigo, lineWidth: 2, rivets: true})
     // 조작 설명부터 공간을 확보하고, 가장 긴 팀전 규칙도 한 줄씩 모두 그린다.
     g.font = `bold 12px ${FONT}`
-    const controls = wrap(g, this.mg.controls, w)
+    const instructions = this.viewerSeat == null ? this.mg.controls :
+      this.mg.controls.replace(/\bA\b/g, PC_KEYCAPS.a).replace(/\bB\b/g, PC_KEYCAPS.b)
+    const controls = wrap(g, instructions, w)
     const split = 213 - controls.length * 14
     const space = split - 92
     let size = 14, rules
@@ -728,7 +775,7 @@ export class MinigameScene {
 
   drawPCControls(g) {
     const seat = this.viewerSeat, pl = this.players.find(p => p.seat === seat), accent = SEAT[seat]
-    card(g, 18, 233, 604, 66, {r: 14, border: accent, top: C.indigo})
+    card(g, 18, 237, 604, 56, {r: 14, border: accent, top: C.indigo})
     pill(g, 77, 242, 35, 19, {fill: accent, border: accent})
     text(g, `P${seat + 1}`, 94, 256, {size: 12, align: 'center', color: C.deep, shadow: null})
     if (!pl) { // LAN에서 다른 두 사람의 결투를 관전 중이다.
@@ -740,16 +787,16 @@ export class MinigameScene {
     const role = team ? TEAM_NAME[this.kind][team === 'A' ? 0 : 1] : 'YOU'
     text(g, role, 119, 256, {size: 11, color: accent, maxWidth: 69})
     text(g, pl.name, 77, 282, {size: 14, color: C.white, maxWidth: 111})
-    rect(g, 196, 243, 1, 46, C.peri2)
+    rect(g, 196, 243, 1, 43, C.peri2)
     const column = (x, title, keys, color, w) => {
       text(g, title, x, 254, {size: 12, color, align: 'center', maxWidth: w})
-      keyCap(g, keys, x - w / 2, 262, color, {w, h: 27, size: 14})
+      keyCap(g, keys, x - w / 2, 260, color, {w, h: 26, size: 15})
     }
     const aim = this.mg.id === 'grounding-check' || (this.mg.id === 'branch-prediction' && team === 'A')
     const move = this.mg.id === 'rate-limit-dash' ? 'Move · Mouse slide' : aim ? 'Move · Mouse aim' : 'Move'
-    column(282, move, 'WASD / Arrows', C.marble, 146)
-    column(440, 'A  ·  F / Enter', 'Space / Click', C.green, 136)
-    column(565, 'B  ·  Back', 'Q / Esc', C.lilac, 86)
+    column(282, move, 'Arrows', C.marble, 146)
+    column(440, 'Action · Click', PC_KEYCAPS.a, C.green, 136)
+    column(565, 'Back', PC_KEYCAPS.b, C.lilac, 86)
   }
 
   drawControls(g, pl, i) {
@@ -797,8 +844,8 @@ export class MinigameScene {
     g.globalAlpha = 1
     const left = Math.max(0, Math.ceil(PRACTICE_SEC - this.stageT))
     // 안내 띠가 끝나는 오른쪽 여백. 팀별 상단 점수판보다 아래에 둔다.
-    pill(g, 533, 39, 101, 18, {color: C.red, pulse: true, t: this.t})
-    text(g, `PRACTICE · ${left}s`, 584, 52, {size: 10, color: C.white, align: 'center', maxWidth: 92})
+    pill(g, 533, 36, 101, 16, {color: C.red, pulse: true, t: this.t})
+    text(g, `PRACTICE · ${left}s`, 584, 48, {size: 10, color: C.white, align: 'center', maxWidth: 92})
   }
 
   drawResults(g) {
@@ -905,7 +952,7 @@ export class MinigameScene {
       coinIcon(g, this.app.assets, -9, -9, 1.5); g.restore()
     }
     if (t >= RESULT_HOLD && (!this.relay || this.relay.net.isHost) && this.board.humanSeats?.().length) {
-      text(g, 'A / Click to continue', 623, 351, {size: 11, align: 'right', color: C.marble, outline: C.deep})
+      text(g, this.viewerSeat == null ? 'A / Click to continue' : 'C / Click to continue', 623, 351, {size: 11, align: 'right', color: C.marble, outline: C.deep})
     }
     g.restore()
   }

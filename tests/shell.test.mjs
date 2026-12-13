@@ -222,7 +222,7 @@ function boardRig({cpu = true, count = 4, speed = 1, auto = false} = {}) {
 }
 
 // 엔진의 실제 정산을 사용한다. 마지막 라운드의 보너스 스타는 다음 장면에서만 보인다.
-function ceremonyRig({duel = false, draw = false, seed = 5, rounds = 1} = {}) {
+function ceremonyRig({duel = false, draw = false, seed = 5, rounds = 1, stop = 'results', internal = false} = {}) {
   const {app, b} = boardRig({cpu: false})
   const [a, b2, c, d] = b.order
   b.game = new BoardGame(OLYMPUS, {players: b.order, seed, rounds, star: 'L27',
@@ -233,24 +233,63 @@ function ceremonyRig({duel = false, draw = false, seed = 5, rounds = 1} = {}) {
   const pending = duel ? {kind: 'duel'} : b.game.state.pending
   const mg = BY_KIND[pending.kind][0]
   const result = {ranking: duel ? [d, a] : [d, c, a, b2], winners: draw ? [] : [d]}
-  const scene = new MinigameScene(app, {mg: {...mg, create: () => ({update: () => result})},
+  let frames = 0
+  const scene = new MinigameScene(app, {mg: {...mg, create: ctx => ({
+    update() {
+      if (internal && ++frames === 1) ctx.sfx('finish')
+      return internal && frames < 80 ? null : result
+    },
+    draw(g) { g.fillText('FIELD', 45, 220) },
+  })},
     board: b, pending, duel: duel && {player: a, rival: d, stake: 10}})
   app.hp.minigamesPlayed = []; app.hp.duelsPlayed = []
   app.wipe = (_, {onCovered}) => onCovered()
   app.backToBoard = events => app.actions.push(events)
   const tick = () => { scene.update(1 / 60); app.input.endStep() }
-  for (let i = 0; i < 360 && scene.stage !== 'results'; i++) {
+  for (let i = 0; i < 450 && scene.stage !== stop; i++) {
     if (scene.stage === 'rules') app.input.pointer({x: 220, y: 325})
     tick()
   }
-  assert.equal(scene.stage, 'results')
-  const to = sec => { while (scene.stageT + 1e-8 < sec) tick() }
+  assert.equal(scene.stage, stop)
+  const to = sec => { while (scene.stage === stop && scene.stageT + 1e-8 < sec) tick() }
   const frame = () => {
     const g = canvasRig(); scene.drawResults(g)
     return g.calls.filter(([op]) => op === 'fillText').map(c => c[1])
   }
   return {app, b, scene, frame, to, tick}
 }
+
+test('finishHold: 호루라기 한 번, 경기장 위 2.4초, 아이리스가 덮인 뒤에만 정산', () => {
+  for (const internal of [false, true]) {
+    const {scene, app, b, tick, to} = ceremonyRig({stop: 'finishHold', internal})
+    assert.equal(app.hp.stage, 'finishHold')
+    const sounds = () => app.audio.trace.filter(e => e.name === 'finish')
+    assert.equal(sounds().length, 1)
+    const frame = () => {
+      const g = canvasRig(); scene.draw(g)
+      return g.calls.filter(([op]) => op === 'fillText').map(c => c[1])
+    }
+    let covered
+    app.wipe = (kind, opts) => { assert.equal(kind, 'iris'); covered = opts.onCovered }
+    for (const sec of [0.1, 1.2, 2.35]) {
+      to(sec)
+      app.input.pointer({x: 320, y: 200}); tick()
+      const words = frame()
+      assert.equal(words[0], 'FIELD')
+      assert.ok(words.includes('FINISH!') && !words.includes('BOARD STANDINGS'))
+      assert.equal(scene.stage, 'finishHold')
+      assert.equal(covered, undefined)
+    }
+    to(2.4)
+    assert.equal(typeof covered, 'function')
+    assert.equal(b.game.state.phase, 'minigame')
+    assert.equal(app.hp.minigamesPlayed.length, 0)
+    covered(); tick()
+    assert.equal(scene.stage, 'results')
+    assert.equal(app.hp.minigamesPlayed.length, 1)
+    assert.equal(sounds().length, 1)
+  }
+})
 
 test('시상식: 마지막 라운드 2→1위, 지급 중간값·역전 배지·효과음, 한 번만 정산', () => {
   const {app, b, scene, frame, to} = ceremonyRig()
@@ -323,6 +362,7 @@ test('보드: 실제 스타 구매 후 유성 추적 → 신전 배너 → 플�
   until(() => b.starMeteor?.phase === 'flight')
   const start = b.t
   assert.equal(b.cam.zoom, 0.72)
+  assert.equal(app.audio.bgmLog.at(-1), 'star_show')
   until(() => b.t >= start + 0.65)
   assert.equal(b.starSpace, from.id)
   assert.ok(Math.abs(b.cam.x - (from.x + to.x) / 2) < 70 && b.cam.y < (from.y + to.y) / 2 - 100)
@@ -335,7 +375,8 @@ test('보드: 실제 스타 구매 후 유성 추적 → 신전 배너 → 플�
   assert.ok(draw().some(([op, label]) => op === 'fillText' && label === 'NEW STAR · Colosseum Gate!'))
   assert.ok(app.cast.includes('nous-girl'))
   until(() => b.co.done)
-  assert.ok(!b.starMeteor && b.cam.settled && b.cam.zoom === 1)
+  assert.ok(!b.starMeteor && b.cam.settled && b.cam.zoom === 1.06)
+  assert.equal(app.audio.bgmLog.at(-1), 'board')
   assert.ok(Math.abs(b.screenOf(player).x - 320) < 1)
   b.co = new Co(b.playOne({...star, space: null, reason: 'frenzy', stars: 2, next: 'L14'}))
   for (let i = 0; i < 600 && !b.co.done; i++) { step(); assert.ok(!b.starMeteor) }
@@ -393,10 +434,11 @@ test('개인 화면: 사람 한 명의 실제 좌석을 넘기고 조작 안내�
     assert.equal(app.input.localSeat, seat)
     scene.draw(g)
     const labels = g.calls.filter(([op, , , y]) => op === 'fillText' && y > 230 && y < 305).map(c => c[1])
-    assert.equal(labels.includes('WASD / Arrows'), seat !== null)
+    assert.equal(labels.includes('Arrows'), seat !== null)
     if (seat !== null) {
       assert.deepEqual([...new Set(labels.filter(s => /^P[1-4]$/.test(s)))], [`P${seat + 1}`])
-      assert.match(labels.join(' '), /Space \/ Click/); assert.match(labels.join(' '), /Mouse/)
+      assert.ok(labels.includes('C') && labels.includes('X'))
+      assert.match(labels.join(' '), /Click/); assert.match(labels.join(' '), /Mouse/)
       const i = seat === 2 ? 1 : 0
       target.dispatchEvent(Object.assign(new Event('keydown'), {code: 'ArrowLeft'}))
       assert.ok(ctx.input.down(i, 'left'))
@@ -408,6 +450,21 @@ test('개인 화면: 사람 한 명의 실제 좌석을 넘기고 조작 안내�
     scene.leave(); assert.equal(app.input.localSeat, null)
     assert.ok(!app.input.anyPressed('a') && !app.input.codeDown('ArrowLeft'))
   }
+})
+
+test('개인 PC: 보드와 같은 좌석이라도 이전 포인터를 경기 조준에 사용하지 않는다', () => {
+  const {app, b} = boardRig({cpu: false, count: 1})
+  b.enter()
+  app.input.pointer({x: 20, y: 300})
+  const scene = new MinigameScene(app, {mg: BY_ID['grounding-check'], board: b, pending: {kind: '4way'}})
+  scene.enter()
+  assert.equal(app.input.localSeat, 0)
+  assert.equal(app.input.pointerPos, null)
+  app.input.pointer({x: 412, y: 179})
+  assert.deepEqual(scene.makeCtx(rngFrom(3)).input.pointer(0), {x: 412, y: 179})
+  scene.leave()
+  assert.equal(app.input.localSeat, 0)
+  assert.equal(app.input.pointerPos, null)
 })
 
 test('How-to-Play: practice timer clears the opening hint in Hot Potato Bomb', () => {
@@ -450,7 +507,7 @@ test('개인 PC: 모든 이동·확인 키는 지정 좌석만 누르고 공유 
   for (const seat of [0, 1, 2, 3]) {
     input.setLocalSeat(seat)
     for (const [action, codes] of Object.entries({up: ['KeyW', 'ArrowUp'], left: ['KeyA', 'ArrowLeft'],
-      down: ['KeyS', 'ArrowDown'], right: ['KeyD', 'ArrowRight'], a: ['Space', 'KeyF', 'Enter'], back: ['KeyQ', 'Escape']})) {
+      down: ['KeyS', 'ArrowDown'], right: ['KeyD', 'ArrowRight'], a: ['KeyC', 'KeyZ', 'Space', 'KeyF', 'Enter'], back: ['KeyX', 'KeyQ', 'Escape', 'Backspace']})) {
       for (const code of codes) {
         key(code)
         assert.deepEqual([...input.fresh], [`${seat}:${action}`], code)
@@ -507,6 +564,72 @@ test('board: finishing a solo game restores Enter to P2 before the next seat sel
   target.dispatchEvent(Object.assign(new Event('keydown'), {code: 'Enter'}))
   assert.ok(app.input.pressed(1, 'a')); assert.ok(!app.input.pressed(0, 'a'))
   step()
+})
+
+test('보드: 순서 결정과 시작금은 intro_order, 첫 별 소개는 star_show, 턴 배너 뒤 board', () => {
+  const {app, b, until} = boardRig()
+  b.enter()
+  until(() => b.orderRanks)
+  assert.deepEqual(app.audio.bgmLog, ['intro_order'])
+  assert.ok([...b.view.values()].every(p => p.coins === 0))
+  until(() => b.game)
+  assert.equal(app.audio.trace.filter(e => e.name === 'coin_big').length, 1)
+  assert.ok(b.game.state.players.every(p => p.coins === 10 && b.v(p.id).coins === p.coins))
+  assert.equal(app.audio.bgmLog.at(-1), 'intro_order')
+  const name = landmarkOf(b.spaces.get(b.starSpace))
+  until(() => b.widgets.some(w => w.title?.includes(name)))
+  assert.equal(b.widgets.find(w => w.title.includes(name)).hold, 1.6)
+  assert.equal(app.audio.bgmLog.at(-1), 'star_show')
+  until(() => b.active)
+  assert.deepEqual(app.audio.bgmLog, ['intro_order', 'star_show', 'board'])
+})
+
+test('보드: 일반·프렌지·잔액 제한 시 실제 금액만 한 닢씩 증감하고, 손실음은 매번 울린다', () => {
+  for (const amount of [3, -3, 6, -6, -2, 1]) {
+    const {app, b, step} = boardRig(), player = b.order[0], v = b.v(player)
+    const before = v.coins = amount === -2 ? 2 : amount === 1 ? 998 : 10
+    const reason = amount < 0 ? 'red' : 'blue', balance = before + amount
+    b.co = new Co(b.playOne({type: 'coins', reason, player, amount, balance}))
+    const seen = [before]
+    for (let i = 0; i < 180 && !b.co.done; i++) {
+      step()
+      if (seen.at(-1) !== v.coins) {
+        seen.push(v.coins)
+        assert.equal(app.hp.standings.find(p => p.id === player).coins, v.coins)
+      }
+    }
+    assert.ok(b.co.done)
+    assert.deepEqual(seen, Array.from({length: Math.abs(amount) + 1}, (_, i) => before + Math.sign(amount) * i))
+    const cues = app.audio.trace.filter(e => e.op === 'sfx').map(e => e.name)
+    assert.deepEqual(cues, amount < 0 ? Array(-amount).fill('coin_lose') : amount === 1 ? ['coin_one'] : Array(amount / 3).fill('coin_gain'))
+  }
+})
+
+test('보드: 턴 배너 뒤 0.25초, 주사위 타격 뒤 0.95초, 턴 종료 뒤 0.85초 숨을 고른다', () => {
+  for (const cpu of [false, true]) {
+    const {b, until, step} = startTurn({cpu, count: 2})
+    b.co = new Co(b.loop())
+    until(() => b.widgets.some(w => w instanceof Banner))
+    assert.equal(b.cam.shot.dur, 0.9)
+    assert.equal(b.widgets[0].hold, cpu ? 0.85 : 1.1)
+    until(() => !b.widgets.length)
+    const closed = b.t, v = b.v(b.active)
+    until(() => v.dice || b.widgets.some(w => w instanceof Menu))
+    assert.ok(Math.abs(b.t - closed - 0.25) < 0.04)
+    if (!cpu) {
+      until(() => b.widgets.some(w => w instanceof Menu && w.anim.v === 1))
+      step('a'); until(() => v.dice); step('a')
+    }
+    until(() => v.dice?.shown)
+    const hit = b.t
+    until(() => !v.dice)
+    assert.ok(Math.abs(b.t - hit - 0.95) < 0.04)
+    // 같은 시드의 분기에서도 양쪽 모두 첫 경로를 고른다.
+    for (let i = 0; i < 1200 && b.game.state.active === v.id; i++) step('a')
+    const end = b.t
+    until(() => b.active !== v.id)
+    assert.ok(Math.abs(b.t - end - 0.85) < 0.04)
+  }
 })
 
 test('board: opening visits the temple; order and regular spins wait through the very end of a jingle', () => {
@@ -588,6 +711,41 @@ test('board: four dice resolve to overhead ranks for 1.2s before the engine rece
   assert.equal(app.audio.trace.filter(e => e.name === 'dice_hit').length, 4)
 })
 
+test('보드: safeTop은 확대·축소와 타격 중에도 블록·합계·왕관·남은 칸을 HUD 아래에 둔다', () => {
+  const {b, until} = boardRig()
+  until(() => b.v(b.order[0]).dice)
+  const start = b.spaces.get(OLYMPUS.start), v = b.v(b.order[0])
+  const screenY = y => b.cam.toScreen(0, y).y
+  const centers = g => g.calls.filter(([op, x]) => op === 'translate' && x > 200)
+  const order = canvasRig()
+  b.drawPlayers(order)
+  const dice = centers(order).sort((a, b) => a[1] - b[1])
+  assert.equal(dice.length, 4)
+  for (const [, , y] of dice) assert.ok(screenY(y - 38) >= 69, `dice top: ${screenY(y - 38)}`)
+  assert.ok(dice.slice(1).every((d, i) => d[1] - dice[i][1] >= 72))
+  assert.equal(b.cam.zoom, 1.1)
+  assert.equal(b.cam.y, start.y - 98)
+  for (const zoom of [0.9, 1.06, 1.3]) {
+    b.cam.zoom = zoom; b.cam.y = v.y
+    for (const pl of b.view.values()) pl.dice = null
+    const g = canvasRig()
+    v.dice = {spin: false, t: 0, hitT: b.t - 0.09, faces: [1, 1, 1], shown: [10, 7, 9]}
+    b.drawDice(g, v, v.x, v.y - 84)
+    const cubes = centers(g)
+    assert.deepEqual(cubes.map(c => c[1] - cubes[0][1]), [0, 68, 136])
+    for (const [, , y] of cubes) assert.ok(screenY(y - 42) >= 69)
+    const sum = g.calls.find(([op, label]) => op === 'fillText' && label === '= 26')
+    assert.ok(screenY(sum[3] - 16) >= 69)
+    g.calls.length = 0
+    b.orderRanks = {start: b.t - 0.16, rows: [v]}
+    b.drawRank(g, v, v.x, v.y - 84)
+    assert.ok(screenY(centers(g)[0][2] - 40) >= 69)
+    b.orderRanks = null; v.dice = null; v.counter = 5; v.stepT = b.t - 0.1
+    g.calls.length = 0; b.drawPlayers(g)
+    assert.ok(screenY(centers(g)[0][2] - 20) >= 69)
+  }
+})
+
 test('board: multi-dice total and walking counter are readable without extended canvas or blur', () => {
   const {b} = boardRig()
   const v = b.v(b.order[0]), g = canvasRig()
@@ -666,6 +824,32 @@ test('보드: 멈춘 HUD만 재사용하고 아이템·메달·코인 변경은 
   assert.ok(g.calls.some(([op, label]) => op === 'fillText' && label === '12'))
 })
 
+test('보드 개인 PC: 실제 P3 좌석에 Arrows · C / X를 연결하고 지도에서 같은 키로 복귀', () => {
+  const {app, b, until, step} = startTurn({cpu: false, count: 1})
+  const player = b.players[0]
+  player.seat = b.v(player.id).seat = 2
+  b.enter()
+  assert.equal(app.input.localSeat, 2)
+  const target = new EventTarget()
+  app.input.attach(target)
+  const key = code => {
+    for (const type of ['keydown', 'keyup']) target.dispatchEvent(Object.assign(new Event(type), {code}))
+    step()
+  }
+  until(() => b.widgets.some(w => w instanceof Banner))
+  assert.match(b.widgets[0].sub, /P3 · Arrows · C \/ X/)
+  const menu = () => b.widgets.find(w => w instanceof Menu && w.anim.v === 1 && w.chosen === null)
+  until(menu)
+  const g = canvasRig(); menu().draw(g)
+  assert.ok(g.calls.some(([op, label]) => op === 'fillText' && label === 'C'))
+  key('ArrowUp'); key('KeyC'); until(() => b.mapView && b.cam.settled)
+  g.calls.length = 0; b.drawMapHUD(g)
+  for (const key of ['Arrows', 'C', 'X']) assert.ok(g.calls.some(([op, label]) => op === 'fillText' && label.startsWith(key)))
+  key('KeyX'); until(menu)
+  assert.equal(b.mapView, null)
+  assert.deepEqual(b.game.trace, [])
+})
+
 test('board: action menu tap targets follow the visible rows and skip disabled choices', () => {
   const {b, app, step, until} = startTurn({cpu: false})
   const menu = () => b.widgets.find(w => w instanceof Menu && w.anim.v === 1)
@@ -698,7 +882,7 @@ test('board: inspect the map with arrows and WASD, return without rolling, then 
   step('a'); until(() => b.cam.settled && b.cam.zoom === 0.25)
   app.input.pointer({x: 490, y: 20}); step(); until(() => b.cam.settled && b.cam.zoom === 0.5)
   app.input.codes.add('Escape'); step()
-  until(menu); assert.equal(b.cam.zoom, 1)
+  until(menu); assert.equal(b.cam.zoom, 1.06)
   assert.deepEqual(b.game.trace, [])
   step('down'); step('a'); until(menu)
   assert.ok(menu().options.some(o => o.label === 'Double Dice'))
