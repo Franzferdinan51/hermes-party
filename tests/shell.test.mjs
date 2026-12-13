@@ -14,7 +14,7 @@ import {SelectScene} from '../src/scenes/select.mjs'
 import {ResultsScene} from '../src/scenes/results.mjs'
 import {BoardScene, OVERVIEW, landmarkOf} from '../src/scenes/board.mjs'
 import {OLYMPUS, BOARD_ART} from '../src/engine/boards/olympus.mjs'
-import {BoardGame} from '../src/engine/engine.mjs'
+import {BoardGame, rankStandings} from '../src/engine/engine.mjs'
 import {chooseAction} from '../src/engine/cpu.mjs'
 import * as ui from '../src/ui/draw.mjs'
 import {Transition} from '../src/ui/transition.mjs'
@@ -1099,6 +1099,170 @@ test('select: solo via the original tap boxes; labelled previews do not spend ga
   tap(58, 29); assert.equal(scene.seats[0].locked, null)
   tap(205, 96); scene.update(0.6); scene.update(1.5)
   assert.deepEqual(app.actions, [[0]])
+})
+
+// 마지막 미니게임 직후: 보드에는 지급 전 값, results 이벤트에는 지급 후 값이 있다.
+function grandFinal(count, {tie = false, auto = false} = {}) {
+  const {app, b} = boardRig({auto, cpu: auto})
+  const [a, b2, c, d] = b.order
+  b.rounds = count === 6 ? 20 : count === 3 ? 15 : 10
+  const awards = [
+    ['minigame', 'Minigame Star', [d]], ['coin', 'Coin Star', [b2]], ['happening', 'Happening Star', [a, c]],
+    ['running', 'Running Star', [c, d]], ['item', 'Item Star', [b2]], ['unlucky', 'Unlucky Star', b.order],
+  ].slice(0, count).map(([kind, title, players], i) => ({type: 'bonus-star', kind, title, players, value: i + 1}))
+  const players = b.order.map((id, i) => {
+    const coins = tie && i === 1 ? 35 : 35 - 10 * i
+    Object.assign(b.v(id), {stars: 1, coins})
+    return {id, coins, stars: 1 + awards.filter(e => e.players.includes(id)).length}
+  })
+  const standings = rankStandings(players)
+  standings[0].stats = {minigamesWon: 11, minigameCoins: 124, steps: 103, itemsUsed: 7, happenings: 8, redSpaces: 9}
+  const winners = standings.filter(p => p.rank === 1).map(p => p.id)
+  const events = [...awards, {type: 'results', standings, winners}]
+  const wipes = []
+  app.wipe = (kind, {onCovered}) => { wipes.push(kind); onCovered() }
+  const scene = new ResultsScene(app, {board: b, events})
+  scene.enter()
+  const step = (dt = 1 / 60) => { scene.update(dt); app.input.endStep() }
+  const until = fn => {
+    for (let i = 0; i < 2400 && !fn(); i++) step()
+    assert.ok(fn(), `${scene.stage} @ ${scene.t}: ${fn}`)
+  }
+  const frame = () => {
+    const g = canvasRig(); app.cast.length = 0
+    scene.draw(g); assert.equal(g.globalAlpha, 1)
+    return g.calls.filter(([op]) => op === 'fillText')
+  }
+  const labels = () => frame().map(([, label]) => label)
+  const sounds = name => app.audio.trace.filter(e => e.name === name).length
+  return {app, b, scene, step, until, frame, labels, awards, standings, winners, sounds, wipes}
+}
+
+test('결산: Classic 3개를 차례로 지급하고 4→3→2위 이후에만 우승 팡파르를 울린다', () => {
+  const {app, b, scene, until, labels, awards, standings, winners, sounds, wipes} = grandFinal(3, {auto: true})
+  assert.equal(scene.stage, 'pre')
+  assert.ok(labels().includes('15 turns complete!'))
+  assert.ok(app.cast.includes('nous-girl') && b.order.every(id => app.cast.includes(id)))
+  assert.deepEqual(app.hp.standings.map(r => r.stars), [1, 1, 1, 1])
+  for (const [i, e] of awards.entries()) {
+    until(() => scene.award?.kind === e.kind)
+    assert.equal(scene.stage, 'bonus'); assert.ok(sounds('roulette') > i)
+    until(() => sounds('bonus') > i)
+    assert.ok(labels().includes(e.title)); assert.equal(sounds('star_get'), i + 1)
+    assert.ok(e.players.every(id => b.v(id).stars === 1), '발표만으로는 별이 늘지 않는다')
+    until(() => e.players.every(id => b.v(id).stars === 2))
+    assert.ok(labels().includes('+1'))
+  }
+  until(() => scene.stage === 'podium')
+  assert.deepEqual(wipes, ['stripe']); assert.equal(app.audio.bgmLog.at(-1), 'results')
+  assert.equal(app.hp.scene, 'results'); assert.deepEqual(app.hp.winners, winners)
+  assert.deepEqual(app.hp.standings, standings.map(r => ({...r, name: b.nameOf(r.id)})))
+  for (let n = 1; n <= 3; n++) {
+    until(() => scene.revealed === n); labels()
+    assert.deepEqual(app.cast, standings.slice(-n).map(r => r.id))
+    assert.equal(sounds('menu_ok'), n); assert.equal(sounds('game_end'), 0)
+  }
+  until(() => scene.done)
+  assert.equal(sounds('game_end'), 1); assert.equal(sounds('star_get'), 3)
+  assert.equal(scene.stage, 'menu'); assert.ok(labels().includes('HERMES PARTY SUPERSTAR!'))
+  assert.equal(app.rng(), rngFrom(3)())
+})
+
+test('결산: Party 6종의 비행 중 점수 유지, 4→1위 이동, 동시 수상과 역전 배지', () => {
+  const {app, scene, b, step, until, labels, frame, awards, sounds, standings} = grandFinal(6)
+  const last = b.order[3]
+  const nameX = () => frame().find(([, s]) => s === b.nameOf(last))[2]
+  const right = nameX()
+  assert.ok(labels().includes('20 turns complete!'))
+  const original = structuredClone(scene.events)
+  for (const [i, award] of awards.entries()) {
+    until(() => scene.award?.kind === award.kind)
+    step(0.65); assert.equal(sounds('roulette'), i + 1); assert.equal(sounds('bonus'), i)
+    step(1); assert.ok(labels().includes(award.title))
+    if (!i) {
+      const star = {width: 16}, g = canvasRig()
+      app.assets.images.set('assets/ui/star.png', star)
+      g.drawImage = (...args) => g.calls.push(['image', ...args])
+      scene.draw(g); app.assets.images.delete('assets/ui/star.png')
+      assert.ok(g.calls.some(([op, im, x, y, w]) => op === 'image' && im === star && w > 30 && x > 320 && x < right && y > 95 && y < 230))
+      assert.equal(b.v(last).stars, 1)
+    }
+    step(0.55); assert.ok(labels().includes('+1'))
+    assert.equal(sounds('star_get'), i + 1)
+    step(0.78)
+    const mid = nameX()
+    step(0.72)
+    if (!i) {
+      assert.ok(nameX() < mid && mid < right)
+      assert.equal(app.hp.standings[0].id, last)
+      assert.ok(labels().includes('NEW 1ST!'))
+    }
+    if (award.kind === 'running') assert.ok(labels().includes('RANK UP! ↑'))
+    assert.deepEqual(frame(), frame())
+  }
+  until(() => scene.done)
+  assert.equal(sounds('bonus'), 6); assert.equal(sounds('star_get'), 6)
+  for (const row of standings) assert.equal(b.v(row.id).stars, row.stars)
+  assert.deepEqual(scene.events, original)
+})
+
+test('결산: 보너스 OFF면 바로 시상대로, 공동 1위는 같은 박자에 공개한다', () => {
+  const {app, scene, step, until, labels, sounds, winners} = grandFinal(0, {tie: true})
+  assert.ok(labels().some(s => s.includes('Bonus Stars are off')))
+  step(3); assert.equal(scene.stage, 'podium')
+  until(() => scene.revealed === 2); labels()
+  assert.ok(winners.every(id => !app.cast.includes(id)))
+  until(() => scene.revealed > 2); assert.equal(scene.revealed, 4)
+  until(() => scene.done); assert.ok(labels().includes('Shared victory!'))
+  assert.deepEqual(app.hp.winners, winners); assert.equal(winners.length, 2)
+  assert.ok(winners.every(id => app.cast.includes(id)))
+  for (const name of ['roulette', 'star_get', 'bonus']) assert.equal(sounds(name), 0)
+  assert.equal(sounds('game_end'), 1)
+})
+
+test('결산: C/X와 클릭으로 기록표 전환, 통계 누락은 0, 방향키로 재경기·타이틀 선택', () => {
+  for (const dest of ['select', 'title']) {
+    const {app, scene, step, until, labels, frame} = grandFinal(6)
+    const target = new EventTarget(); app.input.attach(target)
+    const key = code => {
+      for (const type of ['keydown', 'keyup']) target.dispatchEvent(Object.assign(new Event(type), {code}))
+      step()
+    }
+    const tap = label => {
+      const [, , x, y] = frame().find(([, s]) => s === label)
+      app.input.pointer({x, y}); scene.update(1 / 60)
+      assert.ok(!app.input.anyPressed('a')); app.input.endStep()
+    }
+    until(() => scene.done)
+    assert.ok(labels().includes('Match Stats'))
+    const snapshot = structuredClone(app.hp.standings)
+    key('KeyC'); assert.equal(scene.stage, 'stats')
+    const report = frame()
+    for (const [i, label] of ['Minigame wins', 'Minigame coins', 'Steps walked', 'Items used', '? Spaces', 'Red Spaces'].entries()) {
+      const y = report.find(([, s]) => s === label)[3]
+      assert.deepEqual(report.filter(([, s, , py]) => py === y && /^\d+$/.test(s)).map(c => c[1]),
+        [String([11, 124, 103, 7, 8, 9][i]), '0', '0', '0'])
+    }
+    assert.ok(labels().includes('Bonus Stars'))
+    const g = canvasRig(), star = {width: 16}
+    app.assets.images.set('assets/ui/star.png', star)
+    g.drawImage = (...args) => g.calls.push(['image', ...args])
+    scene.draw(g); app.assets.images.delete('assets/ui/star.png')
+    const badges = g.calls.filter(([op, im]) => op === 'image' && im === star)
+    for (const [label, count] of [['Bonus Stars', 11], ['Peak coins', 1], ['Red Spaces', 4], ['Minigame wins', 0]]) {
+      const line = report.find(([, s]) => s === label)
+      assert.ok(line, label)
+      assert.equal(badges.filter(([, , , y, , h]) => y <= line[3] && y + h >= line[3]).length, count, label)
+    }
+    key('KeyX'); assert.equal(scene.stage, 'menu')
+    tap('Match Stats'); assert.equal(scene.stage, 'stats')
+    tap('Podium'); assert.equal(scene.stage, 'menu')
+    assert.deepEqual(app.hp.standings, snapshot); assert.ok(scene.done)
+    assert.equal(app.hp.scene, 'results'); assert.deepEqual(app.actions, [])
+    key('ArrowDown'); key('ArrowUp')
+    key(dest === 'select' ? 'ArrowRight' : 'ArrowLeft'); key('KeyC'); key('KeyC')
+    assert.deepEqual(app.actions, [dest])
+  }
 })
 
 test('results: joint champions keep both places, replays and Title respond to distinct taps', () => {
