@@ -23,7 +23,7 @@ The first click or key press unlocks audio. Choose **LOCAL PLAY** for a shared k
 
 A mouse click or tap counts as P1's `A`. On character select you can also click a face to move there and click it again to pick it.
 
-Flow: title → seats (each HUMAN / CPU / OFF, 1-4 on, START needs a human, or WATCH CPUS) → character select (35 developers + Random, no duplicates) → order roll → 10 turns on the board → minigame roulette, teams card, How-to-Play card, minigame, results card after every round → Final 5 Frenzy from turn 6 (friend spaces become duel spaces; a duel is a real 2-player duel minigame) → bonus stars → podium → Play again.
+Flow: title → seats (each HUMAN / CPU / OFF, 1-4 on, START needs a human, or WATCH CPUS) → character select (35 developers + Random, no duplicates) → order roll → 10 turns on the board → minigame roulette, teams card, How-to-Play card, minigame, [awards ceremony](#after-the-round) after every round → Final 5 Frenzy from turn 6 (friend spaces become duel spaces; a duel is a real 2-player duel minigame) → bonus stars → podium → Play again.
 
 URL options: `?seed=N` gives a reproducible game, `?mute=1` turns audio off, and `?auto=1&speed=8&seed=7` runs autoplay (4 random CPUs, muted, everything sped up). Autoplay keeps `window.__HP = {scene, stage, round, rounds, standings, events, errors, minigamesPlayed, duelsPlayed, transitions, maxCovered, bgmLog}` up to date.
 
@@ -72,14 +72,38 @@ The landing player gets a short challenge. Use directions and A, or tap the choi
 - **Scales of Fate** — pass or risk 5 coins. Stop the needle in gold for +10.
 - **Hermes Slots** — stop three reels. A triple pays 15, a pair pays 6 and a miss costs 3.
 
+## Minigames
+
+The roulette draws from **22 minigames**. Each kind has its own shuffled bag. You play every game in that bag before it refills, and the first game after a refill is never the one you just played. Even back-to-back battles stay in the battle pool.
+
+| Kind | Games |
+| --- | --- |
+| 4-Player (9) | Lead Out!, Bumper Island, Sky Launch, Hot Potato Bomb, Globe Gunners, Crumble Temple, Scroll Squirm, Hexagon Olympus, Domino Rush |
+| 1 vs 3 (5) | Zeus Cannon, Treasure Heist, Temple Sniper, Ambrosia Conveyor, Claw of Zeus |
+| 2 vs 2 (4) | Balloon Pump!, Marble Paint, Chariot Hockey, Chariot Coaster |
+| Battle (2) | Laser Spin Arena, Hades Roulette |
+| Duel (2) | Quick-Draw Duel, Tug of Titans |
+
+In **Round 9**, the eight new games share one arena across screens. A shared keyboard gets an overview; solo and LAN players get a camera that follows their seat or role. Everyone still plays the same match.
+
+### After the round
+
+1. The winners jump on a four-tier podium as confetti falls.
+2. Coins fly to each player's card and the balances count up. Battles split the pot by finishing order.
+3. The cards slide into the new **board standings**. Watch for **RANK UP!** or **NEW 1ST!** when a payout changes the order.
+
+### Finding the next Star
+
+Buy a Star for 20 coins and watch it reach your counter. The camera then follows a meteor across the board. A pillar of light marks the new Star, and a banner names the nearest landmark before the camera returns to your player.
+
 ## Code
 
 - `src/main.mjs`: app, asset loading, scene manager (every change goes through a wipe), fixed sub-stepped loop, `__HP` autoplay hook, error capture.
 - `src/audio.mjs`: audio director. BGM loops seamlessly using the manifest `loopStart/loopEnd`. Every BGM change is a 0.7 s equal-power crossfade. Jingles (turn, star, podium and minigame/duel results) duck the BGM by 9 dB with 0.15 s ramps; after a result the board BGM crossfades back in over 0.7 s. A limiter on the master keeps mashed sfx under 0 dBFS. Missing manifest entries play nothing and never throw.
 - `server/index.mjs` and `src/net/client.mjs`: static hosting, room lifecycle and WebSocket relay. Board choices use a decision number, seat and phase. Each client applies the server echo once, even when it arrives during an animation. Green-event previews are separate from the scoring action.
-- `src/scenes/`: `title`, `lobby`, `select`, `board` (engine events played back as animations, camera lerp, reward/speech holds), `minigame` (teams → How-to-Play card with practice → play → results card; passes `ctx.bg`, the game's `assets/bg/mg/<id>.png`; a minigame that throws is replaced by a random result and logged), `results`.
+- `src/scenes/`: `title`, `lobby`, `select`, `board` (engine events played back as animations, camera lerp, reward/speech holds), `minigame` (teams → How-to-Play card with practice → play → awards ceremony; passes `ctx.bg`, the game's `assets/bg/mg/<id>.png`; a minigame that throws is replaced by a random result and logged), `results`.
 - `src/ui/`: drawing helpers and sprites, input, transitions (iris and diagonal stripe; screen fully covered ≤ 0.06 s), widgets (speech typewriter, menus, banners, floating coins), roulette, roster.
-- `src/minigames/registry.mjs`: the 14 minigames grouped by kind: 4-player (Lead Out!, Bumper Island, Sky Launch, Hot Potato Bomb, Globe Gunners, Crumble Temple), 1 vs 3 (Zeus Cannon, Treasure Heist, Temple Sniper), 2 vs 2 (Marble Paint, Balloon Pump!), battle (Laser Spin Arena), duel (Quick-Draw Duel, Tug of Titans). Picks come from a seeded shuffled bag per kind (MPDS): a game returns only after the kind's pool is used up and never plays twice in a row. Board duels draw from the duel pool; exactly one winner takes the stake, anything else is a tie.
+- `src/minigames/registry.mjs`: [minigame pools](#minigames), seeded shuffled bags and roulette rows. Board duels draw only from the duel pool; exactly one winner takes the stake, anything else is a tie.
 - Engine rules: `src/engine/README.md`.
 
 ## Tests

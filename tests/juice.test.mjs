@@ -2,6 +2,8 @@
 // draw() never touches rng and never changes state.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { BY_ID, MINIGAMES } from '../src/minigames/registry.mjs';
 import { createJuice, JUICE } from '../src/minigames/lib-fx/juice.mjs';
 
 function mulberry32(a) {
@@ -31,15 +33,26 @@ function makeG() {
 }
 const DT = 1 / 60;
 
+function gameCtx(mod, n = mod.kind === 'duel' ? 2 : 4) {
+  const ctx = makeCtx();
+  ctx.players.length = n;
+  for (const p of ctx.players) {
+    p.seat = p.index;
+    p.name = 'Dev ' + p.index;
+    if (mod.kind === '1v3') p.team = p.index === 0 ? 'A' : 'B';
+    if (mod.kind === '2v2') p.team = p.index < Math.ceil(n / 2) ? 'A' : 'B';
+  }
+  ctx.input = { down: () => false, pressed: () => false };
+  return ctx;
+}
+
 // Drive the public game loops, including their shared countdown/finish and last-five clocks.
-test('minigames: three ticks, one start/finish, only gameplay cues', async () => {
-  const { MINIGAMES } = await import('../src/minigames/registry.mjs');
+test('minigames: three ticks, one start/finish, only gameplay cues', () => {
+  const { sfx } = JSON.parse(readFileSync(new URL('../assets/audio-manifest.json', import.meta.url)));
   const allowed = new Set(['tick', 'start', 'finish', 'throw', 'power_shot', 'hit', 'wrong', 'coin_lose', 'jump', 'coin_one', 'coin_gain', 'coin_big', 'bonus']);
+  for (const name of allowed) assert.ok(sfx[name], `Missing gameplay cue: ${name}`);
   for (const mod of MINIGAMES) {
-    const ctx = makeCtx();
-    if (mod.kind === 'duel') ctx.players.length = 2;
-    if (['1v3', '2v2'].includes(mod.kind)) for (const p of ctx.players) p.team = p.index < (mod.kind === '1v3' ? 1 : 2) ? 'A' : 'B';
-    ctx.input = { down: () => false, pressed: () => false };
+    const ctx = gameCtx(mod);
     const game = mod.create(ctx);
     for (let i = 0; i < mod.durationSec * 60 + 2; i++) if (game.update(DT)) break;
     const log = ctx.sfxLog.map(([name]) => name);
@@ -50,41 +63,85 @@ test('minigames: three ticks, one start/finish, only gameplay cues', async () =>
   }
 });
 
-test('countdown: the beat and hint clear centre seats at every player count', async () => {
-  const { MINIGAMES } = await import('../src/minigames/registry.mjs');
-  for (const id of ['merge-conflict', 'cache-eviction', 'tug-of-weights']) {
-    for (const n of [2, 3, 4]) {
-      const ctx = makeCtx(), g = makeG(), tags = [], bodies = [], labels = [];
-      ctx.players.length = n;
-      for (const p of ctx.players) { p.cpu = false; p.name = 'Dev ' + p.index; }
-      ctx.input = { down: () => false, pressed: () => false };
-      const game = MINIGAMES.find(m => m.id === id).create(ctx);
-      for (const k of ['beginPath', 'moveTo', 'lineTo', 'closePath', 'rect', 'clip', 'fill', 'stroke', 'arc']) g[k] = () => {};
-      let x = 0, y = 0;
-      const stack = [];
-      g.save = () => stack.push([x, y]);
-      g.restore = () => { [x, y] = stack.pop(); };
-      g.translate = (dx, dy) => { x += dx; y += dy; };
-      g.drawImage = (img, dx, dy, w, h) => {
-        if (img === IMG) bodies.push([x + dx, y + dy, w, h]);
-      };
-      g.fillText = (s, dx, dy, max) => {
-        if (/^P\d( YOU)?$/.test(s)) {
-          const half = s.endsWith(' YOU') ? 22 : 11;
-          tags.push([x + dx - half, y + dy - 7, 2 * half, 12]);
-        }
-        if (g.fillStyle === '#0D0D24') return; // skip HUD drop shadows
-        // 52픽셀 배지에 양쪽 날개가 각각 최대 16픽셀 더 펼쳐진다.
-        if (s === '3' && Number(g.font.match(/(\d+)px/)[1]) > 24) labels.push([dx - 42, dy - 27, 84, 52]);
-        if (/^(Alternate LEFT|Press the shown|Stay off RED)/.test(s)) labels.push([dx - max / 2, dy - 12, max, 24]);
-      };
-      game.draw(g);
-      assert.equal(tags.length, n); assert.equal(bodies.length, n); assert.equal(labels.length, 2);
-      for (const [l, t, w, h] of labels) for (const [a, b, u, v] of [...tags, ...bodies]) {
-        assert.ok(a + u <= l || a >= l + w || b + v <= t || b >= t + h, `${id} x${n}: overlay at ${l},${t} covers ${a},${b}`);
+// Record the actual countdown panels rather than matching individual games' hint text.
+// The wide panel is the role/hint strip; the square one has wings extending 16px per side.
+function checkCountdown(game, n, where) {
+  const tags = [], seats = new Set(), bodies = [], panels = [], stack = [];
+  let x = 0, y = 0, sx = 1, sy = 1, counting = false, beat, panel;
+  const box = (cx, cy, w, h) => [x + cx * sx, y + cy * sy, Math.abs(w * sx) / 2, Math.abs(h * sy) / 2];
+  const g = new Proxy({
+    globalAlpha: 1,
+    save() { stack.push([x, y, sx, sy]); },
+    restore() { [x, y, sx, sy] = stack.pop(); },
+    translate(dx, dy) { x += sx * dx; y += sy * dy; },
+    scale(a, b) { sx *= a; sy *= b; },
+    measureText: s => ({ width: String(s).length * 6 }),
+    drawImage(img, dx, dy, w, h) {
+      // All four frame sets have transparent gutters of at least 5% on each side.
+      if (img === IMG) bodies.push(box(dx + w / 2, dy + h / 2, w * 0.9, h));
+    },
+    fillRect(dx, dy, w, h) {
+      if (w === 640 && h === 360 && g.fillStyle === '#0D0D243B') counting = true;
+    },
+    beginPath() { panel = null; },
+    roundRect(dx, dy, w, h) { panel = box(dx + w / 2, dy + h / 2, w, h); },
+    stroke() { if (counting && panel) panels.push(panel); },
+    fillText(s, dx, dy) {
+      if (g.fillStyle === '#0D0D24') return;
+      if (/^P[1-4]( YOU)?$/.test(s)) {
+        seats.add(s[1]);
+        tags.push(box(dx, dy, s.endsWith(' YOU') ? 58 : 26, 16));
       }
+      if (counting && /^[123]$/.test(s)) beat = s;
+    },
+  }, { get: (obj, key) => obj[key] ?? (() => {}) });
+  game.draw(g);
+  assert.equal(bodies.length, n, where);
+  assert.equal(seats.size, n, `${where}: missing seat tags`);
+  assert.ok(beat, `${where}: missing countdown`);
+  // Ignore the inset strokes and gloss; use the widest strip and largest disc.
+  panels.sort((a, b) => b[2] - a[2]);
+  const strip = panels.find(([, , w, h]) => w > h * 2);
+  const disc = panels.find(([, , w, h]) => w === h);
+  assert.ok(strip && disc, `${where}: missing hint or beat panel`);
+  const [cx, cy, radius] = disc;
+  const wings = [cx, cy, radius + 16, 10];
+  for (const [a, b, u, v] of [...bodies, ...tags]) {
+    for (const [l, t, w, h] of [strip, disc, wings]) {
+      assert.ok(Math.abs(a - l) >= w + u || Math.abs(b - t) >= h + v,
+        `${where}: ${beat} overlay at ${l},${t} covers ${a},${b}`);
+    }
+  }
+}
+
+test('countdown: shared-screen badges, roles and hints clear all seats in every game', () => {
+  for (const mod of MINIGAMES) {
+    for (const n of [2, 3, 4]) {
+      const ctx = gameCtx(mod, n);
+      for (const p of ctx.players) p.cpu = false;
+      const game = mod.create(ctx);
+      checkCountdown(game, n, `${mod.id} ×${n} entry`);
+      // Team roles switch to controls after 1.5s; even the fastest countdown lasts 1.8s.
+      for (let i = 0; i < 99; i++) game.update(DT);
+      checkCountdown(game, n, `${mod.id} ×${n} hint`);
       game.dispose();
     }
+  }
+});
+
+test('Round 9: all players stay clear of the countdown in each personal camera', () => {
+  const ids = ['scroll-squirm', 'hexagon-olympus', 'domino-rush', 'hades-roulette',
+    'ambrosia-conveyor', 'claw-of-zeus', 'chariot-hockey', 'chariot-coaster'];
+  for (const id of ids) {
+    const mod = BY_ID[id];
+    const ctx = gameCtx(mod);
+    for (const p of ctx.players) p.cpu = false;
+    const game = mod.create(ctx);
+    for (const p of ctx.players) {
+      ctx.viewerSeat = p.seat;
+      checkCountdown(game, ctx.players.length, `${id} P${p.seat + 1}`);
+    }
+    game.dispose();
   }
 });
 

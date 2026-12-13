@@ -1,6 +1,6 @@
 // Seat map (repair D2): ctx.players in SEAT order with a `seat` field, ctx.input maps index -> seat keys.
-// For all 14 minigames, with seats [0,2,3] on (seat 1 OFF) and a turn order different from seat order,
-// pressing seat 2's keys moves only the player whose label is P3 (except games where seat 2 physically pushes others),
+// For all 22 minigames, with seats [0,2,3] on (seat 1 OFF) and a turn order different from seat order,
+// pressing seat 2's keys moves P3 first (shared motion or collisions can also affect other players),
 // and every tag drawn right above a sprite (within TAG_R px) is that sprite's own seat.
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
@@ -22,14 +22,16 @@ const TEAMS = {
 // rate-limit-dash's camera follows the race leader and spreads runners sharing a lane (draw-only), so other
 // runners' screen x legitimately shifts when P3 moves; there only their frame and height must stay the same.
 const SCROLLS_X = new Set(['rate-limit-dash'])
-// Games whose rules couple the players, so seat 2's play legitimately moves others later: grounding-check (shared
-// wells, steals), cache-eviction (shove dash), branch-prediction (the solo chases the runners), all-reduce (one shared
-// team tower), gradient-descent (a finished run restarts every lane), tug-of-weights (one shared crate and rope).
-// There the first frame where idle and pressed runs differ must show the P3 character moving (cause before effect);
-// a seat mix-up (seat 2 keys driving P1/P4) fails that check.
-const COUPLED = new Set(['token-rush', 'grounding-check', 'cache-eviction', 'branch-prediction', 'all-reduce', 'gradient-descent', 'tug-of-weights',
-  // rate-limit-dash: cutting into an occupied lane bumps that runner back 20 px (plan 5 #3), so one seat's keys move another
-  'rate-limit-dash'])
+// A shared field, race, or score can move other sprites after the first input. Test the
+// initial response before those effects, then keep checking seat labels even in a pile-up.
+const COUPLED = new Set(['token-rush', 'grounding-check', 'cache-eviction', 'branch-prediction', 'all-reduce',
+  'gradient-descent', 'tug-of-weights', 'rate-limit-dash',
+  'scroll-squirm',   // shoulder checks and elimination
+  'domino-rush',     // all lanes project relative to the same race progress
+  'hades-roulette',  // only the active player pulls; later turns and knockouts shift
+  'chariot-hockey',  // paddle collisions and goal shake
+  'chariot-coaster', // riders lean together and both carts share a track projection
+])
 // Tag check: a sprite counts when some tag is drawn within TAG_R px of its head; it passes when one of its own tags
 // is within STACK px of the nearest tag (players stacked on one spot draw tags a few px apart). Mid-move frames of
 // the new games (a tumble down a lane, a runner passing under the solo's tag) can put a foreign tag nearer for a few
@@ -37,7 +39,7 @@ const COUPLED = new Set(['token-rush', 'grounding-check', 'cache-eviction', 'bra
 const TAG_R = 40
 const STACK = 4
 const TAG_OK = 0.9
-const DIRS = ['left', 'right', 'up', 'down']
+const P3_DIRS = ['KeyJ', 'KeyL', 'KeyI', 'KeyK']
 
 function rngFrom(seed) {
   let a = seed >>> 0
@@ -69,6 +71,8 @@ function recG() {
       log.sprites.push({pid: img.pid, f: img.f, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, x0, y0})
     },
     fillText(s, x, y) {
+      if (/^Turn · P/.test(s)) log.turn = s
+      if (/^Lever /.test(s)) log.lever = s
       const hit = /^P([1-4])\b/.exec(String(s))
       if (hit) { const [X, Y] = pt(x, y); log.labels.push({seat: Number(hit[1]) - 1, text: String(s), x: X, y: Y}) }
     },
@@ -80,25 +84,29 @@ function recG() {
   return {g, log}
 }
 
-// Seat 2 presses: a different direction every 0.2 s (edge + hold) and A every 0.3 s.
-function press(input, frame) {
-  input.endStep()
-  for (const k of [...DIRS, 'a']) input.held.delete(`2:${k}`)
-  const dir = DIRS[Math.floor(frame / 12) % 4]
-  input.held.add(`2:${dir}`)
-  if (frame % 12 === 0) input.fresh.add(`2:${dir}`)
-  if (frame % 18 === 0) { input.fresh.add('2:a'); input.held.add('2:a') }
+// Drive the physical shared-keyboard bindings through Input, not its internal seat sets.
+function press(target, frame) {
+  const key = (type, code) => target.dispatchEvent(Object.assign(new Event(type), {code}))
+  if (frame % 12 === 0) {
+    const index = (frame / 12) % P3_DIRS.length
+    if (frame) key('keyup', P3_DIRS.at(index - 1))
+    key('keydown', P3_DIRS[index])
+  }
+  if (frame % 18 === 0) key('keydown', 'KeyH')
+  if (frame % 18 === 1) key('keyup', 'KeyH')
 }
 
 function run(mod, seed, pressing) {
-  const input = new Input()
+  const input = new Input(), target = new EventTarget()
+  input.attach(target)
   const teams = TEAMS[mod.kind] ?? {}
   const players = seatOrderedPlayers(PEOPLE, {team: id => teams[id] ?? null, frames: frameSet})
   const ctx = {width: 640, height: 360, players, input: minigameInput(input, players), sfx() {}, rng: rngFrom(seed), speed: 1}
   const inst = mod.create(ctx)
   const frames = []
   for (let i = 0; i < SECONDS * 60; i += 1) {
-    if (pressing) press(input, i); else input.endStep()
+    input.endStep()
+    if (pressing) press(target, i)
     const r = inst.update(DT)
     const {g, log} = recG()
     inst.draw(g)
@@ -123,7 +131,7 @@ test('seat-ordered ctx.players: index = position, seat kept, input reads that se
 })
 
 for (const mod of MINIGAMES) {
-  test(`${mod.id}: seat 2 keys move only the P3 character; tags follow seats`, () => {
+  test(`${mod.id}: seat 2 keys drive P3; tags follow seats`, () => {
     const seed = 3
     const idle = run(mod, seed, false)
     const busy = run(mod, seed, true)
@@ -154,7 +162,7 @@ for (const mod of MINIGAMES) {
       const [good, all] = ok[p.id]
       assert.ok(all > 30 && good / all >= TAG_OK, `${mod.id}: seat ${p.seat} carries its own tag in ${good}/${all} frames`)
     }
-    // 2) Movement: pressing seat 2 changes the seat-2 sprite and no other sprite.
+    // 2) The first differing frame must include P3. Independent seats stay unchanged throughout.
     const n = Math.min(idle.frames.length, busy.frames.length)
     const moved = Object.fromEntries(PEOPLE.map(p => [p.id, 0]))
     let first = null
@@ -171,6 +179,16 @@ for (const mod of MINIGAMES) {
     }
     assert.ok(moved['dev-s2'] > 0, `${mod.id}: seat 2 keys did not move the P3 character ${JSON.stringify(moved)}`)
     assert.ok(first.ids.has('dev-s2'), `${mod.id}: frame ${first.i} first differs for ${[...first.ids]}, not P3`)
+    if (mod.id === 'hades-roulette') {
+      const frame = busy.frames[first.i]
+      assert.equal(frame.turn, 'Turn · P3')
+      assert.notEqual(frame.lever, idle.frames[first.i].lever, 'P3 changes the lever on its turn')
+    }
+    if (mod.id === 'chariot-coaster') {
+      // A lean moves the entire cart. Only the rider who pumped should be airborne.
+      const pumping = busy.frames[first.i].sprites.filter(s => s.f === 3).map(s => s.pid)
+      assert.deepEqual(pumping, ['dev-s2'])
+    }
     if (COUPLED.has(mod.id)) return
     assert.equal(moved['dev-s0'], 0, `${mod.id}: seat 2 keys moved P1 ${JSON.stringify(moved)}`)
     assert.equal(moved['dev-s3'], 0, `${mod.id}: seat 2 keys moved P4 ${JSON.stringify(moved)}`)

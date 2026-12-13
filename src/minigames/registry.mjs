@@ -1,16 +1,24 @@
-// Minigame registry (owned by shell): the 14 minigames grouped by kind, and the MPDS-style shuffled-bag picker.
+// Minigame registry (owned by shell): the 22 minigames grouped by kind, and the MPDS-style shuffled-bag picker.
 import tokenRush from './token-rush.mjs'
 import contextOverflow from './context-overflow.mjs'
 import rateLimitDash from './rate-limit-dash.mjs'
 import mergeConflict from './merge-conflict.mjs'
 import groundingCheck from './grounding-check.mjs'
 import cacheEviction from './cache-eviction.mjs'
+import scrollSquirm from './scroll-squirm.mjs'
+import hexagonOlympus from './hexagon-olympus.mjs'
+import dominoRush from './domino-rush.mjs'
 import jailbreakDodge from './jailbreak-dodge.mjs'
 import gpuHeist from './gpu-heist.mjs'
 import branchPrediction from './branch-prediction.mjs'
+import ambrosiaConveyor from './ambrosia-conveyor.mjs'
+import clawOfZeus from './claw-of-zeus.mjs'
 import pairProgramming from './pair-programming.mjs'
 import allReduce from './all-reduce.mjs'
+import chariotHockey from './chariot-hockey.mjs'
+import chariotCoaster from './chariot-coaster.mjs'
 import benchmarkShootout from './benchmark-shootout.mjs'
+import hadesRoulette from './hades-roulette.mjs'
 import gradientDescent from './gradient-descent.mjs'
 import tugOfWeights from './tug-of-weights.mjs'
 
@@ -18,9 +26,10 @@ export const KINDS = ['4way', '1v3', '2v2', 'battle', 'duel']
 
 export const MINIGAMES = [
   tokenRush, contextOverflow, rateLimitDash, mergeConflict, groundingCheck, cacheEviction,
-  jailbreakDodge, gpuHeist, branchPrediction,
-  pairProgramming, allReduce,
-  benchmarkShootout,
+  scrollSquirm, hexagonOlympus, dominoRush,
+  jailbreakDodge, gpuHeist, branchPrediction, ambrosiaConveyor, clawOfZeus,
+  pairProgramming, allReduce, chariotHockey, chariotCoaster,
+  benchmarkShootout, hadesRoulette,
   gradientDescent, tugOfWeights,
 ]
 
@@ -37,7 +46,7 @@ export const bgPath = id => `assets/bg/mg/${id}.png`
  * MPDS-style picker: one seeded shuffled bag per kind. A game comes back only after the kind's whole pool was
  * played, and never twice in a row when the pool has 2 or more games (also across a bag refill).
  * The same minigame never plays twice in a row across kinds either: `prev` is the last round minigame, and a
- * kind that cannot avoid it (pool of 1, e.g. battle) plays a 4way game instead, chosen at random apart from `prev`
+ * future single-game pool would play a 4way game instead, chosen at random apart from `prev`
  * and the 4way bag's next game (the 4way bag itself is not drawn from, so its order stays intact). The caller keeps
  * the round's kind (a battle stays a battle: pot + ranking payout; every 4way game returns a full ranking).
  * Duels use their own pool and do not count as the last round minigame.
@@ -86,7 +95,7 @@ export class MinigameBag {
 /**
  * Seeded pick of a minigame of `kind` from `bag` (a MinigameBag).
  * Returns {game, slots, target}: `slots` are the roulette rows (the pool the game came from, repeated up to 3 rows
- * when it is smaller; a battle fallback spins the 4way pool), `target` the row index of the game won.
+ * when it is smaller), `target` the row index of the game won.
  */
 export function pickMinigame(kind, rng, bag) {
   const game = bag.next(kind, rng)
