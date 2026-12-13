@@ -124,6 +124,31 @@ function canvasRig() {
   return g
 }
 
+test('포즈: 플레이어 12장과 진행자 4장의 경로 및 번호는 고정이다', () => {
+  assert.deepEqual(ui.POSE, {IDLE: 0, WALK_L: 1, WALK_R: 2, JUMP: 3, ACTION: 4, HURT: 5,
+    CHEER: 6, SULK: 7, BACK_IDLE: 8, BACK_L: 9, BACK_R: 10, FALL: 11})
+  assert.deepEqual(ui.MC_POSE, {TALK: 0, ANNOUNCE: 1, CLAP: 2, GASP: 3})
+  assert.deepEqual(ui.spritePaths('p'), Array.from({length: 12}, (_, i) => `assets/sprites/p/frame_${String(i).padStart(3, '0')}.png`))
+  assert.deepEqual(ui.mcPaths(), [0, 1, 2, 3].map(i => `assets/sprites/nous-girl/mc_00${i}.png`))
+})
+
+test('포즈: 중간 누락은 번호를 밀지 않고 환호와 MC만 점프 대체를 허용한다', () => {
+  const assets = new ui.Assets(), sprites = new ui.Sprites(assets), g = canvasRig(), drawn = []
+  g.drawImage = img => drawn.push(img)
+  const id = 'nous-girl', paths = ui.spritePaths(id)
+  const idle = {width: 100, height: 100}, jump = {width: 110, height: 110}, fall = {width: 120, height: 120}
+  assets.images.set(paths[0], idle).set(paths[3], jump).set(paths[11], fall)
+  assert.equal(sprites.frames(id)[11], fall)
+  for (const pose of [ui.POSE.ACTION, ui.POSE.CHEER, ui.POSE.FALL]) sprites.draw(g, id, pose, 50, 120, 1)
+  assert.equal(sprites.height(id, 1, ui.POSE.FALL), 120)
+  sprites.drawMC(g, ui.MC_POSE.CLAP, 1, 2)
+  assets.images.delete(paths[3]); sprites.drawMC(g, ui.MC_POSE.CLAP, 1, 2)
+  assets.images.clear(); sprites.drawMC(g, ui.MC_POSE.TALK, 1, 2)
+  const host = {width: 57, height: 96}
+  assets.images.set(ui.mcPaths()[1], host); sprites.drawMC(g, ui.MC_POSE.ANNOUNCE, 1, 2)
+  assert.deepEqual(drawn, [idle, jump, fall, jump, idle, host])
+})
+
 test('Olympus: cards, controls and deterministic light render without extended Canvas APIs', () => {
   const draw = t => {
     const g = canvasRig()
@@ -220,6 +245,46 @@ function boardRig({cpu = true, count = 4, speed = 1, auto = false} = {}) {
   }
   return {b, app, step, until}
 }
+
+function trackPoses(app, draw) {
+  const seen = new Map()
+  app.sprites.draw = (_, id, pose) => seen.set(id, pose)
+  app.sprites.drawMC = (_, pose) => seen.set('mc', pose)
+  return () => { seen.clear(); draw(canvasRig()); return seen }
+}
+
+test('보드 포즈: 북행 두 걸음 뒤 잠시 정지하고 앞을 보며, 주사위 타격은 점프와 구분한다', () => {
+  const {b, app, step, until} = boardRig(), player = b.order[0]
+  const frame = trackPoses(app, g => b.drawPlayers(g))
+  b.co = new Co(b.play([{type: 'move', player, from: 'L9', to: 'L10', remaining: 0},
+    {type: 'land', player, space: 'L10', kind: 'blue'}]))
+  step(); assert.equal(frame().get(player), ui.POSE.BACK_L)
+  until(() => b.v(player).walk > 0.1); assert.equal(frame().get(player), ui.POSE.BACK_R)
+  until(() => b.v(player).space === 'L10'); assert.equal(frame().get(player), ui.POSE.BACK_IDLE)
+  until(() => b.co.done); assert.equal(frame().get(player), ui.POSE.JUMP)
+  until(() => b.v(player).jumpT <= 0); assert.equal(frame().get(player), ui.POSE.IDLE)
+  const roll = boardRig()
+  const hit = trackPoses(roll.app, g => roll.b.drawPlayers(g))
+  roll.until(() => roll.b.v(player).dice?.shown)
+  assert.equal(hit().get(player), ui.POSE.ACTION)
+})
+
+test('보드 포즈: 손실·보상·별 거절·꼴찌 룰렛은 이벤트가 끝나면 해제된다', () => {
+  for (const [event, pose] of [
+    [{type: 'coins', amount: -3, balance: 7, reason: 'red'}, ui.POSE.HURT],
+    [{type: 'trap-trigger', space: 'L0'}, ui.POSE.HURT],
+    [{type: 'star', stars: 1}, ui.POSE.CHEER],
+    [{type: 'item', action: 'get', item: 'double-dice'}, ui.POSE.CHEER],
+    [{type: 'star-skip'}, ui.POSE.SULK],
+    [{type: 'frenzy-roulette', prize: 'coins-10'}, ui.POSE.SULK],
+  ]) {
+    const {b, app, step, until} = boardRig(), player = b.order[0]
+    const frame = trackPoses(app, g => b.drawPlayers(g))
+    b.co = new Co(b.playOne({...event, player}))
+    step(); assert.equal(frame().get(player), pose, event.type)
+    until(() => b.co.done); assert.equal(frame().get(player), ui.POSE.IDLE, event.type)
+  }
+})
 
 // 엔진의 실제 정산을 사용한다. 마지막 라운드의 보너스 스타는 다음 장면에서만 보인다.
 function ceremonyRig({duel = false, draw = false, seed = 5, rounds = 1, stop = 'results', internal = false} = {}) {
@@ -1148,6 +1213,33 @@ function grandFinal(count, {tie = false, auto = false, seats = 4} = {}) {
   return {app, b, scene, step, until, frame, labels, awards, standings, winners, sounds, wipes}
 }
 
+test('시상식 포즈: 보너스 발표, 피격과 낙하, 최종 순위에 맞춰 진행자와 선수가 반응한다', () => {
+  const {app, scene, until, sounds, standings} = grandFinal(3, {auto: true})
+  const frame = trackPoses(app, g => scene.draw(g))
+  assert.equal(frame().get('mc'), ui.MC_POSE.ANNOUNCE)
+  until(() => sounds('star_get') === 1)
+  assert.equal(frame().get(scene.award.players[0]), ui.POSE.CHEER)
+  assert.equal(frame().get('mc'), ui.MC_POSE.CLAP)
+  for (const row of standings.slice(1).reverse()) {
+    until(() => scene.cursor === row.id && scene.strikeTime != null)
+    assert.equal(frame().get(row.id), ui.POSE.HURT)
+    assert.equal(frame().get('mc'), ui.MC_POSE.GASP)
+    until(() => scene.boxPose(scene.boxes.findIndex(r => r.id === row.id)).y > 245)
+    assert.equal(frame().get(row.id), ui.POSE.FALL)
+  }
+  until(() => scene.stage === 'podium')
+  const podium = frame()
+  for (const row of standings) assert.equal(podium.get(row.id), row.rank === 1 ? ui.POSE.CHEER : ui.POSE.SULK)
+  assert.equal(podium.get('mc'), ui.MC_POSE.CLAP)
+})
+
+test('미니게임 포즈: 승자는 환호하고 나머지는 좌절한다', () => {
+  const {app, scene, to} = ceremonyRig()
+  to(0.8)
+  const poses = trackPoses(app, g => scene.drawResults(g))()
+  for (const p of scene.podium) assert.equal(poses.get(p.id), p.win ? ui.POSE.CHEER : ui.POSE.SULK)
+})
+
 test('결산: Classic 3개를 차례로 지급하고 4→3→2위 이후에만 우승 팡파르를 울린다', () => {
   const {app, b, scene, until, labels, awards, standings, winners, sounds, wipes} = grandFinal(3, {auto: true})
   assert.equal(scene.stage, 'pre')
@@ -1167,7 +1259,7 @@ test('결산: Classic 3개를 차례로 지급하고 4→3→2위 이후에만 �
   assert.deepEqual(wipes, ['flash']); assert.equal(app.audio.bgmLog.at(-1), 'results')
   assert.equal(app.hp.scene, 'results'); assert.deepEqual(app.hp.winners, winners)
   assert.deepEqual(app.hp.standings, standings.map(r => ({...r, name: b.nameOf(r.id)})))
-  labels(); assert.deepEqual(app.cast, standings.map(r => r.id))
+  labels(); assert.deepEqual(app.cast, ['nous-girl', ...standings.map(r => r.id)])
   assert.equal(sounds('hit'), 3)
   until(() => scene.done)
   assert.equal(sounds('game_end'), 1); assert.equal(sounds('star_get'), 3)
@@ -1355,12 +1447,24 @@ test('results: joint champions keep both places, replays and Title respond to di
     scene.stage = 'menu'; scene.menuAnim = new Anim()
     scene.rows = ['a', 'b'].map(id => ({id, rank: 1, name: id, stars: 2, coins: 999}))
     scene.update(0.3); scene.draw(g)
-    assert.deepEqual(app.cast, ['a', 'b'])
+    assert.deepEqual(app.cast, ['nous-girl', 'a', 'b'])
     app.input.pointer({x: 18, y: 98}); scene.update(0.02); app.input.endStep()
     assert.deepEqual(app.actions, [])
     app.input.pointer({x, y: 332}); scene.update(0.02)
     assert.deepEqual(app.actions, [dest]); assert.equal(app.input.pressed(0, 'a'), false)
   }
+})
+
+test('선택 포즈: 캐릭터를 확정하면 미리보기와 진행자가 함께 축하한다', () => {
+  const app = shellApp(), scene = new SelectScene(app)
+  scene.beginPick()
+  const frame = trackPoses(app, g => scene.drawPreview(g))
+  const id = app.roster[0].login
+  assert.equal(frame().get('mc'), ui.MC_POSE.TALK)
+  scene.receiveLock(scene.focus, id)
+  const locked = frame()
+  assert.equal(locked.get(id), ui.POSE.CHEER)
+  assert.equal(locked.get('mc'), ui.MC_POSE.CLAP)
 })
 
 test('select: preview follows a human even when the first seat is a CPU', () => {

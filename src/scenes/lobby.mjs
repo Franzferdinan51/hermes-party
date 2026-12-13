@@ -1,4 +1,4 @@
-import {C, FONT, SEAT, button, card, drawRays, drawSparkles, gradient, halo, pill, polygon, text, wings} from '../ui/draw.mjs'
+import {C, FONT, SEAT, MC_POSE, drawHost, button, card, drawRays, drawSparkles, gradient, halo, pill, polygon, text, wings} from '../ui/draw.mjs'
 import {PC_KEY_HELP} from '../ui/input.mjs'
 import {clamp, easeInOut, rngFrom} from '../ui/util.mjs'
 import {RULE_PILLS, cycleRule, drawPartyRules} from './select.mjs'
@@ -286,7 +286,7 @@ export class LobbyScene {
     drawRays(g, 320, y, 270, t, {alpha: 0.22, speed: 0.15})
     halo(g, 320, y, 115, C.peri, 0.88)
     wings(g, 320, y, 46, 106 + 16 * Math.sin(t * 6), C.marble)
-    this.app.sprites.draw(g, 'nous-girl', 3, 320, y + 43, 0.98, {outline: C.marble})
+    drawHost(this.app.sprites, g, this.reported ? MC_POSE.CLAP : MC_POSE.ANNOUNCE, 320, y + 43, 0.98, {outline: C.marble})
     text(g, '게임 입장 중...', 320, 209, {size: 23, color: C.marble, align: 'center', outline: C.deep})
     text(g, this.reported ? 'Waiting for players…' : 'Entering Olympus Colosseum…', 320, 233,
       {size: 13, color: C.white, align: 'center', outline: C.deep})

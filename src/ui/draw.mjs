@@ -383,19 +383,47 @@ function alphaBox(img) {
   }
 }
 
-export const spritePaths = login => [0, 1, 2, 3].map(k => `assets/sprites/${login}/frame_00${k}.png`)
+export const POSE = Object.freeze({
+  IDLE: 0, WALK_L: 1, WALK_R: 2, JUMP: 3, ACTION: 4, HURT: 5, CHEER: 6, SULK: 7,
+  BACK_IDLE: 8, BACK_L: 9, BACK_R: 10, FALL: 11,
+})
+export const MC_POSE = Object.freeze({TALK: 0, ANNOUNCE: 1, CLAP: 2, GASP: 3})
 
+// 매 프레임 경로 12개를 다시 만들지 않는다.
+const pathsByLogin = new Map()
+export function spritePaths(login) {
+  if (!pathsByLogin.has(login)) pathsByLogin.set(login, Object.freeze(Object.values(POSE).map(
+    k => `assets/sprites/${login}/frame_${String(k).padStart(3, '0')}.png`)))
+  return pathsByLogin.get(login)
+}
+const hostPaths = Object.freeze(Object.values(MC_POSE).map(k => `assets/sprites/nous-girl/mc_00${k}.png`))
+export const mcPaths = () => hostPaths
+
+const hostFallback = pose => pose === MC_POSE.TALK ? POSE.IDLE : POSE.JUMP
+// 구형 셸의 최소 렌더러에는 draw만 있다.
+export function drawHost(sprites, g, pose, x, y, scale, opts) {
+  if (sprites.drawMC) sprites.drawMC(g, pose, x, y, scale, opts)
+  else sprites.draw(g, 'nous-girl', hostFallback(pose), x, y, scale, opts)
+}
+
+const emptyBox = {x0: 0, y0: 0, x1: 99, y1: 99}
 export class Sprites {
   constructor(assets) { this.assets = assets; this.meta = new Map() }
-  frames(login) { return spritePaths(login).map(p => this.assets.img(p)).filter(Boolean) }
-  box(login, frame = 0) {
-    const key = frame ? `${login}:${frame}` : login
-    if (!this.meta.has(key)) {
-      const img = this.assets.img(spritePaths(login)[frame])
-      this.meta.set(key, img ? alphaBox(img) : {x0: 0, y0: 0, x1: 99, y1: 99})
-    }
-    return this.meta.get(key)
+  frame(login, pose) {
+    const paths = spritePaths(login)
+    return this.assets.img(paths[pose]) || (pose === POSE.CHEER && this.assets.img(paths[POSE.JUMP])) || this.assets.img(paths[POSE.IDLE])
   }
+  frames(login) {
+    const frames = spritePaths(login).map((_, i) => this.frame(login, i))
+    return frames.some(Boolean) ? frames : []
+  }
+  // 팩마다 캔버스 여백이 다르므로 실제로 표시되는 이미지의 발끝을 기준으로 삼는다.
+  bounds(img) {
+    if (!img) return emptyBox
+    if (!this.meta.has(img)) this.meta.set(img, alphaBox(img))
+    return this.meta.get(img)
+  }
+  box(login, frame = POSE.IDLE) { return this.bounds(this.frame(login, frame)) }
   /** Solid-colour silhouette of `img` (cached per image + colour); null where no canvas exists (headless tests). */
   silhouette(img, color) {
     this.sil ??= new Map()
@@ -446,14 +474,18 @@ export class Sprites {
     this.outCache.set(key, entry)
     return entry
   }
-  /**
-   * Draw frame `f` (0 idle, 1-2 walk, 3 jump) with the feet at (x, y).
-   * `outline: '#hex'` draws a cached ring of `outlineW` px around the figure (dark rim inside, colour outside).
-   */
-  draw(g, login, f, x, y, scale = 0.5, {flip = false, alpha = 1, outline = null, outlineW = 2} = {}) {
-    const img = this.assets.img(spritePaths(login)[f]) || this.assets.img(spritePaths(login)[0])
+  drawMC(g, pose, x, y, scale, opts) {
+    const img = this.assets.img(hostPaths[pose])
+    if (!img) return this.draw(g, 'nous-girl', hostFallback(pose), x, y, scale, opts)
+    this.paint(g, img, x, y, scale, opts)
+  }
+  draw(g, login, f, x, y, scale, opts) {
+    this.paint(g, this.frame(login, f), x, y, scale, opts)
+  }
+  /** 플레이어와 진행자는 발 위치와 외곽선 캐시를 공유한다. */
+  paint(g, img, x, y, scale = 0.5, {flip = false, alpha = 1, outline = null, outlineW = 2} = {}) {
     if (!img) return
-    const b = this.box(login)
+    const b = this.bounds(img)
     const w = Math.round(img.width * scale), h = Math.round(img.height * scale)
     const dx = Math.round(x - w / 2), dy = Math.round(y - (b.y1 + 1) * scale)
     g.save()
@@ -474,16 +506,14 @@ export class Sprites {
   }
   /** Height in px of the drawn figure (feet to top of hair) at `scale`. */
   height(login, scale = 0.5, frame = 0) {
-    // draw() anchors every pose at the idle heel, but a raised jump frame can extend above idle hair.
-    return (this.box(login).y1 - this.box(login, frame).y0 + 1) * scale
-  }
-  /** 현재 자세의 머리만 자른다. 프레임이 누락되면 정지 자세로 대체한다. */
-  head(g, login, x, y, size, frame = 0) {
-    const paths = spritePaths(login)
-    if (frame && !this.assets.img(paths[frame])) frame = 0
-    const img = this.assets.img(paths[frame])
-    if (!img) return
     const b = this.box(login, frame)
+    return (b.y1 - b.y0 + 1) * scale
+  }
+  /** 현재 자세의 머리만 자른다. */
+  head(g, login, x, y, size, frame = 0) {
+    const img = this.frame(login, frame)
+    if (!img) return
+    const b = this.bounds(img)
     const bw = b.x1 - b.x0 + 1
     const side = Math.max(16, Math.min(bw, Math.round((b.y1 - b.y0 + 1) * 0.52)))
     const cx = (b.x0 + b.x1) / 2

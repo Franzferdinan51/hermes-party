@@ -1,5 +1,5 @@
 // 첫 입력은 소리만 켠다. 기존 가운데 시작 버튼과 키보드 기본값은 로컬 플레이.
-import {C, FONT, SEAT, text, button, drawRays, drawSparkles, gradient, halo, polygon, sweep, wings} from '../ui/draw.mjs'
+import {C, FONT, SEAT, POSE, MC_POSE, drawHost, text, button, drawRays, drawSparkles, gradient, halo, polygon, sweep, wings} from '../ui/draw.mjs'
 import {PC_KEY_HELP} from '../ui/input.mjs'
 import {easeInOut, clamp} from '../ui/util.mjs'
 
@@ -277,8 +277,11 @@ export class TitleScene {
       halo(g, x, y - 38, 70, color, 0.25 + 0.06 * light)
       halo(g, x, y + 2, 58, C.deep, 0.95, 10)
       halo(g, x, y + 2, 43, color, 0.68, 5)
-      this.app.sprites.draw(g, id, hop > 0.1 ? 3 : 0, x, y - hop * 9 + light * 1.6, scale,
-        {flip: x > 320, outline: color, outlineW: 1})
+      const feet = y - hop * 9 + light * 1.6, opts = {flip: x > 320, outline: color, outlineW: 1}
+      if (id === 'nous-girl') {
+        const pose = hop > 0.1 ? MC_POSE.CLAP : this.started ? MC_POSE.ANNOUNCE : MC_POSE.TALK
+        drawHost(this.app.sprites, g, pose, x, feet, scale, opts)
+      } else this.app.sprites.draw(g, id, hop > 0.1 ? POSE.JUMP : POSE.IDLE, x, feet, scale, opts)
     })
   }
 }

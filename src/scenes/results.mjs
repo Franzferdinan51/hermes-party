@@ -1,8 +1,7 @@
 // 최종 정산은 엔진이 끝냈다. 시상식은 보드 표시값만 별이 도착하는 순간에 갱신한다.
 import {rankStandings} from '../engine/engine.mjs'
 import {Transition} from '../ui/transition.mjs'
-import {HOST} from '../ui/roster.mjs'
-import {C, SEAT, text, starIcon, coinIcon, rankMedal, card, pill, button, drawRays, drawSparkles,
+import {C, SEAT, POSE, MC_POSE, drawHost, text, starIcon, coinIcon, rankMedal, card, pill, button, drawRays, drawSparkles,
   gradient, halo, polygon, wings, rect, ordinal} from '../ui/draw.mjs'
 import {Anim, pop} from '../ui/widgets.mjs'
 import {Co, clamp, lerp, easeInOut, easeOut, easeOutBack, easeOutBounce} from '../ui/util.mjs'
@@ -297,12 +296,13 @@ export class ResultsScene {
     const arc = moved ? easeInOut(swap / 0.22) * easeInOut((1 - swap) / 0.22) : 0
     if (award) {
       this.drawAward(g, age, arc)
+      drawHost(app.sprites, g, age < REVEAL ? MC_POSE.ANNOUNCE : MC_POSE.CLAP, 67, 95, 0.78, {outline: C.marble})
     } else {
       wings(g, 320, 34, 149, 56)
       text(g, 'FINAL STANDINGS', 320, 46, {...center, size: 30, outline: C.deep})
       card(g, 165, 71, 331, 73, {border: C.marble, r: 22})
       pill(g, 137, 65, 85, 85, {border: C.marble, top: C.peri2, pulse: true, t})
-      app.sprites.draw(g, HOST, 0, 179, 141 + 2 * Math.sin(t * 3), 0.75, {outline: C.lilac, outlineW: 1})
+      drawHost(app.sprites, g, MC_POSE.ANNOUNCE, 179, 141 + 2 * Math.sin(t * 3), 0.75, {outline: C.lilac, outlineW: 1})
       text(g, `${this.board.rounds} turns complete!`, 352, 102, {...center, size: 21})
       text(g, this.awards.length ? `Time for ${this.awards.length} Bonus Stars!` : 'Bonus Stars are off. Who won?',
         352, 125, {...center, color: '#FFE994', size: 14, maxWidth: 252})
@@ -317,7 +317,8 @@ export class ResultsScene {
       const pulse = won && age >= LAND ? 1 - easeOut((age - LAND) / 0.42) : 0
       if (lit && age >= REVEAL) beam(g, x, y + 65, lerp(x, 320, 0.32), true)
       this.drawBox(g, rows[j], x, y, {lit, pulse, scale: 1 - arc * 0.2,
-        rank: slide < 0.5 ? row.rank : rows[j].rank, full: !award})
+        rank: slide < 0.5 ? row.rank : rows[j].rank, full: !award,
+        pose: won && age >= REVEAL ? POSE.CHEER : POSE.IDLE})
       if (won && age >= LAND && age < SWAP) {
         text(g, '+1', x + 44, y - 26 - 27 * (age - LAND), {...center, color: '#FFEB76', outline: C.deep,
           size: 23 + pulse * 6, alpha: easeOut((SWAP - age) / 0.16)})
@@ -431,12 +432,15 @@ export class ResultsScene {
       text(g, 'FINAL SHOWDOWN', 320, 93, {...center, size: 14})
     }
     g.restore()
+    const host = surgeStart != null ? MC_POSE.CLAP : this.strikeTime != null ? MC_POSE.GASP : MC_POSE.ANNOUNCE
+    drawHost(this.app.sprites, g, host, 39, 91, 0.76, {outline: C.marble})
     for (const {row, x, y, scale, angle, hit} of poses) {
-      this.drawBox(g, row, x, y, {scale, angle, hit, lit: row.id === this.cursor || surgeStart != null})
+      const pose = hit >= STAMP ? POSE.FALL : hit >= 0 ? POSE.HURT : surgeStart != null ? POSE.CHEER : POSE.IDLE
+      this.drawBox(g, row, x, y, {scale, angle, hit, pose, lit: row.id === this.cursor || surgeStart != null})
     }
   }
 
-  drawBox(g, row, x, y, {lit, scale = 1, angle = 0, hit = -1, rank, full, pulse = 0}) {
+  drawBox(g, row, x, y, {lit, scale = 1, angle = 0, hit = -1, rank, full, pose = POSE.IDLE, pulse = 0}) {
     const {app, t} = this
     const seat = this.board.v(row.id).seat, color = SEAT[seat]
     const rim = hit >= 0 ? C.red : lit ? C.gold : color
@@ -455,8 +459,8 @@ export class ResultsScene {
     card(g, x - r, y - r, r * 2, r * 2, {border: rim, lineWidth: 3, r: 13,
       top: lit ? '#915B22' : '#39347C', bottom: C.deep, shadow: !lit})
     halo(g, x, y - 27, 58, rim, 0.62, 42)
-    if (full || !app.sprites.head) {
-      app.sprites.draw(g, row.id, 0, x, y + 6, 64 / app.sprites.height(row.id, 1), {outline: color})
+    if (full || pose !== POSE.IDLE || !app.sprites.head) {
+      app.sprites.draw(g, row.id, pose, x, y + 6, 64 / app.sprites.height(row.id, 1, pose), {outline: color})
     } else {
       app.sprites.head(g, row.id, x - 32, y - 59, 64)
     }
@@ -464,12 +468,13 @@ export class ResultsScene {
     pill(g, x + 30, y - 62, 30, 17, {fill: color, border: C.white, gloss: false})
     text(g, `P${seat + 1}`, x + 45, y - 49, {...center, size: 12, color: C.deep, shadow: null})
     text(g, row.name, x, y + 23, {...center, size: 15, maxWidth: 119})
-    pill(g, x - 59, y + 29, 118, 30, {border: '#FFFFFF30', fill: C.deep, gloss: false})
-    score(g, app.assets, row, x, y + 44, pulse)
-    if (hit >= 0) {
-      card(g, x - r, y - r, r * 2, r * 2, {fill: '#100B22B0', border: C.red, shadow: false})
-      const slam = 1 + 0.5 * (1 - easeOut(hit / 0.16))
-      g.translate(x, y); g.rotate?.(-0.2); g.scale(slam, slam)
+    if (hit < 0) {
+      pill(g, x - 59, y + 29, 118, 30, {border: '#FFFFFF30', fill: C.deep, gloss: false})
+      score(g, app.assets, row, x, y + 44, pulse)
+    } else {
+      // 도장은 점수판 위에만 찍어 피격·낙하 중에도 몸이 보이게 한다.
+      const slam = 0.69 + 0.22 * (1 - easeOut(hit / 0.16))
+      g.translate(x, y + 43); g.rotate?.(-0.1); g.scale(slam, slam)
       card(g, -56, -25, 112, 50, {top: '#F14355', bottom: '#991448', border: C.white, r: 6, lineWidth: 3})
       text(g, ordinal(row.rank).toUpperCase(), 0, 12, {...center, size: 34, outline: '#691137'})
     }
@@ -488,6 +493,7 @@ export class ResultsScene {
     drawRays(g, 320, 184, 325, t, {color: C.gold, speed: 0.2, alpha: 0.52})
     this.drawFireworks(g, age)
     this.drawConfetti(g, age)
+    drawHost(app.sprites, g, MC_POSE.CLAP, 45, 112 + 2 * Math.sin(5 * t), 0.81, {outline: C.marble})
     if (joint) {
       const w = winners * 116
       card(g, 320 - w / 2, 212, w, 57, {border: C.gold, r: 7, top: C.marble, bottom: '#A88169'})
@@ -509,7 +515,7 @@ export class ResultsScene {
       halo(g, x, y, 47, C.deep, 0.97, 9)
       const jump = Math.abs(Math.sin(t * (win ? 4 : 3) + i)) * (win ? 7 : 3) + 27 * (1 - k)
       const height = win ? joint ? 80 : 88 : 65
-      const pose = win ? 3 : 0
+      const pose = win ? POSE.CHEER : POSE.SULK
       if (win) halo(g, x, y - height / 2, 85, C.gold, 0.66 + Math.sin(t * 4) * 0.11)
       app.sprites.draw(g, row.id, pose, x, y - jump, height / app.sprites.height(row.id, 1, pose), {outline: color})
       if (win) this.drawCrown(g, x, y - jump - height - 2 - 162 * (1 - easeOutBounce(age / 1.12)))

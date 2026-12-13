@@ -4,7 +4,7 @@ import {BoardGame, DEFAULT_RULES, effectiveType} from '../engine/engine.mjs'
 import {OLYMPUS, BOARD_ART, GEOMETRY} from '../engine/boards/olympus.mjs'
 import {chooseAction} from '../engine/cpu.mjs'
 import {pickMinigame, KIND_LABEL, MinigameBag} from '../minigames/registry.mjs'
-import {C, SEAT, text, measure, coinIcon, starIcon, drawDiceCube, ordinal, card, pill, gradient, halo,
+import {C, SEAT, POSE, MC_POSE, drawHost, text, measure, coinIcon, starIcon, drawDiceCube, ordinal, card, pill, gradient, halo,
   polygon, drawRays, drawSparkles, roundRectPath, sweep, wings, keyCap, itemIcon, rankMedal} from '../ui/draw.mjs'
 import {Anim, Speech, Menu, Banner, Float, pop} from '../ui/widgets.mjs'
 import {createEventGame} from '../ui/event-games.mjs'
@@ -34,7 +34,17 @@ export const ITEM_NAME = {'double-dice': 'Double Dice', 'triple-dice': 'Triple D
 const ITEM_HELP = {'double-dice': 'Roll two dice', 'triple-dice': 'Roll three dice', 'golden-pipe': 'Warp to the step before the Star',
   'steal-item': 'Steal an item from a rival', 'trap-hex': 'Take 5 coins when a rival lands'}
 
-const playerPose = v => v.jumpT > 0 ? 3 : v.hop > 0 ? 1 + Math.floor(v.walk / 0.09) % 2 : 0
+function playerPose(v) {
+  if (v.reaction != null) return v.reaction
+  if (v.hop > 0) {
+    const left = Math.floor(v.walk / 0.09) % 2 === 0
+    if (v.north) return left ? POSE.BACK_L : POSE.BACK_R
+    return left ? POSE.WALK_L : POSE.WALK_R
+  }
+  if (v.backT > 0) return POSE.BACK_IDLE
+  if (v.jumpT > 0) return v.dice?.shown ? POSE.ACTION : POSE.JUMP
+  return POSE.IDLE
+}
 
 function bagSlots(g, items, x, y, h = 18) {
   for (let i = 0; i < 3; i++) {
@@ -444,11 +454,15 @@ export class BoardScene {
   }
   *ui(w) { this.widgets.push(w); while (!w.done) yield 0; return w.result }
 
-  *say(body, {seats, speaker, login} = {}) {
+  *say(body, {seats, speaker, login, pose = MC_POSE.TALK} = {}) {
     const f = typeof this.follow === 'function' ? this.follow() : this.follow
     const top = !!f && this.cam.toScreen(f.x, f.y).y > 220
+    // 대사 위젯의 기존 초상화 자리에만 진행자 전용 포즈를 그린다.
+    const {input, audio, sprites} = this.app
+    const portrait = {draw: (g, id, frame, ...args) => id === 'nous-girl'
+      ? drawHost(sprites, g, pose, ...args) : sprites.draw(g, id, frame, ...args)}
     // 원격 화면에서 로컬 확인 키를 기다리면 다음 입력을 재생할 수 없다.
-    yield* this.ui(new Speech(this.app, {text: body, seats: this.net ? [] : seats ?? [], speaker, login, top}))
+    yield* this.ui(new Speech({input, audio, sprites: portrait}, {text: body, seats: this.net ? [] : seats ?? [], speaker, login, top}))
     this.lastSpeech = this.t
   }
 
@@ -847,7 +861,7 @@ export class BoardScene {
       case 'star': {
         const can = s.options.find(o => o.id === 'buy')?.enabled
         yield* this.say(can ? `A Star for 20 coins, ${v.name}? Want it?` : `You need 20 coins for a Star, ${v.name}. Come back richer!`,
-          {seats: this.turnSeats(v.id)})
+          {seats: this.turnSeats(v.id), pose: can ? MC_POSE.TALK : MC_POSE.GASP})
         const opts = [{label: 'Buy a Star', sub: '20', enabled: !!can, icon: (g, x, y) => starIcon(g, this.app.assets, x, y)}, {label: "Don't buy"}]
         return yield* this.choose('Star', opts, v, pick, s.phase, choose, 1)
       }
@@ -1023,12 +1037,26 @@ export class BoardScene {
   }
 
   *playOne(e) {
+    // 기존 이벤트 수명만 사용한다. 포즈 때문에 이동·정산을 늦추지 않는다.
+    const v = this.v(e.player)
+    let pose
+    if (e.type === 'trap-trigger' || (e.type === 'coins' && e.reason === 'red' && e.amount < 0)) pose = POSE.HURT
+    if (e.type === 'star' || (e.type === 'item' && e.action === 'get')) pose = POSE.CHEER
+    if (e.type === 'star-skip' || e.type === 'frenzy-roulette') pose = POSE.SULK
+    if (pose == null) return yield* this.playEvent(e)
+    v.reaction = pose
+    try { yield* this.playEvent(e) } finally { v.reaction = null }
+  }
+
+  *playEvent(e) {
     const app = this.app
     switch (e.type) {
       case 'move': {
         const v = this.v(e.player)
         const from = this.layoutSpace(e.from, v.seat), to = this.layoutSpace(e.to, v.seat)
-        if (to.x !== from.x) v.flip = to.x < from.x
+        const dx = to.x - from.x, dy = to.y - from.y
+        v.north = dy < -Math.abs(dx) * 0.55
+        if (dx) v.flip = dx < 0
         app.audio.sfx('step')
         // B3: lead slightly ahead in the walk direction (smoothed by the camera).
         if (e.player === this.active) {
@@ -1048,6 +1076,7 @@ export class BoardScene {
           if (k < 1) yield 0
         }
         v.hop = 0
+        v.backT = v.north ? 0.16 : 0
         v.space = e.to
         v.counter = e.remaining; v.stepT = this.t
         return
@@ -1106,7 +1135,8 @@ export class BoardScene {
         this.floats.push(new Float('+1', v.x + 48, v.y - 50, {color: C.gold, icon: 'star'}))
         const moves = e.space && e.next && e.next !== e.space
         const line = e.reason === 'frenzy' ? `${v.name} wins a Star from the roulette!` : `${v.name} got a Star!`
-        yield* this.say(line + (moves ? ' A new Star appears on Olympus! Follow it!' : ''), {seats: this.turnSeats(e.player)})
+        yield* this.say(line + (moves ? ' A new Star appears on Olympus! Follow it!' : ''),
+          {seats: this.turnSeats(e.player), pose: MC_POSE.CLAP})
         if (moves) yield* this.moveStar(fromSpace, this.spaces.get(e.next), this.active ?? e.player)
         yield* this.unzoom()
         this.starShown = true
@@ -1114,7 +1144,7 @@ export class BoardScene {
       }
       case 'star-skip': {
         const v = this.v(e.player)
-        this.floats.push(new Float('No Star', v.x, v.y - 44, {color: C.text}))
+        this.floats.push(new Float('No Star', v.x, v.y - app.sprites.height(v.id, SCALE, POSE.SULK), {color: C.text}))
         yield 0.3
         yield* this.unzoom()
         return
@@ -1122,7 +1152,7 @@ export class BoardScene {
       case 'item': {
         const v = this.v(e.player)
         const label = e.action === 'get' ? `Got ${ITEM_NAME[e.item]}!` : e.action === 'use' ? `${ITEM_NAME[e.item]}!` : 'Items full!'
-        this.floats.push(new Float(label, v.x, v.y - 48, {color: C.peri, dur: 1.4}))
+        this.floats.push(new Float(label, v.x, v.y - app.sprites.height(v.id, SCALE, playerPose(v)), {color: C.peri, dur: 1.4}))
         if (e.action === 'get') {
           app.audio.jingle?.('item_get')
           v.items.push(e.item)
@@ -1231,11 +1261,12 @@ export class BoardScene {
       case 'frenzy-roulette': {
         const v = this.v(e.player)
         yield* this.shot(this.focusOf(e.player), {zoom: BOARD_ZOOM, dur: 0.8, max: 4})
-        yield* this.say(`${v.name}, you are in last place. Let me spin the roulette for you!`, {seats: this.humanSeats()})
+        yield* this.say(`${v.name}, you are in last place. Let me spin the roulette for you!`,
+          {seats: this.humanSeats(), pose: MC_POSE.GASP})
         yield* this.ui(new Roulette(app, {title: `Frenzy Roulette: ${v.name}`, items: PRIZES.map(p => PRIZE_LABEL[p]),
           target: PRIZES.indexOf(e.prize), start: Math.floor(app.rng() * 4), color: C.red}))
         const line = e.prize === 'swap-first' ? `${v.name} swaps coins with ${this.nameOf(e.with)}!` : `${v.name} gets ${PRIZE_LABEL[e.prize]}`
-        yield* this.say(line, {seats: this.humanSeats()})
+        yield* this.say(line, {seats: this.humanSeats(), pose: MC_POSE.ANNOUNCE})
         return
       }
       default:
@@ -1307,6 +1338,7 @@ export class BoardScene {
     for (const f of this.flyers) f.t += dt
     this.flyers = this.flyers.filter(f => f.t < f.dur)
     for (const v of this.view.values()) {
+      if (v.backT > 0) v.backT -= dt
       if (v.jumpT > 0) v.jumpT -= dt
       if (v.dice) v.dice.t += dt
     }
@@ -1334,11 +1366,12 @@ export class BoardScene {
     // 기둥은 새 별 뒤에, 이동 중인 유성은 캐릭터와 이동 카운터보다 앞에 그린다.
     if (this.starMeteor?.phase === 'land') this.drawStarlight(g)
     this.drawSpaces(g)
+    // 번개는 피격자의 뒤로 내려쳐 반동이 가려지지 않게 한다.
+    if (this.lightning) this.drawLightning(g)
     this.drawPlayers(g)
     if (this.coinPop) this.drawCoinPop(g)
     if (this.starMeteor && this.starMeteor.phase !== 'land') this.drawMeteor(g)
     this.drawBranch(g)
-    if (this.lightning) this.drawLightning(g)
     for (const f of this.floats) f.draw(g, app)
     g.restore()
     if (this.teamReveal) this.drawTeamReveal(g)
@@ -1574,7 +1607,8 @@ export class BoardScene {
       drawSparkles(g, this.t, {x: x - 52, y: y - 45, w: 115, h: 91}, {count: 29, speed: 17, size: 2})
       const arrive = this.starPop ?? 1, hop = Math.sin(Math.PI * clamp(arrive / 0.62, 0, 1))
       const scale = 0.5 * easeOutBack(arrive / 0.42)
-      if (scale > 0) app.sprites.draw(g, 'nous-girl', hop > 0.1 ? 3 : 0, s.x + (occupied ? 59 : 39),
+      const pose = this.lightning || this.coinPop?.sign < 0 ? MC_POSE.GASP : hop > 0.1 ? MC_POSE.ANNOUNCE : MC_POSE.TALK
+      if (scale > 0) drawHost(app.sprites, g, pose, s.x + (occupied ? 59 : 39),
         s.y + 6 + bob * 0.4 - 22 * hop, scale, {outline: C.marble, outlineW: 1})
       starIcon(g, app.assets, x - 16 * pop, y - 16 * pop, 2 * pop)
     }

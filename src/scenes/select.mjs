@@ -1,8 +1,8 @@
 // Character select: 4 seat slots (HUMAN / CPU / OFF), then every seat picks one of the 35 developers.
 // Stage 'seats': any keys or the mouse edit seats; START (needs ≥1 human) or WATCH CPUS (all CPU), 1–4 seats on.
-// Stage 'pick': humans move their own colour cursor with their own keys, A locks (jump frame + menu_ok),
+// Stage 'pick': humans move their own colour cursor with their own keys, A locks (cheer frame + menu_ok),
 // Back key or holding Down while locked cancels (menu_back). CPU seats roll a short "thinking" animation.
-import {C, SEAT, text, card, pill, button, keyCap, drawRays, drawSparkles, gradient, halo, polygon, wings, roundRectPath} from '../ui/draw.mjs'
+import {C, SEAT, POSE, MC_POSE, drawHost, text, card, pill, button, keyCap, drawRays, drawSparkles, gradient, halo, polygon, wings, roundRectPath} from '../ui/draw.mjs'
 import {KEY_HELP, KEYCAPS, PC_KEY_HELP, PC_KEYCAPS} from '../ui/input.mjs'
 import {Banner} from '../ui/widgets.mjs'
 import {BONUS_MODES, DEFAULT_RULES, ROUND_OPTIONS, START_COIN_OPTIONS} from '../engine/engine.mjs'
@@ -448,7 +448,7 @@ export class SelectScene {
         top: off ? C.navy : C.indigo, bottom: C.deep, lineWidth: sel ? 2 : 1})
       halo(g, x + 24, y + 22, 42, tint, sel ? 0.42 : 0.18, 25)
       if (dev) {
-        this.app.sprites.draw(g, dev.login, s.locked && s.lockT < 0.45 ? 3 : 0, x + 25, y + 49, 0.43,
+        this.app.sprites.draw(g, dev.login, s.locked && s.lockT < 0.45 ? POSE.CHEER : POSE.IDLE, x + 25, y + 49, 0.43,
           {outline: tint, outlineW: 1})
       } else {
         text(g, `P${i + 1}`, x + 24, y + 35, {size: 21, weight: 900, align: 'center', color: off ? C.lilac : C.white})
@@ -516,7 +516,8 @@ export class SelectScene {
         text(g, 'Random', x, y + 35, {size: 10, color: C.white, align: 'center', outline: C.deep})
       } else {
         const login = this.roster[n].login
-        const frame = owner !== undefined ? (this.seats[owner].lockT < 0.55 ? 3 : 0) : z ? 1 + Math.floor(this.t * 5) % 2 : 0
+        const frame = owner !== undefined ? (this.seats[owner].lockT < 0.55 ? POSE.CHEER : POSE.IDLE)
+          : z ? POSE.WALK_L + Math.floor(this.t * 5) % 2 : POSE.IDLE
         this.app.sprites.draw(g, login, frame, x, y + d - 2, (2 * d - 5) / Math.max(40, this.app.sprites.height(login, 1)))
       }
       seats.forEach((i, j) => {
@@ -535,7 +536,7 @@ export class SelectScene {
     drawRays(g, x, 168, 96, t, {count: 12, alpha: 0.27})
     halo(g, x, 226, 62, C.deep, 1, 11)
     if (dev) {
-      this.app.sprites.draw(g, dev.login, seat.locked ? 3 : 0, x, 224 + Math.sin(t * 3) * 2, 1.04, {outline: tint})
+      this.app.sprites.draw(g, dev.login, seat.locked === dev.login ? POSE.CHEER : POSE.IDLE, x, 224 + Math.sin(t * 3) * 2, 1.04, {outline: tint})
     } else text(g, '?', x, 197, {size: 65, align: 'center', color: C.marble, outline: C.deep})
     card(g, 7, 235, 122, 43, {r: 16, color: tint})
     text(g, dev?.name ?? 'Random', x, 252, {size: 12, color: C.white, align: 'center', maxWidth: 110})
@@ -543,7 +544,8 @@ export class SelectScene {
     const ready = this.on.filter(s => s.locked).length
     const right = 563
     halo(g, right, 185, 72, C.deep, 0.95, 120)
-    this.app.sprites.draw(g, 'nous-girl', 3, right, 190 + 2 * Math.sin(t * 3), 0.73, {outline: C.marble, outlineW: 1})
+    const pose = ready === this.on.length || this.on.some(s => s.locked && s.lockT < 0.55) ? MC_POSE.CLAP : MC_POSE.TALK
+    drawHost(this.app.sprites, g, pose, right, 190 + 2 * Math.sin(t * 3), 0.73, {outline: C.marble, outlineW: 1})
     pill(g, right - 45, 199, 90, 21, {color: C.lilac})
     text(g, `${ready} / ${this.on.length} ready`, right, 214, {size: 11, align: 'center', color: C.white})
     const thinking = this.on.some(s => s.mode === 'cpu' && !s.locked)

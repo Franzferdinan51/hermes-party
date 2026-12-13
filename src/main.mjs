@@ -1,6 +1,6 @@
 // Hermes Party app: canvas, asset loading, scene manager with wipes, sub-stepped loop, autoplay hook (__HP).
 import {AudioDirector} from './audio.mjs'
-import {Assets, Sprites, C, text, spritePaths} from './ui/draw.mjs'
+import {Assets, Sprites, C, text, spritePaths, mcPaths} from './ui/draw.mjs'
 import {Input} from './ui/input.mjs'
 import {Transition} from './ui/transition.mjs'
 import {rngFrom} from './ui/util.mjs'
@@ -100,7 +100,7 @@ class App {
     const paths = this.matchAssets = [
       'assets/bg/title.png', 'assets/bg/select.png', 'assets/bg/minigame-intro.png', 'assets/bg/results.png',
       BOARD_ART.image, 'assets/ui/frame.png', 'assets/ui/dice.png', 'assets/ui/coin.png', 'assets/ui/star.png', 'assets/ui/logo.png',
-      ...spaces, ...spritePaths(HOST), ...this.roster.flatMap(r => spritePaths(r.login)),
+      ...spaces, ...spritePaths(HOST), ...mcPaths(), ...this.roster.flatMap(r => spritePaths(r.login)),
       // C1: the 14 HD-2D minigame backgrounds (a missing file resolves to null, never throws).
       ...MINIGAMES.map(m => bgPath(m.id)),
     ]

@@ -6,7 +6,7 @@
 import {COIN_CAP, rankStandings} from '../engine/engine.mjs'
 import {randomMinigameResult} from '../engine/cpu.mjs'
 import {KIND_LABEL, bgPath} from '../minigames/registry.mjs'
-import {C, SEAT, FONT, text, coinIcon, starIcon, rankMedal, rect, card, pill, keyCap, gradient, halo,
+import {C, SEAT, FONT, POSE, text, coinIcon, starIcon, rankMedal, rect, card, pill, keyCap, gradient, halo,
   polygon, drawRays, drawSparkles, roundRectPath, sweep, wings} from '../ui/draw.mjs'
 import {Anim, Banner, pop} from '../ui/widgets.mjs'
 import {KEYCAPS, PC_KEYCAPS} from '../ui/input.mjs'
@@ -939,7 +939,7 @@ export class MinigameScene {
       text(g, `${delta > 0 ? '+' : ''}${delta}`, x - 5, cy + 29, {size: 15, color: C.deep, weight: 900, shadow: null})
     }
     const jump = win ? Math.abs(Math.sin((t - 0.37) * 6)) : 0
-    const frame = win && jump > 0.15 ? 3 : 0
+    const frame = win ? POSE.CHEER : POSE.SULK
     const scale = win ? 0.67 : 0.52
     const feet = y - 3 - jump * 12
     halo(g, x, y - 3, 30 - jump * 8, C.navy, 0.9, 5)
