@@ -159,7 +159,7 @@ function badge(g, s, i, fx, t, leader, viewer) {
   const y = viewer ? (i < 2 ? 101 : 279) : (i < 2 ? 123 : 253);
   if (s === viewer) {
     pill(g, x - 58, y - 25, 116, 50, { border: '#FFF4AB', lineWidth: 2 });
-    label(g, 'YOU', x - 35, y - 35, 12, '#FFF8AA');
+    label(g, s.relock > t ? 'AIM' : 'YOU', x - 35, y - 35, 12, '#FFF8AA');
   }
   wings(g, x, y, 45, 23, c);
   pill(g, x - 53, y - 20, 106, 40, { border: c, lineWidth: 2, top: '#3B3471', bottom: '#0B0B2D' });
@@ -210,7 +210,7 @@ function bearing(g, s) {
 
 export default {
   id: 'grounding-check', title: 'Globe Gunners', kind: '4way', durationSec: PLAY + 4,
-  rules: 'Land a hit for 1 point. Break the third shield for a 3-point KO! Use the kickback to dodge and rejoin the fight.',
+  rules: 'Land a hit for 1 point. Break the third shield for a 3-point KO! First to a tied score wins. Mashing slows auto-aim.',
   controls: 'Move to aim. A: Fire + dash back. Stop to auto-aim.',
   create(ctx) {
     const fx = makeJuice(ctx), rng = ctx.rng;
@@ -242,7 +242,10 @@ export default {
       if (t >= s.stun && t >= s.dash) {
         const cursor = human && mouseHeading(s, ctx.input?.pointer?.(s.p.index));
         s.face = cursor || (human && s.move ? unit(input.x, input.y) : aim);
-        if (input.a && t >= s.cool) {
+        // 재장전 중 반복 입력은 자동 조준을 흐트러뜨린다. 직접 조준은 즉시 복구한다.
+        const auto = human && !s.move && !cursor;
+        if (auto && input.a && t < s.cool) s.relock = s.cool + 0.68;
+        if (input.a && t >= s.cool && (!auto || t >= (s.relock ?? 0))) {
           // 키보드의 조준 보정이 정확한 포인터 입력을 덮어쓰지 않는다.
           let lock = !cursor && target && aim.x * s.face.x + aim.y * s.face.y > 0.92 ? target : null;
           if (!human) {
@@ -277,7 +280,7 @@ export default {
       q.shield = t + (ko ? 1.45 : 0.48); q.stun = t + (ko ? 0.65 : 0.18);
       const [px, py] = point(shot, shot.angle - 0.04), d = unit(x - px, y - py);
       q.vx = d.x * 285; q.vy = d.y * 285;
-      award(s, ko ? 3 : 1, t);
+      award(s, ko ? 3 : 1, t); s.lastScore = t;
       const pos = screen(q);
       bursts.push({ ...pos, born: t, ko });
       fx.burst(pos.x, pos.y, '#FFF09A', ko ? 20 : 10);
@@ -286,7 +289,7 @@ export default {
       return false;
     }
     return arena(ctx, fx, PLAY, {
-      roster: team, personalLayout: [77, 193, 326], personalHint: 'Mouse to aim • Click / A to fire • Hit +1 / KO +3',
+      roster: team, personalLayout: [77, 193, 326], personalHint: 'Mouse to aim • Click / C to fire • Hit +1 / KO +3',
       title: 'Globe Gunners', hint: 'Move to aim • A fires & kicks back • Hit +1 / KO +3', layout: [77, 193],
       step(h, humans, flow) {
         const t = flow.st.playT;
@@ -306,10 +309,10 @@ export default {
         leader = top && best.length === 1 ? best[0] : null;
         fx.crown(leader?.p.id);
       },
-      result: () => rankBy(ctx.players, i => team[i].score),
+      result: () => rankBy(ctx.players, i => team[i].score, i => -(team[i].lastScore || 0)),
       summary: () => `${Math.max(...team.map(s => s.score))} pts`,
       hud(g, t, flow, viewer) {
-        label(g, viewer ? 'CLICK / A  FIRE   •   KO +3' : 'A  FIRE    •    KO +3', 543, 14, 12, '#FFF0AB');
+        label(g, viewer ? 'CLICK / C  FIRE   •   KO +3' : 'A  FIRE    •    KO +3', 543, 14, 12, '#FFF0AB');
         team.forEach((s, i) => badge(g, s, i, fx, t, s === leader, viewer));
       },
       draw(g, t, flow, viewer) {

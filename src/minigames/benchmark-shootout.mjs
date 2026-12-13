@@ -29,7 +29,8 @@ export default {
         outAt: null, contact: false, danger: null, clears: 0, bumps: 0, stride: 0, running: false,
         nextTurn: 0, steer: 0, radius: 0, lead: 0.2 + ctx.rng() * 0.12, tie: ctx.rng() };
     });
-    let angle = -Math.PI / 2, direction = 1, beams = 1, speed = 1.42, warning = '', t = 0;
+    // 네 빈 축 가운데 하나로 예고를 시작해 첫 회피 순서가 좌석에 고정되지 않는다.
+    let angle = Math.floor(ctx.rng() * 4) * Math.PI / 2, direction = 1, beams = 1, speed = 1.42, warning = '', t = 0;
 
     // 반대편의 높은 빔은 한쪽 레인만 막는다. 회전 반전 예고 중에는 다음 레인을 미리 보여 준다.
     const insideSafe = () => direction < 0;
@@ -202,7 +203,7 @@ export default {
           watching(g, viewer, view, 320, 19);
           fx.drawTimer(g, 564, 334, flow.clockLeft);
           pill(g, 10, 6, 90, 25, { border: '#89E7FF' });
-          keyCap(g, 'A', 16, 10, '#8FEAFF');
+          keyCap(g, viewer ? 'C' : 'A', 16, 10, '#8FEAFF');
           text(g, 'JUMP', 64, 19, { ...center, color: C.white, size: 13 });
           if (beams === 2 || warning === 'double') {
             const inner = insideSafe() !== (warning === 'reverse');

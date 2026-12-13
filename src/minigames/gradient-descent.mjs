@@ -11,7 +11,7 @@ const seconds = t => `${t.toFixed(2)}s!`;
 
 export default {
   id: 'gradient-descent', kind: 'duel', title: 'Quick-Draw Duel', durationSec: 26,
-  rules: 'Wait for the golden bolt, then press A first! Ignore the dove. Jump the gun and your rival scores. Ties replay. First to two wins!',
+  rules: 'Wait for the golden bolt, then strike first! Ignore the dove. Jump the gun and your rival scores. Ties replay. First to two wins!',
   controls: 'A: slash on DRAW! • Left click also works.',
   create(ctx) {
     const fx = makeJuice(ctx), flow = makeJuiceFlow(ctx, fx, 20);
@@ -115,7 +115,7 @@ export default {
       }
     }
 
-    function cue(g) {
+    function cue(g, key) {
       if (phase === 'wait') {
         if (decoy()) dove(g, (age - trick) / 0.68);
         else {
@@ -124,7 +124,7 @@ export default {
           text(g, 'WAIT...', 320, 160, { ...center, size: 23, color: C.white, outline: C.deep });
         }
       } else if (phase === 'draw') {
-        thunder(g, age);
+        thunder(g, age, key);
       } else {
         const { winner, foul, time } = outcome;
         const word = foul ? 'FOUL!' : seconds(time);
@@ -141,6 +141,7 @@ export default {
         if (!drawBg(g, ctx.bg, phase === 'draw' ? 0.45 : 0.16)) drawBackdrop(g, 640, 360);
         if (flow.carding) { fx.drawFinishCard(g, flow.result, ctx.players, flow.banner); return; }
         const counting = flow.phase === 'count';
+        const key = ctx.viewerSeat == null ? 'A' : 'C';
         const focus = phase === 'draw' ? 1 : outcome?.time != null ? Math.max(0, 1 - age / 0.5) ** 2 : 0;
         g.save();
         if (focus) {
@@ -154,17 +155,17 @@ export default {
         fx.drawOverlay(g);
         g.restore();
         if (counting) {
-          countdown(g, flow.t, flow.countSec, 'Wait for DRAW!  A or click.  Early = foul!',
+          countdown(g, flow.t, flow.countSec, `Wait for DRAW!  ${key} or click.  Early = foul!`,
             { title: 'QUICK-DRAW DUEL', titleY: 62, numY: 160, w: 348, y: 305 });
           return;
         }
         wings(g, 320, 24, 67, 28, GOLD);
         pill(g, 251, 10, 138, 28, { border: GOLD, top: '#50365A' });
         text(g, sudden ? 'SUDDEN DEATH' : `ROUND ${round}/3`, 320, 25, { ...center, size: sudden ? 13 : 15, color: LIGHT });
-        cue(g);
+        cue(g, key);
         if (phase === 'wait') {
           text(g, 'First to 2', 320, 299, { ...center, size: 14, color: LIGHT, outline: C.deep });
-          text(g, 'A or click on the golden bolt!', 320, 326, { ...center, size: 17, color: C.white, outline: C.deep });
+          text(g, `${key} or click on the golden bolt!`, 320, 326, { ...center, size: 17, color: C.white, outline: C.deep });
         }
       },
       get state() {
@@ -226,7 +227,7 @@ function dove(g, u) {
   text(g, '?', 0, -38, { ...center, color: C.white, size: 23, outline: C.deep }); g.restore();
 }
 
-function thunder(g, t) {
+function thunder(g, t, key) {
   drawRays(g, 320, 161, 310, t, { count: 24, speed: 0.18, color: GOLD, alpha: 0.65 });
   halo(g, 320, 158, 140, '#FFAA1C', 1);
   g.save(); g.translate(320, 145); g.scale(1 + Math.max(0, 0.15 - t), 0.91);
@@ -238,7 +239,7 @@ function thunder(g, t) {
   polygon(g, [[11, -90], [-40, -6], [0, -11], [-21, 44], [14, -19], [-22, -13], [31, -90]], '#FFFEDE');
   g.restore();
   text(g, 'DRAW!', 320, 215, { ...center, color: LIGHT, size: 51, outline: '#5C172A', weight: 1000 });
-  keyCap(g, 'A', 301, 252, GOLD, { w: 38, h: 37, size: 26 });
+  keyCap(g, key, 301, 252, GOLD, { w: 38, h: 37, size: 26 });
 }
 
 function slash(g, winner, t) {

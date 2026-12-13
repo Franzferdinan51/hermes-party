@@ -255,6 +255,17 @@ test('Globe Gunners: steering changes heading, firing dashes back and a miss pay
   assert.equal(r.tick(globe.durationSec * 60).winners.length, 2);
 });
 
+test('Globe Gunners: 재장전 중 연타하면 자동 조준만 늦어지고 직접 조준은 유지된다', () => {
+  for (const aim of [false, true]) {
+    const r = rig(globe, 2); r.tick(108);
+    r.tick(12, '0:a'); r.tick(24, '0:a');
+    if (aim) r.held.add('0:right');
+    r.tick(1, '0:a');
+    assert.equal(r.sounds.filter(k => k === 'throw').length, aim ? 2 : 1);
+    r.game.dispose();
+  }
+});
+
 test('Globe Gunners: one-key aim hits, knocks the target back, then pays a three-hit KO', () => {
   const r = rig(globe, 2); r.tick(108);
   const scores = () => valuesOnScreen(r, /^\d+ pts$/);

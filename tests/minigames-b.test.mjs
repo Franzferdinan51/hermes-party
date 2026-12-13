@@ -473,6 +473,50 @@ if (mods['jailbreak-dodge']) {
 }
 
 if (mods['gpu-heist']) {
+  test('Treasure: 좌우 끝의 도둑도 40% 넓어진 조명으로 확인하고, 보물 목표는 12다', () => {
+    const rig = humanRig(mods['gpu-heist']);
+    const paths = [];
+    rig.g.lineTo = (x, y) => paths.push([x, y]);
+    assert.ok(rig.draw(0).includes('0 / 12'));
+    const edge = paths.find(([x,y]) => x === 336 && y > 200);
+    assert.ok(edge && Math.abs(Math.atan(edge[1]/edge[0]) - 1.4*Math.atan(112/240)) < 1e-6);
+    rig.step(24, '1right', '1up');
+    assert.ok(rig.draw(0).includes('P2'));
+  });
+  test('Treasure: 어둠 속 운반자만 54틱마다 금빛 파동을 내고 납품하면 멎는다', () => {
+    const rig = humanRig(mods['gpu-heist']);
+    rig.step(1,'0right');
+    let goldRings;
+    let circle = false;
+    rig.g.beginPath = () => { circle = false; };
+    rig.g.arc = (x,y,r) => { circle = !x && !y && r >= 16; };
+    rig.g.stroke = () => { if (circle && rig.g.strokeStyle === '#FFBD27') goldRings++; };
+    const rings = () => {
+      goldRings = 0;
+      assert.ok(!rig.draw(0).includes('P2'));
+      return goldRings;
+    };
+    const idle = rings();
+    for (let i = 0; i < 70 && !rig.sfx.includes('coin_one'); i++) rig.step(1,'1right');
+    assert.ok(rig.sfx.includes('coin_one'));
+    assert.ok(rings() >= idle + 2);
+    rig.step(53); assert.equal(rings(), idle);
+    rig.step(1); assert.ok(rings() >= idle + 2);
+    assert.equal(rig.sfx.filter(s => s === 'coin_one').length, 2);
+    rig.step(95, '1left'); assert.ok(rig.sfx.includes('coin_gain'));
+    rig.step(13); assert.equal(rings(), idle);
+  });
+  test('Treasure: 태클로 보물을 잃으면 1.1초 동안 다시 움직일 수 없다', () => {
+    const rig = humanRig(mods['gpu-heist']);
+    rig.step(58, '1right');
+    rig.step(17, '0up');
+    rig.step(1, '0left', '0a');
+    for (let i=0; i<14 && !rig.sfx.includes('coin_lose'); i++) rig.step(1);
+    assert.ok(rig.sfx.includes('coin_lose'));
+    const stunned = () => rig.draw().includes('★');
+    rig.step(65, '1left'); assert.ok(stunned());
+    rig.step(2, '1left'); assert.ok(!stunned());
+  });
   test('Treasure: 경비의 빛이 닿지 않으면 몸·이름표를 숨기고 대시 시작점에만 0.45초 파동을 남긴다', () => {
     const rig = humanRig(mods['gpu-heist']);
     const drawn = i => rig.images.some(([img]) => rig.players[i].frames.includes(img));
@@ -497,12 +541,12 @@ if (mods['gpu-heist']) {
     const rig = humanRig(mods['gpu-heist'], 3);
     rig.step(60);
     assert.ok(!rig.draw(1).includes('VAULT'));
-    assert.ok(rig.scales.includes(1.5));
+    assert.ok(rig.scales.includes(1.05));
     const thief = rig.draw(3);
     assert.ok(thief.includes('VAULT') && thief.includes('GUARD'));
-    assert.ok(rig.scales.includes(1.5));
+    assert.ok(rig.scales.includes(1.28));
     assert.ok(!rig.draw().includes('VAULT'));
-    assert.ok(!rig.scales.includes(1.5));
+    assert.ok(!rig.scales.includes(1.05) && !rig.scales.includes(1.28));
   });
   test('Treasure: diamond relocates four times while idle; guard tackles with A', () => {
     const { step, sfx, draw } = humanRig(mods['gpu-heist']);

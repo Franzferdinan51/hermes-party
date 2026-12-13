@@ -206,7 +206,7 @@ export function arena(ctx, fx, seconds, options) {
       if (flow.st.phase === 'count' || (flow.playing && t < 0.38)) {
         const personal = typeof options.personalLayout === 'function' ? options.personalLayout(viewer) : options.personalLayout;
         const [numX, numY, y = 31] = viewer && personal || options.layout;
-        const hint = viewer && options.personalHint || options.hint;
+        const hint = viewer ? options.personalHint || options.hint.replace(/\bA\b/g, 'C') : options.hint;
         countdown(g, flow.st.countT + t, 1.8, hint, { y, numX, numY, numSize: 38, w: 410 });
       }
     },
@@ -222,9 +222,15 @@ export function seatTab(g, p, x, y) {
   label(g, `P${seatOf(p) + 1}`, x, y, 10, c, null);
 }
 
+// 제목과 첫 초상화 사이의 전용 칸. 오른쪽은 키 안내에 남겨 둔다.
+export function viewerTag(g, p) {
+  pill(g, 107, 4, 72, 20, { border: seatColor(p), gloss: false });
+  label(g, `P${seatOf(p) + 1} · YOU`, 143, 14, 12, seatColor(p));
+}
+
 const PLAY = 12, NIB = 232, SEAL = 316;
 const RINGS = [50, 80], RIM = [...RINGS, 100];
-const onBeat = age => age >= 0.115 && age <= 0.2 + 1e-8;
+const onBeat = age => age >= 0.125 && age <= 0.2 + 1e-8;
 const guideY = fraction => NIB + (SEAL - NIB) * fraction;
 const fever = (s, t) => s.chain >= 5 && t - s.click < 0.22;
 
@@ -275,7 +281,7 @@ function stylus(g, fx, s, t, shatter, close = false) {
     const flash = s.ring && onBeat(age);
     const width = s.ring ? 33 - 60 * age : 33 + (ring - s.score) * 1.6;
     oval(g, x, y, width, 10, null, flash ? '#FFFFFF' : '#FFDD54', 3);
-    label(g, flash ? 'A' : `${ring}`, x, y, 13, '#FFF7A4');
+    label(g, flash ? (close ? 'C' : 'A') : `${ring}`, x, y, 13, '#FFF7A4');
   } else if (t < s.bonusUntil) label(g, '+6%', x, NIB + 13, 16, '#FFFA79');
   if (done) {
     for (let i = 0; i < 16; i++) {
@@ -372,7 +378,7 @@ function standings(g, team, viewer) {
 
 export default {
   id: 'token-rush', title: 'Lead Out!', kind: '4way', durationSec: PLAY + 4,
-  rules: 'Pop the seal first! Five quick taps ignite Fever. Tap on the gold flash for +6% or lose Fever.',
+  rules: 'Pop the seal first! Five quick taps ignite Fever. Tap on the gold flash for +6%. Too early breaks Fever.',
   controls: 'A: Mash • ↑ or ↓ also pumps',
   create(ctx) {
     const fx = makeJuice(ctx);
@@ -380,7 +386,7 @@ export default {
       score: 0, chain: 0, click: -1, ring: 0, bonusUntil: 0, stroke: 0,
       next: ctx.rng() * 0.16, pace: 0.11 + ctx.rng() ** 2 * 0.05 }));
     return arena(ctx, fx, PLAY, {
-      roster: team, personalLayout: v => [team.length === 4 && v === team[3] ? 62 : 116, 106], personalHint: 'Mash Click / A • Time the gold flash for +6%!',
+      roster: team, personalLayout: v => [team.length === 4 && v === team[3] ? 62 : 116, 106], personalHint: 'Mash Click / C • Time the gold flash for +6%!',
       title: 'Lead Out!', hint: 'Mash A or ↑ ↓ • Time the gold flash for +6%!',
       layout: [team.length % 2 ? 397 : 320, 210, 32],
       step(h, humans, flow) {
@@ -389,7 +395,10 @@ export default {
           const key = humans[i]?.pressed;
           if (key ? !(key.a || key.up || key.down) : t < s.next) continue;
           const interval = t - s.click, bonus = s.ring && onBeat(interval);
-          s.chain = interval <= 0.21 && (!s.ring || bonus) ? s.chain + 1 : 1;
+          if (interval < 0.1 - 1e-8) continue;
+          // 불빛이 켜지기 한 틱 전이면 연속 입력만 유지하고 금색 보너스는 주지 않는다.
+          const keepFever = !s.ring || onBeat(interval) || onBeat(interval + h);
+          s.chain = interval <= 0.21 && keepFever ? s.chain + 1 : 1;
           s.click = t;
           const prev = s.score, x = overviewX(s);
           s.score = Math.min(100, prev + (fever(s, t) ? 3 : 2) + (bonus ? 6 : 0));
@@ -415,10 +424,10 @@ export default {
       result: () => rankBy(ctx.players, i => team[i].score),
       summary: () => `Graphite • ${Math.max(...team.map(s => s.score))}%`,
       hud(g, t, flow, viewer) {
-        label(g, viewer ? 'MASH  CLICK / A  /  ↑ ↓' : 'MASH  A   /   ↑ ↓', 543, 14, 13, '#FFED9A');
+        label(g, viewer ? 'MASH  CLICK / C  /  ↑ ↓' : 'MASH  A   /   ↑ ↓', 543, 14, 13, '#FFED9A');
         if (viewer) {
           standings(g, team, viewer);
-          label(g, `P${seatOf(viewer.p) + 1} • YOU`, 417, 14, 12, seatColor(viewer.p));
+          viewerTag(g, viewer.p);
         }
       },
       draw(g, t, flow, viewer) {

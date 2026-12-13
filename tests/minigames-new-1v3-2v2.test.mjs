@@ -297,7 +297,7 @@ if (mods['branch-prediction']) {
     const tucked = rig.players[2].frames[0];
     assert.ok(!rig.draw(0).includes('P3'));
     assert.ok(!rig.frames.includes(tucked));
-    assert.ok(rig.scales.includes(2.1));
+    assert.ok(rig.scales.includes(1.85));
     assert.ok(rig.draw(2).includes('P3') && rig.frames.includes(tucked));
     assert.ok(rig.scales.includes(1.55));
     assert.ok(rig.draw(null).includes('P3') && rig.frames.includes(tucked));

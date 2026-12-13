@@ -136,7 +136,7 @@ function island(g, t, radius, warning, inner, oldRadius, since) {
 
 export default {
   id: 'context-overflow', title: 'Bumper Island', kind: '4way', durationSec: PLAY + 4,
-  rules: 'Knock rivals into the clouds! Hold A for a stronger dash. Rings fall every six seconds, then the rim shrinks. Last one standing wins.',
+  rules: 'Knock rivals into the clouds! Hold to charge a stronger dash. Rings fall every six seconds, then the rim shrinks. Last one standing wins.',
   controls: 'Move freely. A: Charge, release to dash',
   create(ctx) {
     const fx = makeJuice(ctx), rng = ctx.rng;
@@ -150,7 +150,9 @@ export default {
         s.think = t + 0.13 + rng() * 0.18;
         const safe = dist(s, C) < radius * 0.74;
         const others = team.filter(q => !q.out && q !== s).sort((a, b) => dist(a, s) - dist(b, s));
-        const q = safe && others.length ? others[0] : C;
+        // 대칭으로 출발할 때 먼저 등록된 좌석만 집중 공격하지 않는다.
+        let q = safe && others.length ? others[0] : C;
+        if (safe && others[1] && Math.abs(dist(q, s) - dist(others[1], s)) < 1) q = others[Math.floor(rng() * 2)];
         const lead = safe ? 0.08 : 0;
         s.aim = unit(q.x - s.x + (q.vx || 0) * lead + rng() * 42 - 21, q.y - s.y + (q.vy || 0) * lead + rng() * 42 - 21);
         if (safe && others.length && !s.cool && !s.charge && dist(q, s) < 88 + rng() * 44) s.hold = t + rng() * 0.32;

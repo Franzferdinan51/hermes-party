@@ -41,7 +41,8 @@ export function teamRound(ctx, seconds, build) {
         fx.drawTimer(g, 320, 16, flow.clockLeft);
       }
     }
-    drawJuiceFlow(g, 640, 360, flow, fx, ctx.players, null, game.hint, [{s:game.goal}],
+    const hint = ctx.viewerSeat == null ? game.hint : game.hint.replace(/\bA\b/g, 'C');
+    drawJuiceFlow(g, 640, 360, flow, fx, ctx.players, null, hint, [{s:game.goal}],
       {x:120, y:35, w:400, numX:game.beat[0], numY:game.beat[1], numSize:34});
   }
   return {update(dt) { flow.update(dt, game.step); return flow.done ? flow.result : null; }, draw, dispose() {}};
@@ -106,8 +107,8 @@ function belt(g, x, phase, selected) {
     oval(g, side(314,d), 314, 8, 8, edge, '#614439', 2);
     oval(g, side(314,d), 314, 3, 3, '#613935');
   }
-  line(g, '#205B60', 7, x - 54, 257, x + 54, 257);
-  line(g, '#79F5CF', 3, x - 54, 256, x + 54, 256);
+  line(g, '#205B60', 7, x - 54, 265, x + 54, 265);
+  line(g, '#79F5CF', 3, x - 54, 264, x + 54, 264);
 }
 
 function conveyor(ctx, fx, flow) {
@@ -118,7 +119,7 @@ function conveyor(ctx, fx, flow) {
   });
   const items = [];
   let lane = 1, carriage = 1, score = 0, next = 0, release = .4, phase = 0, pulse = 0, wait = 0;
-  let planned = false;
+  let planned = false, lastLane = -1, laneStreak = 0;
   const isBomb = () => next % 2 === 1;
   const goal = Math.ceil(GOAL * (.6 + team.length * .4 / 3));
   function hop(r, dir) {
@@ -148,6 +149,8 @@ function conveyor(ctx, fx, flow) {
     if (key && !planned && t < release + .26) return;
     const spiky = isBomb();
     if (!key || planned) {
+      laneStreak = lane === lastLane ? laneStreak + 1 : 1;
+      lastLane = lane;
       items.push({lane, spiky, progress:0});
       fx.sfx('throw'); fx.burst(laneX(lane), 137, spiky ? VIOLET : GOLD, 5);
     } else if (!spiky) { score++; pulse = .25; fx.sfx('coin_one'); }
@@ -157,6 +160,14 @@ function conveyor(ctx, fx, flow) {
     r.think = .12 + ctx.rng() * .19;
     const danger = items.find(q => q.spiky && q.progress > .43);
     const prize = items.find(q => !q.spiky && q.progress > .26);
+    // 같은 레인에 넷을 연속으로 보내면 담당 주자가 패턴을 읽고 나머지는 제자리로 돌아간다.
+    const first = items[0];
+    if (laneStreak >= 4 && first?.lane === lastLane && first.progress > .35) {
+      const dodge = r.home === lastLane && first.spiky;
+      const dest = dodge ? (lastLane === 1 ? 0 : 1) : r.home;
+      hop(r, Math.sign(dest - r.lane));
+      return;
+    }
     const target = [0, 1, 2].map(i => {
       let cost = Math.abs(r.at - i) * .55 + Math.abs(i - r.home) * .26 + ctx.rng() * .45;
       if (danger?.lane === i) cost += 2.8;
@@ -187,7 +198,7 @@ function conveyor(ctx, fx, flow) {
         for (const r of caught) r.stun = 1.22;
         score = Math.max(0, score - 1); fx.hitStop(56); fx.shake(.35); fx.sfx('hit');
       } else { score++; fx.sfx('coin_one'); }
-      pulse = .25; fx.burst(laneX(i), 256, spiky ? ['#F95784',VIOLET] : [GOLD,'#FFFFAF'], 15);
+      pulse = .25; fx.burst(laneX(i), 264, spiky ? ['#F95784',VIOLET] : [GOLD,'#FFFFAF'], 15);
     }
     if (score >= goal || flow.timeUp()) result(flow, [[solo], team], +(score >= goal), `Nectar  ${score} / ${goal}`);
   }
@@ -206,20 +217,20 @@ function conveyor(ctx, fx, flow) {
       pill(g, x - 35, 113, 70, 16, {border:'#472638', top:'#FFCD59', bottom:'#CE6138'});
       polygon(g, [[x - 9,118], [x + 9,118], [x,132]], '#FFF4B1');
       for (const q of items) {
-        const u = laneX(q.lane), y = 137 + 119 * q.progress;
+        const u = laneX(q.lane), y = 137 + 127 * q.progress;
         oval(g, u, y + 11, 14, 4, '#40203065');
         if (q.spiky) bomb(g, u, y, 14, t, true); else nectar(g, u, y, t);
         reserve(u, y - 2, 20, 19);
       }
       for (const r of runners) {
         const u = laneX(r.at) + r.offset, lift = 14 * Math.abs(Math.sin(Math.PI * r.at));
-        oval(g, u, 295, 19, 5, '#321D3B91', tagColor(r.p), 2);
-        sprite(r.p, u, 294 - lift, 42, {air:lift > 1, flip:r.lane < r.at, stars:r.stun > 0, alpha:r.stun > 0 ? .67 : 1});
+        oval(g, u, 303, 19, 5, '#321D3B91', tagColor(r.p), 2);
+        sprite(r.p, u, 302 - lift, 42, {air:lift > 1, flip:r.lane < r.at, stars:r.stun > 0, alpha:r.stun > 0 ? .67 : 1});
       }
     },
-    hud(g) {
+    hud(g, viewer) {
       const hot = isBomb(), ready = flow.playing && flow.sinceGo >= release - .1 && flow.left >= TRAVEL / flow.tempo + .02;
-      plaque(g, 115, `${hot ? 'BOMB' : 'NECTAR'}   ${ready ? 'A • SEND' : 'NEXT'}`, hot ? VIOLET : GOLD, 174);
+      plaque(g, 115, `${hot ? 'BOMB' : 'NECTAR'}   ${ready ? (viewer ? 'C • SEND' : 'A • SEND') : 'NEXT'}`, hot ? VIOLET : GOLD, 174);
       if (hot) bomb(g, 44, 18, 8, flow.sinceGo, true); else { g.save(); g.translate(44, 17); g.scale(.57,.57); nectar(g, 0, 0, flow.sinceGo); g.restore(); }
       plaque(g, 524, `NECTAR     ${score} / ${goal}`, pulse > 0 ? '#FFFFFF' : GOLD);
     },
@@ -228,7 +239,7 @@ function conveyor(ctx, fx, flow) {
 
 export default {
   id:'ambrosia-conveyor', kind:'1v3', title:'Ambrosia Conveyor', durationSec:PLAY + 5.2,
-  rules:'Solo: send bombs at runners and nectar to empty lanes. Unsent nectar goes to the team! Runners: catch gold at the green line. Bombs stun and steal one.',
+  rules:'Solo: vary lanes! Aim bombs at runners, nectar away. Unsent nectar goes to the team! Runners: catch gold at the green line. Bombs stun and steal one.',
   controls:'← → hop. Solo: arrows or mouse to aim, A to send.',
   create:ctx => teamRound(ctx, PLAY, (fx, flow) => conveyor(ctx, fx, flow)),
 };

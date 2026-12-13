@@ -5,6 +5,7 @@ import { gradient, halo, polygon, pill, wings, card } from '../ui/draw.mjs';
 import { tagSlots } from './lib-fx/olympus.mjs';
 
 const PLAY = 19, RELOAD = 0.9, FOCUS = 26, HIDE = 2.35;
+const TOP = 100, BOTTOM = 325;
 const gold = '#FFCC58', ivory = '#FFF9DA', ink = '#20203E', aqua = '#66FFEE';
 const TAU = 2 * Math.PI;
 const covers = [
@@ -16,7 +17,7 @@ const axis = key => [Number(key.right)-Number(key.left), Number(key.down)-Number
 function move(a,dx,dy,d) {
   const len = Math.hypot(dx,dy) || 1;
   a.x = clamp(a.x + dx*d/len,30,610);
-  a.y = clamp(a.y + dy*d/len,117,312);
+  a.y = clamp(a.y + dy*d/len,TOP,BOTTOM);
 }
 
 function disc(g,x,y,r,c) {
@@ -135,7 +136,7 @@ function reticle(g,lens,focused) {
   g.restore();
 }
 
-const MAG = 2.1, LENS_Y = 198, RIM_SCALE = 0.86;
+const MAG = 1.85, LENS_Y = 198, RIM_SCALE = 0.86;
 const HUD_BOTTOM = 39, SAFE_TOP = HUD_BOTTOM + 24;
 
 // 위쪽 이웃의 이름표까지 담되, 아래쪽의 내 발이 프레임을 벗어나지는 않게 한다.
@@ -268,11 +269,11 @@ export default {
         if (!Number.isFinite(pointer?.x) || !Number.isFinite(pointer?.y)) lastPointer = aim = null;
         else if (pointer.x !== lastPointer?.x || pointer.y !== lastPointer?.y) {
           lastPointer = {x:pointer.x,y:pointer.y};
-          aim = {x:clamp(pointer.x,30,610), y:clamp(pointer.y,117,312)};
+          aim = {x:clamp(pointer.x,30,610), y:clamp(pointer.y,TOP,BOTTOM)};
         }
         const [dx,dy] = axis(key);
         if (dx || dy) aim = null;
-        if (aim) move(lens,aim.x-lens.x,aim.y-lens.y,Math.min(distance(aim,lens),300*dt));
+        if (aim) move(lens,aim.x-lens.x,aim.y-lens.y,Math.min(distance(aim,lens),390*dt));
         else move(lens,dx,dy,300*dt);
         snap = key.pA;
       } else {
@@ -400,7 +401,7 @@ export default {
           text(g,`Photos   ${captured} / ${team.length}`,555,20,{color:ivory,size:15});
         }
       }
-      const hint=hunter?'Aim • Click to snap':runner?'Dodge the beam    •    Dash to fresh cover':'Hunter: A snap    •    Runners: A dash to cover';
+      const hint=hunter?'Aim • C / Click':runner?'Dodge the beam    •    Dash to fresh cover':'Hunter: A snap    •    Runners: A dash to cover';
       drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,hint,
         [{s:hunter?'Snap all runners!':'Snap every runner!    One survivor saves the team.'}],
         hunter ? {x:11,y:270,w:147,numX:80,numY:92,numSize:37} :

@@ -275,7 +275,7 @@ export default {
           fx.drawTimer(g,320,18,flow.clockLeft);
         }
       }
-      drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,'Move to paint   •   A: Roller Dash',
+      drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,`Move to paint   •   ${ctx.viewerSeat == null ? 'A' : 'C'}: Roller Dash`,
         [{s:'Grab golden bombs for a 3×3 splash!'}],{x:151,y:100,w:338,numY:flow.playing?64:205,numSize:flow.playing?22:40});
     }
     return {update(dt){flow.update(dt,step);return flow.done?flow.result:null;},draw,dispose(){intents.clear();}};

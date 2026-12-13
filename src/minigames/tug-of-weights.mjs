@@ -77,7 +77,7 @@ export default {
       }
     }
 
-    function actor(g, s) {
+    function actor(g, s, key) {
       const pull = Math.max(0, 1 - (time - s.last) / 0.22);
       const slipping = time < s.slipUntil;
       const power = slipping ? 0 : Math.max(0, 1 - (time - s.surge) / 0.55);
@@ -108,7 +108,7 @@ export default {
       }
       const grip = x - side * (size * 0.22 - pull * 5);
       for (let i = 0; i < 2; i++) glove(g, grip - side * i * 18, ROPE, col, side);
-      if (flow.phase !== 'count') gauge(g, x, beat, col, n === 2 ? 1 : 0.72, power);
+      if (flow.phase !== 'count') gauge(g, x, beat, col, n === 2 ? 1 : 0.72, power, key);
     }
 
     return {
@@ -122,22 +122,23 @@ export default {
         if (!drawBg(g, ctx.bg, 0.25)) drawBackdrop(g, 640, 360);
         if (flow.carding) { fx.drawFinishCard(g, flow.result, ctx.players, flow.banner); return; }
         const counting = flow.phase === 'count';
+        const key = ctx.viewerSeat == null ? 'A' : 'C';
         fx.beginWorld(g);
         floor(g, seats, shown);
         const xs = seats.map(position);
         rope(g, Math.min(...xs) + 6, Math.max(...xs) - 6, shown);
-        for (const s of seats) actor(g, s);
+        for (const s of seats) actor(g, s, key);
         treasure(g, CX + shown, fx.t, kick);
         fx.endWorld(g);
         fx.drawOverlay(g);
         if (counting) {
-          countdown(g, flow.t, flow.countSec, 'Alternate LEFT / RIGHT or tap A in gold. Miss and slip!',
+          countdown(g, flow.t, flow.countSec, `Alternate LEFT / RIGHT or tap ${key} in gold. Miss and slip!`,
             { title: 'TUG OF TITANS', titleY: 35, numY: 104, w: 462, y: 299 });
         } else {
           fx.drawTimer(g, CX, 23, flow.clockLeft);
           const hot = flow.left <= 5;
           pill(g, 222, 48, 196, 28, { border: GOLD, top: hot ? '#9F2C39' : C.indigo });
-          keyCap(g, 'A', 232, 53, GOLD, { w: 20, h: 20, size: 13 });
+          keyCap(g, key, 232, 53, GOLD, { w: 20, h: 20, size: 13 });
           text(g, hot ? 'FINAL PULL   ×1.5' : 'TAP IN GOLD!', 332, 63, { ...center, size: 15, color: BRIGHT });
         }
       },
@@ -156,7 +157,7 @@ function arc(g, x, y, r, start, end, c, w) {
 function disc(g, x, y, r, c) {
   g.beginPath(); g.arc(x, y, r, 0, TAU); g.fillStyle = c; g.fill();
 }
-function gauge(g, x, beat, col, scale, power) {
+function gauge(g, x, beat, col, scale, power, key) {
   g.save(); g.translate(x, 331); g.scale(scale, scale);
   const mid = -Math.PI / 2, arcLen = 1.21;
   const sweep = 1 - Math.abs(beat % 2 - 1);
@@ -171,7 +172,7 @@ function gauge(g, x, beat, col, scale, power) {
   polygon(g, [[-3, -4], [0, -62], [3, -4]], C.white);
   disc(g, 0, -55, 4, C.white); g.restore();
   disc(g, 0, 0, 11, C.deep); disc(g, 0, 0, 9, power || inGold(beat) ? GOLD : col);
-  text(g, 'A', 0, 1, { ...center, size: 13, color: C.deep, shadow: null });
+  text(g, key, 0, 1, { ...center, size: 13, color: C.deep, shadow: null });
   g.restore();
 }
 

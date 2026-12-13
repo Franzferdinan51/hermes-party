@@ -156,10 +156,10 @@ function race(ctx, fx, flow) {
         chariot(g,c,a.x,a.y,t,sprite);
       }
     },
-    hud(g) {
+    hud(g, viewer) {
       for (const c of carts) {
         const turn = warning(c), x=c.side ? 507 : 133, color=TRIM[c.side];
-        const state = turn ? `${arrow(turn.dir)} LEAN ${arrow(turn.dir)}` : c.turbo > 0 ? 'TURBO!' : c.skid > 0 ? 'SKID!' : 'PUMP A';
+        const state = turn ? `${arrow(turn.dir)} LEAN ${arrow(turn.dir)}` : c.turbo > 0 ? 'TURBO!' : c.skid > 0 ? 'SKID!' : viewer ? 'PUMP C' : 'PUMP A';
         const lit = c.sync >= .18 || c.turbo > 0;
         plaque(g,x,`${Math.max(0,Math.ceil(FINISH-c.z))} m    ${state}`,lit ? GOLD : color,202);
         if (turn) {

@@ -70,7 +70,9 @@ export default {
   controls: 'Move freely. A: Dash to tag or dodge',
   create(ctx) {
     const fx = makeJuice(ctx), rng = ctx.rng;
-    const team = ctx.players.map((p, i) => ({ ...actor(p, ...START[i]), safe: 0 }));
+    // 외곽 두 자리만 기둥 뒤로 바로 숨을 수 있다. 4인전은 좌석 대신 출발 지점을 회전한다.
+    const start = ctx.players.length === 4 ? Math.floor(rng() * 4) : 0;
+    const team = ctx.players.map((p, i) => ({ ...actor(p, ...START[(i + start) % 4]), safe: 0 }));
     const live = () => team.filter(s => !s.out);
     let carrier = team[Math.floor(rng() * team.length)], fuse = 7, expiry = 7, next = 0, blast;
     let lock = 0;

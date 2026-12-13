@@ -5,8 +5,10 @@ import { gradient, halo, polygon, pill, wings, card } from '../ui/draw.mjs';
 import { tagSlots } from './lib-fx/olympus.mjs';
 
 const DODGE = 0.18, COOLDOWN = 1.2;
-const PLAY = 17, RUN = 185, CARRY = 150, GUARD = 148, DOOR = 108;
-const REACH = 240, PING = 0.45;
+const PLAY = 19, RUN = 185, CARRY = 150, GUARD = 198, DOOR = 108;
+const REACH = 240 * 1.4, PING = 0.45, JINGLE = 0.9, TACKLE = 0.86;
+// 빛의 길이와 반각을 각각 늘린다. 밑변만 늘리면 실제 시야각은 바뀌지 않는다.
+const beamWidth = t => REACH * Math.tan(1.4 * Math.atan((112 + 4*Math.sin(t*5)) / 240));
 const gold = '#FFBD27', light = '#FFF9C2', brass = '#A65A1F';
 const schedule = [4, 8, 12, 14];
 const sockets = [[332,146],[333,302],[455,222],[565,142],[567,293],[444,137],[466,304],[571,213]];
@@ -106,6 +108,23 @@ function lantern(g,guard,width) {
   g.restore();
 }
 
+// 파동은 도둑을 따라가지 않는다. 마지막 소리의 위치가 사라지기 전에 다음 경로를 예측한다.
+function radar(g,origin,t) {
+  const u=(t-origin.t)/0.72;
+  if (u>=1) return;
+  g.save(); g.translate(origin.x,origin.y);
+  g.globalAlpha*=1-u*u;
+  halo(g,0,0,36,gold,0.7);
+  for (const r of [16,27]) {
+    g.beginPath(); g.arc(0,0,r+38*u,0,Math.PI*2);
+    g.strokeStyle='#522716'; g.lineWidth=5; g.stroke();
+    g.strokeStyle=gold; g.lineWidth=3; g.stroke();
+    g.strokeStyle=light; g.lineWidth=1; g.stroke();
+  }
+  g.scale(0.74,0.74); treasure(g,0,0,origin.mega,t);
+  g.restore();
+}
+
 function ping(g,origin,t) {
   if (!origin || t-origin.t>=PING-1e-9) return;
   const u=(t-origin.t)/PING;
@@ -137,12 +156,12 @@ function actor(p,x,y) {
 
 export default {
   id:'gpu-heist', kind:'1v3', title:'Treasure Heist', durationSec:PLAY+5.2,
-  rules:'Carry gold left to the vault. Diamonds count triple! Hide outside the lantern beam. Dashing leaves a dust ring. Guard: tackle carriers to knock treasure loose.',
+  rules:'Take gold left. Diamonds count triple! A carrier rings every 0.9s, even in darkness. Guard: follow gold rings and tackle to drop loot.',
   controls:'Move to grab and deliver. Thieves: A dodge-dash. Guard: A tackle.',
   create(ctx) {
     const fx = makeJuice(ctx), flow = makeJuiceFlow(ctx, fx, PLAY);
     const { solo, team } = splitSolo(ctx.players);
-    const goal = Math.max(3,team.length*3);
+    const goal = Math.max(4,team.length*4);
     const thieves = team.map((p,i) => actor(p,150,146 + 80*i));
     const guard = actor(solo,380,224); guard.dx = -1;
     const loot = [], places = [2,5,6,7];
@@ -164,16 +183,23 @@ export default {
     for (const i of [0,1,3,4]) loot.push({x:sockets[i][0], y:sockets[i][1], mega:false, air:0});
 
     function cpu(a) {
-      a.think = 0.12 + 0.16 * ctx.rng();
+      a.think = a === guard ? 0.24 + 0.2 * ctx.rng() : 0.12 + 0.16 * ctx.rng();
       if (a === guard) {
+        const t = flow.sinceGo, width = beamWidth(t);
         let target, cost = Infinity;
         for (const r of thieves) {
-          const v = distance(a,r) + (r.safe > 0 ? 600 : 0) - (r.loot ? r.loot.mega ? 330 : 170 : 0);
-          if (v < cost) { cost = v; target = r; }
+          // 경비 CPU도 보이지 않는 도둑의 현재 좌표를 읽지 않고 마지막 파동을 따라간다.
+          const seen = inBeam(a,r,width);
+          if (seen && r.safe > 0) continue;
+          const clue = seen ? r : r.echo || (r.ping && t-r.ping.t < PING ? r.ping : null);
+          if (!clue) continue;
+          const bag = seen ? r.loot : r.echo;
+          const x = clue.x - (bag ? 24 + (seen ? 0 : (t-clue.t)*CARRY) : 0);
+          const d = Math.hypot(x-a.x,clue.y-a.y), v = d - (bag ? bag.mega ? 330 : 170 : 0);
+          if (v < cost) { cost = v; target = [x-a.x,clue.y-a.y,d]; }
         }
-        if (!target) return [0,0,false];
-        const aim = target.loot ? -24 : target.dx*17;
-        return [target.x+aim-a.x, target.y-a.y, distance(target,a) < 92 && ctx.rng() < 0.84];
+        if (!target) return [250-a.x,222-a.y,false];
+        return [target[0],target[1],target[2] < 108 && ctx.rng() < 0.45];
       }
       let target = {x:62,y:clamp(a.y,157,295)}, cost = Infinity;
       if (!a.loot) for (const q of loot) {
@@ -186,7 +212,7 @@ export default {
       if (distance(a,guard) < 101 && a.safe <= 0 && guard.rest < 0.43) {
         const side = a.y < 150 ? 1 : a.y > 287 ? -1 : a.y > guard.y ? 1 : -1;
         dy += side * (Math.abs(dx)*0.92 + 24);
-        if (a.rest <= 0 && distance(a,guard) < 80 && ctx.rng() < 0.08) return [dx,dy,true];
+        if (a.rest <= 0 && distance(a,guard) < 80 && ctx.rng() < 0.28) return [dx,dy,true];
       }
       return [dx,dy,false];
     }
@@ -203,23 +229,23 @@ export default {
         const neutral = key && !(key.left || key.right || key.down || key.up);
         if (action && a.rest <= 1e-9 && (d || neutral)) {
           if (a === guard) {
-            a.dash = 0.21; a.rest = 1.1;
+            a.dash = 0.22; a.rest = TACKLE;
           } else {
             a.dash = DODGE; a.rest = COOLDOWN;
             // Only the opening frames slip past a tackle. A late collision still drops loot.
-            a.safe = Math.max(a.safe, 0.12);
+            a.safe = Math.max(a.safe, 0.14);
             a.ping={x:a.x,y:a.y,t:flow.sinceGo};
           }
           fx.sfx('jump',a.p.id); fx.squash(a.p.id,'jump');
         }
       }
-      const v = a.dash > 0 ? (a === guard ? 449 : 373) : !a.moving ? 0 : a === guard ? GUARD : a.loot ? CARRY : RUN;
+      const v = a.dash > 0 ? (a === guard ? 518 : 373) : !a.moving ? 0 : a === guard ? GUARD : a.loot ? CARRY : RUN;
       a.x = clamp(a.x + dt*v*a.dx*flow.tempo, a === guard ? 119 : 72,606);
-      a.y = clamp(a.y + dt*v*a.dy*flow.tempo,130,313);
+      a.y = clamp(a.y + dt*v*a.dy*flow.tempo,112,326);
     }
 
     function knockLoose(r) {
-      r.safe = 1.45; r.stun = 0.68; r.dash = 0;
+      r.safe = 1.45; r.stun = r.loot ? 1.1 : 0.68; r.dash = 0;
       r.x = Math.min(604,r.x + 23); r.think = 0;
       if (r.loot) {
         const q = r.loot; r.loot = null;
@@ -239,7 +265,7 @@ export default {
       move(guard,dt);
       for (const r of thieves) {
         move(r,dt);
-        if (r.safe <= 0 && guard.dash > 0 && distance(r,guard) < 39) knockLoose(r);
+        if (r.safe <= 0 && guard.dash > 0 && distance(r,guard) < 48) knockLoose(r);
         if (r.loot && r.x <= DOOR && r.y >= 144) {
           const value = r.loot.mega ? 3 : 1;
           total += value; r.haul += value; pulse = 0.5; r.loot = null; r.think = 0;
@@ -257,6 +283,14 @@ export default {
         r.loot = loot.splice(i,1)[0]; r.think = 0; fx.sfx('coin_one',r.p.id); fx.burst(q.x,q.y,gold,7);
       }
       if (loot.filter(q => !q.mega).length < 4) spawn(false);
+      // 첫 신호는 획득음과 동시에, 그 뒤에는 운반 중에만 고정 틱으로 남긴다.
+      for (const r of thieves) {
+        if (!r.loot) { r.echo = null; continue; }
+        if (!r.echo || flow.sinceGo - r.echo.t >= JINGLE - 1e-9) {
+          if (r.echo) fx.sfx('coin_one', 'radar');
+          r.echo = {x:r.x, y:r.y, t:flow.sinceGo, mega:r.loot.mega};
+        }
+      }
       const won = total >= goal;
       if (flow.timeUp() || won) {
         const ids = [...thieves].sort((a,b) => b.haul-a.haul).map(a => a.p.id);
@@ -268,23 +302,28 @@ export default {
     function draw(g) {
       const t = Math.max(0,flow.sinceGo), seat=ctx.viewerSeat;
       const camera=!flow.carding && (seat===seatOf(solo) ? guard : thieves.find(a=>seatOf(a.p)===seat));
-      const zoom=1.5;
+      const guardView=camera===guard, zoom=guardView ? 1.05 : 1.28;
+      // 경비는 양 끝의 파동까지 보이도록 시야를 제한하고, 도둑은 자신을 따라간다.
+      const cx=camera && clamp(camera.x,320/zoom,640-320/zoom);
+      const cy=camera && clamp(camera.y-30,180/zoom,360-180/zoom);
       if (camera) {
         g.save(); g.translate(320,180); g.scale(zoom,zoom);
-        g.save(); g.translate(-clamp(camera.x,320/zoom,640-320/zoom),-clamp(camera.y,180/zoom,360-180/zoom));
+        g.translate(-cx,-cy);
       }
       drawBg(g,ctx,640,360,() => disc(g,320,180,390,'#17315A'));
       if (!flow.carding) {
-        if (camera) { g.restore(); g.translate(-camera.x,-camera.y); }
         fx.beginWorld(g); vault(g,t,pulse);
-        const guardView=camera===guard, width=112+4*Math.sin(t*5);
+        const width=beamWidth(t);
         for (const q of loot) {
           const bounce = q.air > 0 ? (60*q.air + 36*Math.abs(Math.sin(q.air*10.83))) : 3*Math.sin(t*5+q.x);
           shadow(g,q.x,q.y+10,21); treasure(g,q.x,q.y-6-bounce,q.mega,t);
         }
         if (guardView) {
           lantern(g,guard,width);
-          for (const a of thieves) ping(g,a.ping,t);
+          for (const a of thieves) {
+            ping(g,a.ping,t);
+            if (a.echo) radar(g,a.echo,t);
+          }
         }
         const seen = guardView ? thieves.filter(a=>inBeam(guard,a,width)) : thieves;
         const actors = [guard,...seen].sort((a,b) => a.y-b.y);
@@ -305,26 +344,29 @@ export default {
           const side = near ? Math.sign(x-near.x) || Math.sign(a.p.index-near.p.index) : 0;
           const [u,v] = slot(clamp(x+side*42,22,618),y-(boss ? 39 : a.stun>0 ? 46 : 30),28);
           // 상단 점수판까지 올라간 이름표는 얼굴 옆에 붙인다. 화면 밖의 주인 없는 표시는 생략한다.
-          const beside=camera && v-6 < camera.y-85;
-          const tagX=beside ? x+(x<camera.x ? 37 : -37) : u;
-          const tagY=beside ? Math.max(y,camera.y-85) : v-6;
-          const visible=!camera || (Math.abs(x-camera.x)<320/zoom && Math.abs(y-camera.y)<180/zoom);
+          const top=camera && cy-132/zoom, beside=camera && v-6 < top;
+          const tagX=beside ? x+(x<cx ? 37 : -37) : u;
+          const tagY=beside ? Math.max(y,top) : v-6;
+          const visible=!camera || (Math.abs(x-cx)<320/zoom && Math.abs(y-cy)<180/zoom);
           if (visible && !beside && Math.abs(u-x)>20) {
             const sign = Math.sign(u-x);
             g.beginPath(); g.moveTo(u-sign*10,v-4); g.lineTo(x+sign*16,y-18);
             g.strokeStyle = tagColor(a.p); g.lineWidth = 1.5; g.stroke();
           }
-          if (visible) badge(g,a.p,tagX,tagY);
-          if (visible && !boss) {
+          if (visible) {
+            badge(g,a.p,tagX,tagY);
             const ready = a.rest <= 1e-9;
             disc(g,tagX+11,tagY-5,4,'#191831');
             if (ready) disc(g,tagX+11,tagY-5,2.7,'#65FFDE');
             else {
-              g.beginPath(); g.arc(tagX+11,tagY-5,2.6,-Math.PI/2,Math.PI*(1.5-2*a.rest/COOLDOWN));
+              g.beginPath(); g.arc(tagX+11,tagY-5,2.6,-Math.PI/2,Math.PI*(1.5-2*a.rest/(boss ? TACKLE : COOLDOWN)));
               g.strokeStyle = '#65FFDE'; g.lineWidth = 1.5; g.stroke();
             }
           }
-          if (a.loot) treasure(g,x,y-62+Math.sin(t*8)*2,a.loot.mega,t);
+          if (a.loot) {
+            const high = camera && y-62 < top+6;
+            treasure(g,high ? x+(x<cx ? 38 : -38) : x,high ? Math.max(top+6,y-22) : y-62+Math.sin(t*8)*2,a.loot.mega,t);
+          }
           if (boss) {
             // Enamel shield with a golden edge, right beside the guard.
             g.save(); g.translate(x+21,y+9);
@@ -359,7 +401,7 @@ export default {
       }
       const thiefView=camera && camera!==guard;
       drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,
-        thiefView ? 'A: dodge-dash    •    Watch the guard!' : camera ? 'Sweep the light    •    A: tackle    •    Watch for dust!' : 'Thieves: A dodge-dash   •   Guard: A tackle',
+        thiefView ? 'C: dodge-dash    •    Loot rings every 0.9s!' : camera ? 'Follow gold rings    •    C: tackle' : 'Thieves: A dodge-dash   •   Guard: A tackle',
         [{s:thiefView ? `Carry ${goal} gold to the vault!` : `Thieves: carry ${goal} gold left!     Guard: tackle the carriers!`}],
         thiefView ? {x:385,y:66,w:235,numX:501,numY:149,numSize:36} :
           {x:125,y:42,w:390,numX:camera ? 460 : 320,numY:flow.playing ? 65 : 218,numSize:36});

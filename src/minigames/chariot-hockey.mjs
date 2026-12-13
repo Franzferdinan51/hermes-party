@@ -131,7 +131,7 @@ function match(ctx, fx, flow) {
     if (faceoff > 0) {
       faceoff -= dt;
       if (faceoff <= .58) Object.assign(puck,{x:W/2,y:H/2,vx:0,vy:0,fire:0,spin:0});
-      if (faceoff <= 0) { puck.vx=serve*432; puck.vy=(ctx.rng()-.5)*410; fx.sfx('throw'); }
+      if (faceoff <= 0) { puck.vx=serve*432; puck.vy=(ctx.rng()-.5)*620; fx.sfx('throw'); }
     } else travel(dt * flow.tempo);
     if (goals[scored] === WIN || flow.timeUp()) {
       const margin = goals[0]-goals[1] || shots[0]-shots[1] || puck.x-W/2 || serve;

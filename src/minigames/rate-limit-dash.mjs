@@ -2,7 +2,7 @@
 import { makeJuice, rankBy, seatOf } from './lib-a/common.mjs';
 import { seatColor } from './lib-fx/juice.mjs';
 import { gradient, polygon, halo, pill, wings } from '../ui/draw.mjs';
-import { arena, clamp, label, line, oval, seatTab, star, openSlot } from './token-rush.mjs';
+import { arena, clamp, label, line, oval, seatTab, star, openSlot, viewerTag } from './token-rush.mjs';
 
 const CHARGE = 300, LAUNCH = CHARGE + 150, PLAY = 20;
 const radians = a => a * Math.PI / 180;
@@ -115,7 +115,7 @@ function runway(g, fx, team, viewer, tick, t) {
       const angle = s.angle ?? needle(tick), sweet = Math.abs(angle - 45) <= 5;
       pill(g, base - 55, 255, 110, 27, { border: sweet ? '#FFEA65' : col, lineWidth: 2 });
       label(g, `${angle}°`, base - 29, 269, 16, sweet ? '#FFF297' : '#FFF');
-      label(g, s.angle == null ? 'TAP A' : sweet ? 'ACE!' : 'LOCKED', base + 20, 269, 12, '#FFF3B1');
+      label(g, s.angle == null ? (viewer ? 'TAP C' : 'TAP A') : sweet ? 'ACE!' : 'LOCKED', base + 20, 269, 12, '#FFF3B1');
     }
   }
   g.restore();
@@ -123,7 +123,7 @@ function runway(g, fx, team, viewer, tick, t) {
     g.save(); g.translate(266, 129); g.scale(0.48, 0.48); g.translate(-370, -287);
     dial(g, viewer?.angle ?? needle(tick)); g.restore();
     label(g, '45°', 400, 67, 20, '#FFF994');
-    label(g, 'A • LOCK', 221, 114, 14, '#FFF9C1');
+    label(g, viewer ? 'C • LOCK' : 'A • LOCK', 221, 114, 14, '#FFF9C1');
   }
 }
 
@@ -275,7 +275,7 @@ export default {
     const controls = input?.swipe ? Object.create(ctx, { input: { value: local } }) : ctx;
     return arena(controls, fx, PLAY, {
       title: 'Sky Launch', hint: 'Alternate ← → or tap A • Lock at 45° • Fly through rings', layout: [320, 100, 32],
-      roster: team, personalLayout: [320, 90], personalHint: 'Slide the mouse or tap A • Lock at 45° • ↑ ↓ to glide',
+      roster: team, personalLayout: [320, 90], personalHint: 'Slide the mouse or tap C • Lock at 45° • ↑ ↓ to glide',
       step(h, humans, flow) {
         tick++;
         const t = flow.st.playT;
@@ -297,9 +297,9 @@ export default {
       summary: () => `${Math.max(...team.map(s => s.distance)).toFixed(1)}m!`,
       hud(g, t, flow, viewer) {
         const phase = tick < CHARGE ? `← →  SLIDE   ${((CHARGE - tick) / 60).toFixed(1)}s` :
-          tick < LAUNCH ? `A  LOCK   ${((LAUNCH - tick) / 60).toFixed(1)}s` : '↑ ↓  GLIDE';
+          tick < LAUNCH ? `${viewer ? 'C' : 'A'}  LOCK   ${((LAUNCH - tick) / 60).toFixed(1)}s` : '↑ ↓  GLIDE';
         label(g, phase, 536, 14, 13, '#FFED9A');
-        if (viewer) label(g, `P${seatOf(viewer.p) + 1} • YOU`, 410, 14, 12, seatColor(viewer.p));
+        if (viewer) viewerTag(g, viewer.p);
         if (tick >= LAUNCH) positions(g, team, viewer, t);
       },
       draw(g, t, flow, viewer) {

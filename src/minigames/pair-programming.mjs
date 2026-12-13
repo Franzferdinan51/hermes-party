@@ -131,8 +131,8 @@ function airship(g,b,t,endT,fx) {
   wings(g,x,valve+3,7,23,gold); disc(g,x,valve+3,8,ink); disc(g,x,valve+3,5,c.light);
 }
 
-function promptBar(g,b,x,y) {
-  const c=paints[b.side], label=b.fever?'SYNC FEVER ×2!':'A   •   ↑   •   ↓';
+function promptBar(g,b,x,y,key) {
+  const c=paints[b.side], label=b.fever?'SYNC FEVER ×2!':`${key}   •   ↑   •   ↓`;
   const width=b.fever?168:120;
   pill(g,x-width/2,y-16,width,31,{border:b.fever?gold:c.light,top:b.fever?'#B7431A':c.dark,bottom:ink,lineWidth:2});
   text(g,label,x,y,{color:b.fever?cream:'#FFFFFF',size:15});
@@ -209,6 +209,7 @@ export default {
     function draw(g) {
       const t=Math.max(0,flow.sinceGo), seat=ctx.viewerSeat;
       const own=teams.find(b=>b.pumps.some(a=>seatOf(a.p)===seat));
+      const key=own ? 'C' : 'A';
       drawBg(g,ctx,640,360,()=>disc(g,320,180,390,'#161F56'));
       if (!flow.carding) {
         // 860 너비의 무대를 맞춘 뒤 두 풍선 중 더 큰 쪽에 맞춰 물러난다.
@@ -224,11 +225,11 @@ export default {
           for (const team of teams) {
             const x=team.side ? 516 : 124;
             pressureBar(g,team,x,own && own!==team);
-            if (!own || own===team) promptBar(g,team,own ? 320 : x,333);
+            if (!own || own===team) promptBar(g,team,own ? 320 : x,333,key);
           }
         }
       }
-      drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,'Tap A, ↑ or ↓    •    Match three beats for double air!',
+      drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,`Tap ${key}, ↑ or ↓    •    Match three beats for double air!`,
         [{s:'Pop yours first!    Pump together for SYNC FEVER ×2!'}],
         {x:136,y:own ? 45 : 48,w:368,numX:320,numY:124,numSize:43});
     }

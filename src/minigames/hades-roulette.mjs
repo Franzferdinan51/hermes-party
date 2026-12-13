@@ -87,17 +87,18 @@ function lever(g, i, enabled, selected, pressed, t) {
 
 export default {
   id: 'hades-roulette', title: 'Hades Roulette', kind: 'battle', durationSec: PLAY + 4,
-  rules: 'One lever is cursed. Take turns before the ring empties. A safe lever locks; a blast seals one socket and resets the curse. Last survivor wins!',
+  rules: 'One lever is cursed. Avoid the occasional ! warning. A safe lever locks; a blast seals one socket and resets the curse. Last survivor wins!',
   controls: 'Left / Right: Choose. A or click: Pull',
   create(ctx) {
     const fx = makeJuice(ctx), rng = ctx.rng;
     const team = ctx.players.map((p, i) => actor(p, ...SPOTS[i]));
-    let active = pick(team, rng), allowed, trap, cursor, auto, delay, state, ticks, previousAim;
+    let active = pick(team, rng), allowed, trap, cursor, auto, delay, state, ticks, previousAim, omen;
     function beginTurn() {
       state = 'choose'; ticks = 0;
       cursor = allowed[Math.floor(allowed.length / 2)];
       auto = pick(allowed, rng); delay = 43 + Math.floor(rng() * 35);
       previousAim = null;
+      omen = allowed.length > 1 && rng() < .33;
     }
     function reset() {
       // 한 명이 탈락할 때마다 소켓 하나를 봉인한다. 함정은 열린 소켓 사이에서만 다시 뽑는다.
@@ -132,7 +133,7 @@ export default {
       else { allowed = allowed.filter(i => i !== cursor); beginTurn(); }
     }
     return arena(ctx, fx, PLAY, {
-      roster: team, title: 'Hades Roulette', hint: 'One curse!   •   Choose with ← →   •   A or click to pull', layout: [320, 302],
+      roster: team, title: 'Hades Roulette', hint: 'Avoid !   •   Choose with ← →   •   Click or press A', personalHint: 'Avoid !   •   Choose with ← →   •   Click or press C', layout: [320, 302],
       step(h, humans, flow) {
         const t = flow.st.playT;
         ticks++;
@@ -142,7 +143,8 @@ export default {
           if (!human && ticks % 10 === 0) cursor = allowed[(allowed.indexOf(cursor) + 1) % allowed.length];
           const pull = human ? choose(human, t) : ticks >= delay;
           if (!pull && ticks < PICK) return;
-          if (!human) cursor = auto;
+          // CPU도 경고가 뜬 차례만 저주 레버를 피한다. 가장 빠른 CPU도 경고 뒤에 결정한다.
+          if (!human) cursor = omen && auto === trap ? pick(allowed.filter(i => i !== trap), rng) : auto;
           state = cursor === trap ? 'spark' : 'safe'; ticks = 0;
           fx.squash(active.p.id, 'land'); fx.sfx('throw');
           if (state === 'safe') fx.burst(leverX(cursor), 217, '#9DFFE6', 12);
@@ -167,6 +169,11 @@ export default {
         g.save(); view?.camera.apply(g);
         altar(g, fx.t, state === 'spark' ? (ticks + 1) / SPARK : 0, state === 'blast' ? ticks : -1);
         for (let i = 0; i < 5; i++) lever(g, i, allowed.includes(i), cursor === i, cursor === i && state !== 'choose', fx.t);
+        if (state === 'choose' && omen && ticks >= 24) {
+          const x = leverX(trap);
+          halo(g, x, 174, 21, '#FF422E', 0.9);
+          label(g, '!', x, 174, 22, '#FFE85C', '#74152D');
+        }
         for (const s of team) {
           if (s.out) { fall(g, fx, s); continue; }
           oval(g, s.x, s.y + 5, 35, 10, '#180E35', '#D1956B', 2);

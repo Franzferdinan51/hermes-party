@@ -3,8 +3,8 @@ import {actor, contacts, dist, line, oval, run, star, unit} from './token-rush.m
 import {gradient, halo, pill, polygon, roundRectPath} from '../ui/draw.mjs';
 import {plaque, pointerAim, result, teamRound} from './ambrosia-conveyor.mjs';
 
-const PLAY = 20, ZOOM = 1.35, DROP = .48, RADIUS = 44, DEPTH = .61;
-const TOP = 186, LEFT = 124, RIGHT = 516, FAR = 188;
+const PLAY = 20, ZOOM = 1.35, DROP = .48, RADIUS = 44, DEPTH = .70;
+const TOP = 175, LEFT = 124, RIGHT = 516, FAR = 188;
 const floorY = y => TOP + y * DEPTH;
 const BRASS = '#FFCE58', INK = '#503023', SKY = '#7AFBFF';
 
@@ -94,7 +94,7 @@ function vaultGame(ctx, fx, flow) {
       dy = lock.y + lock.input.y * 25 - claw.y;
       go = dist(lock, claw) < 33;
     }
-    const k = Math.min(1, dt * 234 * flow.tempo / (Math.hypot(dx, dy) || 1));
+    const k = Math.min(1, dt * (key ? 280 : 234) * flow.tempo / (Math.hypot(dx, dy) || 1));
     claw.x = clamp(claw.x + k * dx, LEFT, RIGHT); claw.y = clamp(claw.y + k * dy, 0, FAR);
     if (go && cooldown <= 0) drop();
   }
@@ -151,6 +151,9 @@ function vaultGame(ctx, fx, flow) {
       vault(g);
       const x = claw.x, y = floorY(claw.y);
       target(g, x, y, dropping, t);
+      if (dropping <= 0 && cooldown <= 0 && runners.some(canGrab)) {
+        oval(g,x,y,RADIUS - 4,(RADIUS - 4) * DEPTH,null,'#FFFF9A',3);
+      }
       // 잡힌 주자는 집게에 실려 올라간 뒤 진열용 유리구에 들어간다.
       const depth = dropping > 0 ? (1 - dropping / DROP) ** 2 : lift / .56;
       const raised = Math.max(118, y - 95);
@@ -180,8 +183,8 @@ function vaultGame(ctx, fx, flow) {
     },
     hud(g, viewer) {
       const r = runners.find(a => a.p === viewer);
-      const action = r ? r.out ? 'CAUGHT' : r.cool > 0 ? `DASH   ${r.cool.toFixed(1)}` : 'A   DASH'
-        : dropping > 0 ? 'DROPPING!' : cooldown > 0 ? `LIFT   ${cooldown.toFixed(1)}` : 'A   DROP';
+      const action = r ? r.out ? 'CAUGHT' : r.cool > 0 ? `DASH   ${r.cool.toFixed(1)}` : 'C   DASH'
+        : dropping > 0 ? 'DROPPING!' : cooldown > 0 ? `LIFT   ${cooldown.toFixed(1)}` : viewer ? 'C   DROP' : 'A   DROP';
       plaque(g, 115, action, dropping > 0 ? '#FFA996' : SKY);
       plaque(g, 525, `CAUGHT    ${runners.filter(a => a.out).length} / ${team.length}`, BRASS);
     },

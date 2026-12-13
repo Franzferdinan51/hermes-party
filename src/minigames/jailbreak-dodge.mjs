@@ -102,7 +102,7 @@ function beam(g, ray, t) {
 
 export default {
   id: 'jailbreak-dodge', kind: '1v3', title: TITLE, durationSec: PLAY + 5.2,
-  rules: 'Zeus must knock out every runner. Dodge the fireballs, get out of the red beam and roll through the expanding rings. One survivor wins for the team!',
+  rules: 'Zeus: sweep your aim for a triple shot every third fireball. Dodge the beam and roll through rings. One survivor saves the team!',
   controls: 'Zeus: mouse or ← → aim, click or A fire, B or ↑ thunder. Runners: move, A roll.',
   create(ctx) {
     const fx = makeJuice(ctx), flow = makeJuiceFlow(ctx, fx, PLAY);
@@ -110,7 +110,7 @@ export default {
     const runners = team.map((p, i) => ({ p, x: 320 + (i - (team.length - 1)/2) * 165, y: 272,
       hp: HP, safe: 0, roll: 0, rest: 0, dx: i % 2 ? 1 : -1, dy: 0, think: 0, moving: false }));
     let balls = [], ray = null, angle = 0, target = 0, fire = 0, charge = 0, aim = 0;
-    let nextWave = 3.3, wave = null, nextBeam = 2.1, volley = 0, special = false;
+    let nextWave = 3.3, wave = null, nextBeam = 2.1, volley = 0, lastAngle = null, special = false;
     let pointer=null, cursorRange=185, shotAt=-1;
     const bearing = r => Math.atan2(r.x - X, r.y - Y);
     const range = r => Math.hypot(r.x - X, r.y - Y);
@@ -136,7 +136,8 @@ export default {
         aim = 0.36 + ctx.rng() * 0.38;
         target = bearing(r) + (ctx.rng() - 0.5) * 0.22;
       }
-      if (!ray) angle += clamp(target - angle, -dt*4, dt*4);
+      const turnSpeed = key ? 6 : 4;
+      if (!ray) angle += clamp(target - angle, -dt*turnSpeed, dt*turnSpeed);
       if (ray) {
         const prev = ray.delay;
         ray.delay -= dt;
@@ -146,7 +147,10 @@ export default {
         ray = { angle, delay: WINDUP }; charge = 3.3; nextBeam = t + 3.5 + ctx.rng();
         fx.sfx('tick');
       } else if (fire <= 0 && (!key || key.a || key.pA)) {
-        fire = 0.6 / flow.tempo + 0.06; volley++; shotAt=t;
+        fire = 0.6 / flow.tempo + 0.06; shotAt=t;
+        // 방향을 바꾸며 쏘면 세 번째에 부채꼴로 퍼진다. 한 곳에 고정하면 단발이다.
+        volley = lastAngle == null || Math.abs(angle-lastAngle) >= 0.08 ? volley+1 : 1;
+        lastAngle = angle;
         const speed = (204 + 2*t) * flow.tempo;
         for (const spread of (volley % 3 === 0 ? [-0.31,0,0.31] : [0])) {
           const a = angle + spread, sx = Math.sin(a), sy = Math.cos(a);
@@ -186,7 +190,7 @@ export default {
         if (roll && r.rest <= 0) { r.roll = ROLL; r.rest = 0.88; fx.sfx('jump', r.p.id); }
       }
       const v = r.roll > 0 ? 345 : r.moving ? 121 : 0;
-      r.x = clamp(r.x + dt*v*r.dx, 34, 606); r.y = clamp(r.y + dt*v*r.dy, 180, 324);
+      r.x = clamp(r.x + dt*v*r.dx, 34, 606); r.y = clamp(r.y + dt*v*r.dy, 165, 328);
       if (r.roll > 0 || r.safe > 0) return;
       const ball = balls.find(b => !b.spent && Math.hypot(b.x - r.x, b.y - r.y) < 22);
       const thunder = ray && ray.delay <= 0 && Math.abs(Math.sin(ray.angle - bearing(r))) * range(r) < 27;
@@ -268,7 +272,7 @@ export default {
         if (flow.phase !== 'slow') {
           fx.drawTimer(g, 72, 20, flow.clockLeft);
           pill(g, 133, 10, 105, 20, { border: charge <= 0 ? gold : '#AB9BC8' });
-          const ready=runner ? '⚡  ZEUS' : '⚡  B / ↑';
+          const ready=runner ? '⚡  ZEUS' : pilotView ? '⚡  X / ↑' : '⚡  B / ↑';
           text(g,charge<=0 ? ready : `⚡  ${Math.ceil(charge)}`,185,20,{color:light});
           if (runner) {
             pill(g,260,4,82,32,{border:gold});
@@ -286,7 +290,7 @@ export default {
           });
         }
       }
-      const hint=pilotView ? 'Mouse to aim   •   Click to fire   •   B thunder' : runner ? 'Move to dodge   •   A to roll' : '← → aim   •   A fire   •   B thunder   /   A roll';
+      const hint=pilotView ? '← → / Mouse to aim   •   C fire   •   X thunder' : runner ? 'Move to dodge   •   C to roll' : '← → aim   •   A fire   •   B thunder   /   A roll';
       drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,hint,
         [{ s: 'Zeus: aim and fire!     Runners: roll through the rings!' }],
         { x:115, y:320, w:410, numY:flow.playing ? 74 : runner ? 115 : 183, numX:flow.playing ? 171 : 320, numSize:38 });

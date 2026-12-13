@@ -266,6 +266,37 @@ test('token-rush: the personal camera tracks the lead and includes both adjacent
   game.dispose();
 });
 
+for (const id of ['token-rush', 'rate-limit-dash']) test(`${id}: 개인 표시는 초상화 띠와 키 안내 사이를 침범하지 않는다`, async () => {
+  const { default: mod } = await import(`../src/minigames/${id}.mjs`);
+  for (const seat of [0,1,2,3]) {
+    const ctx = makeCtx(9, 4);
+    ctx.viewerSeat = seat; ctx.drawHead = () => {};
+    const game = mod.create(ctx);
+    for (const steps of [1, 150]) {
+      game.update(steps * DT);
+      const g = recG(); game.draw(g);
+      const tag = g.log.find(l => l.s === `P${seat+1} · YOU`);
+      assert.ok(tag && tag.x - 30 > 85 && tag.x + 30 < 199, '제목과 첫 초상화 사이 전용 공간');
+    }
+    game.dispose();
+  }
+});
+
+test('Lead Out!: 버튼이 복귀하기 전의 15 Hz 연타는 중복으로 눌리지 않는다', async () => {
+  const { default: mod } = await import('../src/minigames/token-rush.mjs');
+  const ctx = makeCtx(7, 4);
+  ctx.players.forEach(p => { p.cpu = false; });
+  const game = mod.create(ctx);
+  game.update(108 * DT);
+  for (let f=0; f<24; f++) {
+    ctx.input.pressed = (i,k) => k === 'a' && (i === 0 ? f % 4 === 0 : i === 1 && f % 8 === 0);
+    game.update(DT);
+  }
+  const g = recG(); game.draw(g);
+  assert.deepEqual(g.log.filter(l => /^\d+%$/.test(l.s)).map(l => l.s), ['6%', '6%', '0%', '0%']);
+  game.dispose();
+});
+
 test('token-rush: all four tags remain distinct above the bouncing clickers', async () => {
   const { default: mod } = await import('../src/minigames/token-rush.mjs');
   const game = mod.create(makeCtx(7, 4));
