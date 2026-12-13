@@ -9,12 +9,13 @@ import {Co, rngFrom} from '../src/ui/util.mjs'
 import {Speech, Menu, Banner, Float, Anim} from '../src/ui/widgets.mjs'
 import {Input} from '../src/ui/input.mjs'
 import {TitleScene} from '../src/scenes/title.mjs'
-import {MinigameScene, howtoTap} from '../src/scenes/minigame.mjs'
+import {MinigameScene, howtoTap, RESULT_HOLD} from '../src/scenes/minigame.mjs'
 import {SelectScene} from '../src/scenes/select.mjs'
 import {ResultsScene} from '../src/scenes/results.mjs'
-import {BoardScene, OVERVIEW} from '../src/scenes/board.mjs'
+import {BoardScene, OVERVIEW, landmarkOf} from '../src/scenes/board.mjs'
 import {OLYMPUS, BOARD_ART} from '../src/engine/boards/olympus.mjs'
 import {BoardGame} from '../src/engine/engine.mjs'
+import {chooseAction} from '../src/engine/cpu.mjs'
 import * as ui from '../src/ui/draw.mjs'
 import {Transition} from '../src/ui/transition.mjs'
 
@@ -218,6 +219,138 @@ function boardRig({cpu = true, count = 4, speed = 1, auto = false} = {}) {
   }
   return {b, app, step, until}
 }
+
+// 엔진의 실제 정산을 사용한다. 마지막 라운드의 보너스 스타는 다음 장면에서만 보인다.
+function ceremonyRig({duel = false, draw = false, seed = 5, rounds = 1} = {}) {
+  const {app, b} = boardRig({cpu: false})
+  const [a, b2, c, d] = b.order
+  b.game = new BoardGame(OLYMPUS, {players: b.order, seed, rounds, star: 'L27',
+    coins: {[a]: 18, [b2]: 16, [c]: 13, [d]: 12}})
+  if (!duel) {
+    while (b.game.state.phase !== 'minigame') b.dispatch(chooseAction(b.game.state))
+  }
+  const pending = duel ? {kind: 'duel'} : b.game.state.pending
+  const mg = BY_KIND[pending.kind][0]
+  const result = {ranking: duel ? [d, a] : [d, c, a, b2], winners: draw ? [] : [d]}
+  const scene = new MinigameScene(app, {mg: {...mg, create: () => ({update: () => result})},
+    board: b, pending, duel: duel && {player: a, rival: d, stake: 10}})
+  app.hp.minigamesPlayed = []; app.hp.duelsPlayed = []
+  app.wipe = (_, {onCovered}) => onCovered()
+  app.backToBoard = events => app.actions.push(events)
+  const tick = () => { scene.update(1 / 60); app.input.endStep() }
+  for (let i = 0; i < 360 && scene.stage !== 'results'; i++) {
+    if (scene.stage === 'rules') app.input.pointer({x: 220, y: 325})
+    tick()
+  }
+  assert.equal(scene.stage, 'results')
+  const to = sec => { while (scene.stageT + 1e-8 < sec) tick() }
+  const frame = () => {
+    const g = canvasRig(); scene.drawResults(g)
+    return g.calls.filter(([op]) => op === 'fillText').map(c => c[1])
+  }
+  return {app, b, scene, frame, to, tick}
+}
+
+test('시상식: 마지막 라운드 2→1위, 지급 중간값·역전 배지·효과음, 한 번만 정산', () => {
+  const {app, b, scene, frame, to} = ceremonyRig()
+  const winner = b.order[3]
+  assert.deepEqual(scene.beforeBoard?.[1], {id: winner, stars: 0, coins: 15, rank: 2})
+  assert.deepEqual(scene.afterBoard[0], {id: winner, stars: 0, coins: 25, rank: 1})
+  assert.ok(b.game.state.players.some(p => p.stars > 0))
+  to(1); assert.ok(!frame().includes('BOARD STANDINGS'))
+  to(2.1); const mid = frame()
+  assert.ok(mid.includes('BOARD STANDINGS') && mid.some(n => +n > 15 && +n < 25 && +n !== 21))
+  assert.ok(!mid.includes('NEW 1ST!'))
+  to(3.5); const end = frame()
+  assert.ok(end.includes('25') && end.includes('NEW 1ST!'))
+  assert.deepEqual(frame(), end)
+  const sounds = app.audio.trace.map(e => e.name)
+  assert.ok(sounds.includes('coin_one') && sounds.includes('coin_gain'))
+  assert.equal(sounds.filter(n => n === 'bonus').length, 1)
+  to(3.85); assert.equal(app.actions.length, 0)
+  to(4); assert.deepEqual(app.actions, [scene.events])
+  assert.equal(b.game.trace.filter(e => e.action.type === 'minigame-result').length, 1)
+})
+
+test('시상식: 배틀 기여금과 실제 분배, 결투는 관전자까지 표시하고 보드 정산은 보류', () => {
+  const battle = ceremonyRig({seed: 3, rounds: 10})
+  battle.to(1.84)
+  assert.ok(battle.frame().includes('BATTLE POT 8c!'))
+  assert.deepEqual(battle.scene.cards.map(c => c.delta), [-2, -2, 0, 4])
+  assert.equal(battle.scene.flights.filter(f => !f.to.id).reduce((sum, f) => sum + f.value, 0), 8)
+  assert.deepEqual(battle.scene.afterBoard.map(p => p.coins), [19, 17, 16, 10])
+  for (const draw of [false, true]) {
+    const {scene, b, to, frame, app} = ceremonyRig({duel: true, draw})
+    to(3.5)
+    assert.equal(scene.cards.length, 4)
+    assert.deepEqual(scene.cards.map(c => c.delta), draw ? [0, 0, 0, 0] : [-10, 0, 0, 10])
+    assert.equal(scene.flights.length, draw ? 0 : 10)
+    assert.ok(scene.flights.every(f => f.from.id === b.order[0] && f.to.id === b.order[3]))
+    assert.equal(frame().includes('NEW 1ST!'), !draw)
+    assert.equal(app.audio.trace.some(e => e.name === 'bonus'), !draw)
+    assert.deepEqual(b.game.trace, [])
+  }
+})
+
+test('시상식: 최소 홀드 이후 A와 클릭 각각 한 번으로 건너뛴다', () => {
+  for (const click of [true, false]) {
+    const {app, to, tick} = ceremonyRig()
+    const press = () => { if (click) app.input.pointer({x: 40, y: 60}); else app.input.fresh.add('3:a'); tick() }
+    to(RESULT_HOLD - 0.1); press(); assert.deepEqual(app.actions, [])
+    to(RESULT_HOLD); press(); assert.equal(app.actions.length, 1)
+    assert.ok(!app.input.anyPressed('a'))
+  }
+})
+
+test('보드: 실제 스타 구매 후 유성 추적 → 신전 배너 → 플레이어 복귀, 룰렛 스타는 이동하지 않는다', () => {
+  const {b, app, step, until} = boardRig()
+  const player = b.active = b.order[0], v = b.v(player)
+  b.game = new BoardGame(OLYMPUS, {players: b.order, seed: 2, start: 'L6', star: 'L7', coins: {[player]: 25}})
+  b.starSpace = 'L7'
+  const from = b.spaces.get('L7'), to = b.spaces.get('L27')
+  Object.assign(v, {space: from.id, x: from.x, y: from.y, coins: 25})
+  b.aim(b.focusOf(player), {zoom: 1.3}); b.cam.update(1)
+  b.dispatch({type: 'roll'})
+  const events = b.dispatch({type: 'choose', option: 'buy'})
+  const star = events.find(e => e.type === 'star')
+  assert.equal(star.next, to.id)
+  b.co = new Co(b.play(events.slice(0, events.indexOf(star) + 1)))
+  until(() => b.flyers.length); assert.equal(v.stars, 0)
+  until(() => b.starMeteor || b.co.done)
+  assert.ok(b.starMeteor && !b.starShown, '이전 칸에서 승천을 시작한다')
+  assert.equal(v.stars, 1); assert.equal(v.coins, 5)
+  until(() => b.starMeteor?.phase === 'flight')
+  const start = b.t
+  assert.equal(b.cam.zoom, 0.72)
+  until(() => b.t >= start + 0.65)
+  assert.equal(b.starSpace, from.id)
+  assert.ok(Math.abs(b.cam.x - (from.x + to.x) / 2) < 70 && b.cam.y < (from.y + to.y) / 2 - 100)
+  const draw = () => { const g = canvasRig(); b.draw(g); return g.calls }
+  assert.deepEqual(draw(), draw())
+  until(() => b.starSpace === to.id && b.starShown)
+  assert.ok(Math.abs(b.t - start - 1.3) < 0.05)
+  until(() => b.cam.settled)
+  assert.equal(b.cam.zoom, 1.08)
+  assert.ok(draw().some(([op, label]) => op === 'fillText' && label === 'NEW STAR · Colosseum Gate!'))
+  assert.ok(app.cast.includes('nous-girl'))
+  until(() => b.co.done)
+  assert.ok(!b.starMeteor && b.cam.settled && b.cam.zoom === 1)
+  assert.ok(Math.abs(b.screenOf(player).x - 320) < 1)
+  b.co = new Co(b.playOne({...star, space: null, reason: 'frenzy', stars: 2, next: 'L14'}))
+  for (let i = 0; i < 600 && !b.co.done; i++) { step(); assert.ok(!b.starMeteor) }
+  assert.ok(b.co.done && v.stars === 2 && b.starSpace === to.id)
+  assert.equal(app.rng(), rngFrom(3)())
+})
+
+test('올림포스: 모든 칸을 좌표로 분류하며 여섯 스타 위치는 다섯 랜드마크에 속한다', () => {
+  const names = OLYMPUS.spaces.map(landmarkOf)
+  assert.equal(names.length, 56)
+  assert.equal(new Set(names).size, 5)
+  assert.deepEqual(OLYMPUS.starSpots.map(id => {
+    const {x, y} = OLYMPUS.spaces.find(s => s.id === id)
+    return landmarkOf({x, y})
+  }), ['Cloud Shrine', 'Thunder Temple', "Athena's Plaza", 'Colosseum Gate', 'Marble Terrace', "Athena's Plaza"])
+})
 
 test('How-to-Play: wide preview, separate objective and controls, four key sets and exact action hit areas', () => {
   const {app, b} = boardRig({cpu: false})
@@ -507,6 +640,29 @@ test('board HUD: framed face crops follow each player and all three bag slots up
   b.apply({type: 'coins', player: v.id, balance: 28, amount: 18})
   const coinY = () => draw().find(([op, s]) => op === 'fillText' && s === '28')[3]
   const rest = coinY(); b.t += 0.18; assert.ok(coinY() < rest)
+})
+
+test('보드: 멈춘 HUD만 재사용하고 아이템·메달·코인 변경은 즉시 보인다', t => {
+  const {app, b} = startTurn({cpu: true})
+  const original = globalThis.OffscreenCanvas
+  t.after(() => { if (original) globalThis.OffscreenCanvas = original; else delete globalThis.OffscreenCanvas })
+  globalThis.OffscreenCanvas = class {
+    g = canvasRig()
+    getContext() { return this.g }
+  }
+  const g = canvasRig(), blits = []
+  g.drawImage = img => blits.push(img)
+  b.active = b.order[0]; b.updateStandings()
+  const v = b.v(b.order[1])
+  b.drawHUD(g); b.drawHUD(g)
+  assert.equal(blits.length, 6)
+  assert.equal(blits[0], blits[3])
+  v.items.push('golden-pipe'); b.drawHUD(g)
+  assert.notEqual(blits[3], blits[6])
+  app.hp.standings[1].rank = 2; b.drawHUD(g)
+  assert.ok(blits[9].g.calls.some(([op, label]) => op === 'fillText' && label === '2nd'))
+  b.apply({type: 'coins', player: v.id, amount: 2, balance: 12}); b.drawHUD(g)
+  assert.ok(g.calls.some(([op, label]) => op === 'fillText' && label === '12'))
 })
 
 test('board: action menu tap targets follow the visible rows and skip disabled choices', () => {

@@ -1,15 +1,16 @@
 // Minigame scene: teams card -> MPDS How-to-Play card (minigame_intro BGM; A: Start, B: Practice; CPU-only
 // auto-starts after 4 s) -> iris -> play (minigame BGM, cycling) -> FINISH -> win/lose jingle ducks the BGM ->
-// results card with coins -> board (board BGM crossfades in on the iris back).
+// podium, coin flight and standings -> board (board BGM crossfades in on the iris back).
 // Practice: iris into a throw-away instance of the game for 10 s (own rng, result ignored), iris back to the card.
 // A minigame that throws (create/update/draw) is caught, logged in __HP.errors, and replaced by a random result.
+import {COIN_CAP, rankStandings} from '../engine/engine.mjs'
 import {randomMinigameResult} from '../engine/cpu.mjs'
 import {KIND_LABEL, bgPath} from '../minigames/registry.mjs'
-import {C, SEAT, FONT, text, coinIcon, rankMedal, meterBar, rect, card, pill, keyCap, gradient, halo,
+import {C, SEAT, FONT, text, coinIcon, starIcon, rankMedal, rect, card, pill, keyCap, gradient, halo,
   polygon, drawRays, drawSparkles, roundRectPath, sweep, wings} from '../ui/draw.mjs'
-import {Anim, pop} from '../ui/widgets.mjs'
+import {Anim, Banner, pop} from '../ui/widgets.mjs'
 import {KEYCAPS} from '../ui/input.mjs'
-import {Co, wrap, easeOut, easeOutBack, clamp, rngFrom} from '../ui/util.mjs'
+import {Co, wrap, easeOut, easeOutBack, clamp, lerp, rngFrom} from '../ui/util.mjs'
 import {seatOrderedPlayers, minigameInput} from './seats.mjs'
 
 const TEAM_COL = {A: '#3D5CF2', B: '#F26D6D'}
@@ -17,6 +18,33 @@ const TEAM_NAME = {'1v3': ['SOLO', 'TEAM'], '2v2': ['BLUE', 'RED'], duel: ['CHAL
 export const RULES_AUTO = 4
 export const RESULT_HOLD = 1.6
 export const PRACTICE_SEC = 10
+
+// 앱이 이미 배속을 적용한 시계다. 비행과 도착음, 숫자 변경은 같은 시간표를 쓴다.
+const PAY = 1.3, SWAP = 2.6, RETURN = 3.9
+const cardX = (slot, n) => 320 + (slot - (n - 1) / 2) * 156
+const CARD_Y = 280
+
+// 동점자는 같은 메달을 달지만 서로 다른 칸에 선다. 승리 팀은 나란히 최고단을 쓴다.
+function podium(ranking, winners) {
+  const n = ranking.length, tied = winners.length !== 1
+  const order = [...winners, ...ranking.filter(id => !winners.includes(id))]
+  const slots = !tied && n === 3 ? [1, 0, 2] :
+    n === 4 && winners.length === 2 ? [1, 2, 0, 3] : [0, 1, 2, 3]
+  return order.map((id, i) => {
+    const win = winners.includes(id), rank = win || !winners.length ? 1 : i + 1
+    const x = n === 4 && !tied ? [313, 157, 456, 573][i] : 320 + (slots[i] - (n - 1) / 2) * (n === 4 ? 144 : 164)
+    const w = n === 4 && !tied ? [154, 150, 122, 104][i] : n === 4 ? 138 : 158
+    return {id, rank, win, x, w, y: winners.length ? [175, 187, 198, 207][rank - 1] : 187}
+  })
+}
+
+// 큰 팟도 화면에는 최대 10개만 날린다. 묶음의 마지막 코인이 도착하면 정확한 잔액이다.
+function coinStream(amount, from, to, start, end) {
+  const n = Math.min(10, amount), flight = (end - start) * 0.41
+  const gap = (end - start - flight) / Math.max(1, n - 1)
+  return Array.from({length: n}, (_, i) => ({from, to, start: start + gap * i, flight,
+    value: Math.floor((i + 1) * amount / n) - Math.floor(i * amount / n)}))
+}
 
 /** C5: exactly one winner takes the stake (capped by the loser's coins); anything else is a tie, no coins move. */
 export function duelOutcome(winners, order, stake, coinsOf) {
@@ -80,6 +108,7 @@ class MatchRelay {
       net.on('mg_state', msg => {
         if (msg.match !== match || msg.from === net.seat) return
         this.started = true
+        if (msg.skipResults) this.skipResults = true
         if (msg.inputs) this.frames.push(msg)
       }),
       net.on('mg_finish', msg => {
@@ -213,7 +242,6 @@ export class MinigameScene {
   }
 
   humanSeats() { return this.players.filter(p => !p.cpu).map(p => p.seat) }
-  pressedA() { return this.app.input.anyTake('a', this.humanSeats()) }
 
   /**
    * How-to-Play choice: a human's A starts, a human's B (back key) practises; CPU-only starts after 4 s.
@@ -322,21 +350,90 @@ export class MinigameScene {
     const humans = this.players.filter(p => !p.cpu).map(p => p.id)
     const won = humans.length === 0 || humans.some(id => this.result.winners.includes(id))
     this.app.audio.jingle(won ? 'minigame_win' : 'minigame_lose', {duck: true})
+    // 보드는 결투가 끝난 뒤에만 실제로 차감한다. 정산 전 원본은 턴 순서(동률 기준)를 보존한다.
+    const players = this.board.state?.players ?? this.board.order.map(id => this.board.v(id))
+    this.beforeBoard = rankStandings(players)
     if (this.duel) {
-      this.events = duelOutcome(this.result.winners, this.order, this.duel.stake, id => this.board.v(id).coins)
+      this.events = duelOutcome(this.result.winners, this.order, this.duel.stake, id => players.find(p => p.id === id).coins)
       this.app.hp.duelsPlayed.push({game: this.mg.id, round: this.board.round, ...this.events})
     } else {
       this.events = this.board.dispatch({type: 'minigame-result', ranking: this.result.ranking, winners: this.result.winners})
       this.app.hp.minigamesPlayed.push(this.mg.id)
     }
+    this.prepareCeremony(players)
     this.stage = 'results'
     this.app.hp.stage = 'results-card'
     this.stageT = 0
     this.anim = new Anim(0.25)
-    const resultHold = this.relay ? 3 : 5.5
-    while (this.stageT < resultHold && (this.relay || this.stageT < RESULT_HOLD + 0.6 || !this.pressedA())) yield 0
+    let cue = 0
+    while (this.stageT < RETURN) {
+      this.ribbon.t = this.stageT
+      if (this.stageT >= RESULT_HOLD && this.skipCeremony()) break
+      while (cue < this.cues.length && this.stageT >= this.cues[cue].at) {
+        const {name, rate} = this.cues[cue++]
+        this.app.audio.sfx(name, {rate})
+      }
+      yield 0
+    }
     this.app.audio.sfx('menu_ok')
     this.app.backToBoard(this.events, {duel: !!this.duel})
+  }
+
+  // LAN은 시작과 마찬가지로 방장만 넘기며, 늦게 도착한 화면도 최소 표시 시간은 지킨다.
+  skipCeremony() {
+    const r = this.relay
+    if (r?.skipResults) return true
+    if (r && !r.net.isHost) return false
+    const seats = r ? [r.net.seat] : this.board.humanSeats?.() ?? this.humanSeats()
+    if (!this.app.input.takeTaps().length && !this.app.input.anyTake('a', seats)) return false
+    return !r || r.net.send('mg_state', {match: r.match, skipResults: true})
+  }
+
+  prepareCeremony(players) {
+    const {ranking, winners} = this.result
+    const result = !this.duel && this.events.find(e => e.type === 'minigame-result')
+    const pot = !this.duel && this.events.find(e => e.type === 'battle-pot')
+    const {winner, loser, amount} = this.duel ? this.events : {}
+    const victors = this.duel ? (winner ? [winner] : []) : pot ? [ranking[0]] : winners
+    const paid = id => this.duel ? (id === loser ? amount : 0) : pot?.contributions[id] ?? 0
+    const gain = id => this.duel ? (id === winner ? amount : 0) : result?.rewards[id] ?? 0
+    // 정산과 같은 dispatch에서 다음 라운드의 룰렛이나 최종 보너스 스타까지 처리할 수 있다.
+    // 이때만 지급 내역으로 중간 잔액을 복원한다. 결투 역시 실제 dispatch 전의 미리보기다.
+    const later = this.duel || this.events.some(e => e.type === 'frenzy' || e.type === 'results')
+    const after = !later && this.board.state?.players
+    this.afterBoard = rankStandings(after || players.map(p => ({...p, coins: Math.min(COIN_CAP, p.coins - paid(p.id) + gain(p.id))})))
+    this.podium = podium(ranking, victors)
+    this.cards = this.beforeBoard.map((before, i) => {
+      const j = this.afterBoard.findIndex(p => p.id === before.id), end = this.afterBoard[j]
+      return {id: before.id, before, end, x: cardX(i, players.length), toX: cardX(j, players.length),
+        up: end.rank < before.rank, delta: end.coins - before.coins}
+    })
+    const side = this.teamOf(victors[0])
+    const title = pot ? `BATTLE POT ${pot.pot}c!` : !victors.length ? (this.duel ? 'DUEL DRAW!' : 'DRAW!') :
+      this.kind === '2v2' ? `${side === 'A' ? 'BLUE' : 'RED'} TEAM WINS!` :
+      victors.length === 1 ? `${this.board.v(victors[0]).name} WINS!` : this.kind === '1v3' ? 'TEAM WINS!' : 'JOINT WINNERS!'
+    this.ribbon = new Banner(title, {y: 32, hold: RETURN + 1, color: C.gold})
+    this.flights = []
+    const target = id => ({id, x: this.cards.find(c => c.id === id).x + 24, y: CARD_Y + 1})
+    const potPos = {x: 320, y: 245}
+    for (const p of this.podium) {
+      const to = target(p.id)
+      if (pot) this.flights.push(...coinStream(paid(p.id), to, potPos, PAY + 0.13, PAY + 0.53))
+      if (gain(p.id)) {
+        const from = this.duel ? target(loser) : pot ? potPos : {x: 320 + (p.x - 320) * 0.82, y: 239}
+        this.flights.push(...coinStream(gain(p.id), from, to, PAY + (pot ? 0.54 : 0.13), SWAP - 0.04))
+      }
+    }
+    // 여러 팀원이 동시에 받더라도 소리는 박자당 한 번만 낸다. 그리기를 건너뛰어도 동일하다.
+    this.cues = []
+    const hits = this.flights.map(f => f.start + f.flight).sort((a, b) => a - b)
+    for (const at of hits) {
+      if (at - (this.cues.at(-1)?.at ?? 0) >= 0.1 && hits.at(-1) - at > 0.1) {
+        this.cues.push({at, name: 'coin_one', rate: 1 + this.cues.length * 0.055})
+      }
+    }
+    if (hits.length) this.cues.push({at: hits.at(-1), name: 'coin_gain', rate: 1})
+    if (this.cards.some(c => c.up)) this.cues.push({at: SWAP + 0.45, name: 'bonus', rate: 1})
   }
 
   /** Called by the app once the next scene is in place (screen covered): free the minigame instance now. */
@@ -706,85 +803,165 @@ export class MinigameScene {
 
   drawResults(g) {
     if (this.duel) return this.drawDuelResult(g)
-    const app = this.app
-    const k = this.anim.k
-    const mgr = this.events?.find(e => e.type === 'minigame-result')
-    const pot = this.events?.find(e => e.type === 'battle-pot')
-    if (!mgr) return
-    g.fillStyle = `rgba(13,13,36,${0.55 * k})`
-    g.fillRect(0, 0, 640, 360)
-    pop(g, k, 320, 180, () => {
-      card(g, 150, 60, 340, 246, {border: C.marble, r: 21, glow: 0.4})
-      wings(g, 320, 80, 39, 27)
-      text(g, 'Results', 320, 86, {size: 16, color: C.white, align: 'center'})
-      if (pot) text(g, `Battle pot: ${pot.pot} coins`, 320, 102, {size: 10, color: C.peri, align: 'center'})
-      const best = Math.max(1, ...Object.values(mgr.rewards))
-      mgr.ranking.forEach((id, i) => {
-        const pl = this.players.find(p => p.id === id)
-        const y = 112 + i * 44
-        const win = mgr.winners.includes(id)
-        card(g, 166, y, 308, 38, {r: 14, top: win ? C.peri2 : C.navy, border: win ? C.lilac : C.indigo, shadow: false})
-        rankMedal(g, win ? 1 : i + 1, 189, y + 19, 33)
-        const bounce = win ? Math.abs(Math.sin(this.t * 5 + i)) * 4 : 0
-        app.sprites.draw(g, id, win ? 3 : 0, 226, y + 36 - bounce, 0.34)
-        text(g, pl.name, 252, y + 18, {size: 11, color: C.white, maxWidth: 138})
-        text(g, pl.cpu ? 'CPU' : `P${pl.seat + 1}`, 252, y + 31, {size: 9, color: SEAT[pl.seat]})
-        const gain = mgr.rewards[id] ?? 0
-        const paid = pot ? pot.contributions[id] ?? 0 : 0
-        const net = gain - paid
-        const progress = easeOut((this.stageT - 0.4 - i * 0.15) / 0.4)
-        meterBar(g, 286, y + 24, 98, 7, progress * gain / best, {t: this.t, color: win ? C.gold : SEAT[pl.seat]})
-        if (net !== 0 || gain) {
-          const show = clamp((this.stageT - 0.4 - i * 0.15) / 0.25, 0, 1)
-          g.save(); g.globalAlpha *= show
-          coinIcon(g, app.assets, 400, y + 13)
-          text(g, `${net > 0 ? '+' : ''}${net}`, 416, y + 24, {size: 13, color: net > 0 ? C.gold : C.red, mono: true})
-          g.restore()
-        }
-      })
-      if (this.stageT > RESULT_HOLD) {
-        const label = !this.relay && this.humanSeats().length ? 'Press A to continue' : 'Back to the board…'
-        text(g, label, 320, 292, {size: 9, color: C.text, align: 'center', alpha: 0.6 + 0.4 * Math.sin(this.t * 5)})
-      }
+    this.drawCeremony(g)
+  }
+
+  drawDuelResult(g) {
+    this.drawCeremony(g)
+    const {winner, amount} = this.events
+    const label = winner ? `DUEL  ·  ${amount}c` : 'NO TRANSFER'
+    const k = this.anim.k * easeOut((PAY - this.stageT) / 0.22)
+    pop(g, k, 320, 318, () => {
+      pill(g, 262, 306, 116, 23, {border: C.gold})
+      text(g, label, 320, 322, {align: 'center', size: 12, color: C.gold})
     })
   }
 
-  /** Duel result card: winner takes the stake from the loser (coins move on the board afterwards). */
-  drawDuelResult(g) {
-    const app = this.app
-    const k = this.anim.k
-    const r = this.events
-    if (!r) return
-    g.fillStyle = `rgba(13,13,36,${0.55 * k})`
-    g.fillRect(0, 0, 640, 360)
-    pop(g, k, 320, 180, () => {
-      card(g, 170, 80, 300, 206, {border: C.marble, r: 21, glow: 0.4})
-      wings(g, 320, 100, 56, 28)
-      text(g, r.winner ? 'Duel won!' : 'Duel drawn!', 320, 106, {size: 16, color: C.white, align: 'center'})
-      this.order.forEach((id, i) => {
-        const pl = this.players.find(p => p.id === id)
-        const x = i === 0 ? 250 : 390
-        const win = r.winner === id
-        const bounce = win ? Math.abs(Math.sin(this.t * 5)) * 5 : 0
-        app.sprites.draw(g, id, win ? 3 : 0, x, 210 - bounce, 0.6)
-        text(g, pl.name, x, 228, {size: 10, color: C.white, align: 'center', maxWidth: 124})
-        text(g, pl.cpu ? 'CPU' : `P${pl.seat + 1}`, x, 241, {size: 9, color: SEAT[pl.seat], align: 'center'})
-        const net = !r.winner ? 0 : win ? r.amount : -r.amount
-        const show = clamp((this.stageT - 0.4) / 0.25, 0, 1)
-        if (r.winner) {
-          g.save(); g.globalAlpha *= show
-          coinIcon(g, app.assets, x - 18, 248)
-          text(g, `${net > 0 ? '+' : ''}${net}`, x - 2, 259, {size: 13, color: net > 0 ? C.gold : C.red, mono: true})
-          g.restore()
-        }
-      })
-      text(g, 'VS', 320, 180, {size: 16, color: C.peri, align: 'center'})
-      if (this.stageT > RESULT_HOLD) {
-        const label = !this.relay && this.humanSeats().length ? 'Press A to continue' : 'Back to the board…'
-        text(g, label, 320, 272, {size: 9, color: C.text, align: 'center', alpha: 0.6 + 0.4 * Math.sin(this.t * 5)})
-      }
-    })
+  drawCeremony(g) {
+    const t = this.stageT
+    g.save(); g.globalAlpha *= this.anim.k
+    rect(g, 0, 0, 640, 360, gradient(g, 0, 0, 0, 360, '#10104388', '#18184736', '#090722E8'))
+    // 1등을 비추는 조명과 단상은 지급할 때 위로 물러나 아래 카드에 자리를 내준다.
+    const lift = easeOut((t - PAY + 0.16) / 0.34)
+    const shrink = 1 - 0.18 * lift - 0.08 * easeOut((t - SWAP + 0.16) / 0.32)
+    g.save(); g.translate(320, 74 + 39 * (1 - lift)); g.scale(shrink, shrink); g.translate(-320, -74)
+    for (const p of this.podium) if (p.win) {
+      const x = p.x + 35 * Math.sin(t * 2)
+      polygon(g, [[x - 30,-100],[x + 30,-100],[p.x + p.w * 0.55,p.y],[p.x - p.w * 0.55,p.y]],
+        gradient(g, x, -90, p.x, p.y, '#FFFFF000', '#FFE06E88', '#FFFBCAAD'))
+      halo(g, p.x, p.y - 41, 126, C.gold, 0.85)
+      drawRays(g, p.x, p.y - 41, 150, t, {color: '#FFF68C', alpha: 0.9, speed: 0.67})
+    }
+    for (const p of this.podium) this.drawTier(g, p)
+    g.restore()
+    confetti(g, t)
+    this.ribbon.draw(g)
+    if (t >= PAY) this.drawStandings(g)
+    g.restore()
   }
+
+  drawTier(g, {id, x, y, w, rank, win}) {
+    const t = this.stageT, {sprites} = this.app, pl = this.board.v(id), color = SEAT[pl.seat]
+    const top = y + 165 * (1 - easeOutBack((t - 0.045 * (rank - 1)) / 0.48))
+    const metal = win ? C.gold : C.lilac
+    const left = x - w / 2, right = x + w / 2
+    g.save(); g.translate(0, top - y)
+    const face = gradient(g, left, 0, right, 0, '#9897BE', C.marble, C.white, C.stone, '#888AB7')
+    card(g, left + 5, y, w - 10, 251 - y, {r: 4, fill: face, border: C.indigo, lineWidth: 2})
+    for (const u of [left + 11, right - 15]) rect(g, u, y + 6, 4, 241 - y, '#7771AA66')
+    card(g, left, 246, w, 8, {r: 3, top: C.marble, bottom: C.peri2, border: C.navy})
+    polygon(g, [[left,y],[left + 12,y - 9],[right - 12,y - 9],[right,y]], C.marble)
+    g.strokeStyle = C.navy; g.lineWidth = 1.5; g.stroke()
+    card(g, left, y - 1, w, 8, {r: 2, top: C.white, bottom: metal, border: C.navy})
+    const cy = y + 24
+    pill(g, left + 6, cy - 12, w - 12, 24, {border: color, top: C.indigo, lineWidth: 2})
+    rankMedal(g, rank, left + 24, cy, 27)
+    text(g, pl.name, left + 41, cy + 4, {color: C.white, size: 12, maxWidth: w - 54})
+    const delta = this.cards.find(c => c.id === id).delta
+    if (delta && y < 198) {
+      coinIcon(g, this.app.assets, x - 23, cy + 16, 1.2)
+      text(g, `${delta > 0 ? '+' : ''}${delta}`, x - 5, cy + 29, {size: 15, color: C.deep, weight: 900, shadow: null})
+    }
+    const jump = win ? Math.abs(Math.sin((t - 0.37) * 6)) : 0
+    const frame = win && jump > 0.15 ? 3 : 0
+    const scale = win ? 0.67 : 0.52
+    const feet = y - 3 - jump * 12
+    halo(g, x, y - 3, 30 - jump * 8, C.navy, 0.9, 5)
+    sprites.draw(g, id, frame, x, feet, scale, {outline: color, outlineW: 2})
+    if (win && t > 0.33) {
+      const drop = easeOutBack((t - 0.33) / 0.4)
+      const hair = feet - sprites.height(id, scale, frame)
+      g.save(); g.translate(x, hair - 2 - 108 * (1 - drop)); g.globalAlpha *= easeOut((t - 0.33) / 0.32)
+      crown(g); g.restore()
+    }
+    g.restore()
+  }
+
+  drawStandings(g) {
+    const t = this.stageT, swap = (t - SWAP) / 0.74
+    const show = easeOut((t - PAY) / 0.16)
+    g.save(); g.globalAlpha *= show; g.translate(0, (1 - show) * 88)
+    text(g, 'BOARD STANDINGS', 17, 351, {size: 12, weight: 900, color: C.white, outline: C.deep})
+    // 상위로 가는 카드는 윗길로, 밀려나는 카드는 아랫길로 지나가며 화면 가장자리에서 살짝 튕긴다.
+    const slide = lerp(easeOut(swap), easeOutBack(swap), 0.32)
+    const arc = easeOut(slide * 3) * easeOut((1 - slide) * 3)
+    for (const c of this.cards) {
+      const x = lerp(c.x, c.toX, slide)
+      const y = CARD_Y + (c.x > c.toX ? -56 : c.x < c.toX ? 5 : 0) * arc
+      this.drawStanding(g, c, x, y)
+    }
+    if (this.kind === 'battle' && t < SWAP) {
+      pill(g, 289, 234, 62, 22, {top: C.indigo, border: C.gold})
+      text(g, 'POT', 320, 250, {size: 13, color: C.gold, align: 'center'})
+    }
+    for (const {from, to, start, flight} of this.flights) {
+      const k = (t - start) / flight
+      if (k < 0 || k >= 1) continue
+      const a = Math.sin(k * Math.PI)
+      const x = lerp(from.x, to.x, k) + (this.duel ? 0 : a * 29)
+      const y = lerp(from.y, to.y, k) - a * (this.duel ? 42 : this.kind === 'battle' ? 21 : 17)
+      halo(g, x, y, 18, C.gold, 0.98)
+      g.save(); g.translate(x, y); g.scale(0.55 + 0.45 * Math.abs(Math.cos(8 * k)), 1)
+      coinIcon(g, this.app.assets, -9, -9, 1.5); g.restore()
+    }
+    if (t >= RESULT_HOLD && (!this.relay || this.relay.net.isHost) && this.board.humanSeats?.().length) {
+      text(g, 'A / Click to continue', 623, 351, {size: 11, align: 'right', color: C.marble, outline: C.deep})
+    }
+    g.restore()
+  }
+
+  drawStanding(g, c, x, y) {
+    const {app, stageT: t} = this, pl = this.board.v(c.id), accent = SEAT[pl.seat]
+    const badge = c.up && t >= SWAP + 0.45
+    let coins = c.before.coins, pulse = 0
+    for (const {start, flight, from, to, value} of this.flights) {
+      const age = t - start - flight
+      if (age < 0 || (from.id !== c.id && to.id !== c.id)) continue
+      coins += to.id === c.id ? value : -value
+      pulse = Math.max(pulse, 1 - age / 0.15)
+    }
+    card(g, x - 72, y, 144, 50, {r: 12, border: badge ? C.gold : accent, lineWidth: 2, top: C.indigo, reward: badge})
+    app.sprites.head?.(g, c.id, x - 67, y + 5, 29)
+    text(g, `P${pl.seat + 1}`, x - 53, y + 45, {color: accent, size: 11, align: 'center'})
+    text(g, pl.name, x - 32, y + 17, {size: 12, color: C.white, maxWidth: 68})
+    rankMedal(g, (t >= SWAP + 0.22 ? c.end : c.before).rank, x + 51, y + 13, 29)
+    starIcon(g, app.assets, x - 33, y + 26)
+    text(g, String(c.end.stars), x - 14, y + 40, {size: 14, color: C.white})
+    coinIcon(g, app.assets, x + 17 - pulse, y + 28 - pulse, 1.16 + 0.18 * pulse)
+    text(g, String(t >= SWAP ? c.end.coins : Math.min(coins, COIN_CAP)), x + 34, y + 40 - pulse * 2,
+      {size: 15 + pulse * 2, weight: 900, color: pulse || c.delta > 0 ? C.gold : C.white, maxWidth: 33})
+    if (badge) {
+      const k = easeOutBack((t - SWAP - 0.45) / 0.22)
+      g.save(); g.translate(x, y - 12); g.scale(k, k)
+      pill(g, -51, -11, 102, 21, {border: C.navy, lineWidth: 2, top: '#FFF9BE', bottom: C.gold})
+      text(g, c.end.rank === 1 ? 'NEW 1ST!' : 'RANK UP! ↑', 0, 4, {size: 13, weight: 900, color: C.deep, shadow: null, align: 'center'})
+      drawSparkles(g, t, {x: -65, y: -23, w: 130, h: 34}, {count: 16, size: 2, color: C.marble})
+      g.restore()
+    }
+  }
+}
+
+function crown(g) {
+  polygon(g, [[-15,-17],[-7,-11],[0,-22],[7,-11],[15,-17],[12,-1],[-12,-1]],
+    gradient(g, 0, -21, 0, 0, '#FFFACD', C.gold, '#D87316'))
+  g.lineWidth = 2; g.strokeStyle = C.navy; g.stroke()
+  polygon(g, [[0,-14],[4,-9],[0,-5],[-4,-9]], '#E53254')
+  rect(g, -11, -4, 22, 2, C.white)
+}
+
+// 양쪽에서 쏘아 올리는 색종이. 시계와 인덱스만 쓰므로 다시 그려도 위치가 같다.
+function confetti(g, t) {
+  if (t > 2.5) return
+  g.save(); g.globalAlpha *= clamp((2.5 - t) / 0.9, 0, 1)
+  const colors = [C.white, C.gold, C.green, C.lilac, SEAT[3]]
+  for (let i = 0; i < 96; i++) {
+    const u = t - 0.16 - (i % 17) * 0.027
+    if (u < 0) continue
+    const x = (i % 2 ? 1 : -1) * (298 - (82 + i * 173 % 290) * u) + 320
+    const y = 262 - (336 + i * 139 % 332) * u + 308 * u * u
+    rect(g, x, y, 1 + 5 * Math.abs(Math.cos(i + t * 7)), 4, colors[i % colors.length])
+  }
+  g.restore()
 }
 
 // An angular crest on the seam, with a quick overshoot before it settles.

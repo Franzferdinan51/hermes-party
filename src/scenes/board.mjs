@@ -172,6 +172,26 @@ const STAR_X = 51, COUNT_Y = 26
 const SLOT_X = 46, SLOT_Y = 35, SLOT_STEP = 25
 const STANDS = [-84, -28, 28, 84]
 
+// 원화의 아테나상, 번개 신전, 원형 경기장, 서쪽 구름섬, 동쪽 대리석 테라스 중심점.
+const LANDMARKS = [
+  [1280, 596, "Athena's Plaza"], [660, 552, 'Thunder Temple'], [1910, 584, 'Colosseum Gate'],
+  [272, 1310, 'Cloud Shrine'], [1950, 1020, 'Marble Terrace'],
+]
+export function landmarkOf({x, y}) {
+  const distance = ([cx, cy]) => (cx - x) ** 2 + (cy - y) ** 2
+  return LANDMARKS.reduce((a, b) => distance(a) <= distance(b) ? a : b)[2]
+}
+
+const RISE_SEC = 0.65, FLIGHT_SEC = 1.3
+// 북쪽 테두리에서도 별을 자르지 않도록 두 지점의 고도에 맞춰 곡률을 제한한다.
+function meteorPoint({from, to}, t) {
+  const k = clamp(t, 0, 1)
+  const u = k * k * (3 - 2 * k)
+  const y = lerp(from.y - 100, to.y, u)
+  const lift = Math.min(245, (y - 78) * 0.84)
+  return {x: lerp(from.x, to.x, u), y: y - 4 * u * (1 - u) * lift}
+}
+
 const REGIONAL = 0.5
 const spacePath = type => `assets/ui/spaces/${type}.png`
 
@@ -307,6 +327,7 @@ export class BoardScene {
     this.traps = new Map() // 엔진은 이동을 미리 계산하므로, 화면에서는 발동 연출까지 소유자를 유지한다.
     this.eventSpaces = [...this.spaces.values()].filter(s => s.type === 'event')
     this.bakedBoard = null
+    this.hudCards = new Map()
     const start = this.spaces.get(OLYMPUS.start)
     this.players = players
     this.net = app.net?.inRoom ? app.net : null
@@ -345,6 +366,7 @@ export class BoardScene {
     this.branch = null
     this.starSpace = null
     this.starShown = true
+    this.starMeteor = null
     this.bag = new MinigameBag()      // MPDS shuffled bag per kind: no back-to-back repeats
     this.flash = null
     this.prompt = null
@@ -362,6 +384,7 @@ export class BoardScene {
     const s = this.spaces.get(id)
     return id === OLYMPUS.start ? stand(s, seat) : s
   }
+  get state() { return this.game?.state }
   v(id) { return this.view.get(id) }
   humanSeats() { return this.players.filter(p => !p.cpu).map(p => p.seat) }
   seatOf(v) { return v.cpu ? null : v.seat }
@@ -1001,30 +1024,25 @@ export class BoardScene {
         const v = this.v(e.player)
         const fromSpace = e.space ? this.spaces.get(e.space) : {x: v.x, y: v.y - 60}
         const cardX = CARD_POS[this.order.indexOf(e.player)]
-        if (e.space) this.starShown = false
+        const oldRank = this.updateStandings().find(row => row.id === e.player).rank
+        v.jumpT = 0.45
+        if (e.space) {
+          this.starShown = false
+          this.flash = {space: e.space, t: 0, color: C.gold, dur: 0.85}
+        }
         const s0 = this.cam.toScreen(fromSpace.x + (e.space ? 51 : 0), fromSpace.y - (e.space ? 65 : 30))
         this.flyers.push({x0: s0.x, y0: s0.y, x1: cardX + STAR_X, y1: this.hudY() + COUNT_Y, t: 0, dur: 0.8})
         app.audio.jingle('star_get')
         yield 0.8
         this.apply(e)
         this.lastReward = this.t
-        this.updateStandings()
-        this.floats.push(new Float('+1', v.x, v.y - 50, {color: C.gold, icon: 'star'}))
-        yield* this.say(e.reason === 'frenzy' ? `${v.name} wins a Star from the roulette!` : `${v.name} got a Star!`, {seats: this.turnSeats(e.player)})
-        if (e.space && e.next && e.next !== e.space) {
-          yield* this.say('The Star is moving to a new spot. Look!', {seats: this.turnSeats(e.player)})
-          const nx = this.spaces.get(e.next)
-          // B3: zoom out to the whole board, pan/zoom to the new star, then back to the player.
-          yield* this.shot({x: WORLD_W / 2, y: WORLD_H / 2}, {zoom: OVERVIEW, dur: 1.0, max: 4})
-          this.starSpace = e.next
-          this.starShown = true
-          this.starPop = 0
-          app.audio.sfx('item')
-          yield 0.9
-          yield* this.shot({x: nx.x, y: nx.y - FOCUS_DY}, {zoom: 1, dur: 1.0, max: 4})
-          yield 0.8
-          yield* this.shot(this.focusOf(this.active ?? e.player), {zoom: 1, dur: 0.9, max: 4})
-        }
+        const rank = this.updateStandings().find(row => row.id === e.player).rank
+        if (rank < oldRank) v.rankUpT = this.t
+        this.floats.push(new Float('+1', v.x + 48, v.y - 50, {color: C.gold, icon: 'star'}))
+        const moves = e.space && e.next && e.next !== e.space
+        const line = e.reason === 'frenzy' ? `${v.name} wins a Star from the roulette!` : `${v.name} got a Star!`
+        yield* this.say(line + (moves ? ' A new Star appears on Olympus! Follow it!' : ''), {seats: this.turnSeats(e.player)})
+        if (moves) yield* this.moveStar(fromSpace, this.spaces.get(e.next), this.active ?? e.player)
         yield* this.unzoom()
         this.starShown = true
         return
@@ -1157,6 +1175,31 @@ export class BoardScene {
     }
   }
 
+  *moveStar(from, to, player) {
+    // 같은 함수를 카메라와 유성이 읽는다. 이동 중 새로 샷을 시작하면 이징 때문에 뒤처진다.
+    const meteor = this.starMeteor = {from, to, start: this.t, phase: 'rise'}
+    this.aim(() => this.meteorPosition(), {zoom: 0.72, dur: RISE_SEC})
+    yield RISE_SEC
+    meteor.phase = 'flight'; meteor.start = this.t
+    this.app.audio.sfx('whoosh')
+    yield FLIGHT_SEC
+    meteor.phase = 'land'; meteor.start = this.t
+    this.starSpace = to.id
+    this.starShown = true
+    this.starPop = 0
+    this.aim({x: to.x, y: to.y - 40}, {zoom: 1.08, dur: 0.6})
+    this.app.audio.sfx('bonus')
+    yield* this.banner(`NEW STAR · ${landmarkOf(to)}!`, {y: 39, color: C.gold, hold: 1.2})
+    this.starMeteor = null
+    yield* this.shot(this.focusOf(player), {zoom: 1, dur: 0.9})
+  }
+
+  meteorPosition() {
+    const m = this.starMeteor, age = this.t - m.start
+    if (m.phase === 'rise') return {x: m.from.x, y: m.from.y - 100 * easeOut(age / RISE_SEC)}
+    return meteorPoint(m, age / FLIGHT_SEC)
+  }
+
   // ---------------- per-frame ----------------
   update(dt) {
     const input = this.input
@@ -1217,15 +1260,18 @@ export class BoardScene {
     if (this.bakedBoard) g.drawImage(this.bakedBoard, 0, 0)
     else this.drawStaticBoard(g) // minimal Canvas hosts without a backing surface
     atmosphere(g, this.t)
+    // 기둥은 새 별 뒤에, 이동 중인 유성은 캐릭터와 이동 카운터보다 앞에 그린다.
+    if (this.starMeteor?.phase === 'land') this.drawStarlight(g)
     this.drawSpaces(g)
     this.drawPlayers(g)
+    if (this.starMeteor && this.starMeteor.phase !== 'land') this.drawMeteor(g)
     this.drawBranch(g)
     if (this.lightning) this.drawLightning(g)
     for (const f of this.floats) f.draw(g, app)
     g.restore()
     if (this.teamReveal) this.drawTeamReveal(g)
     else if (this.mapView) this.drawMapHUD(g)
-    else if (this.game || this.orderRanks || this.v(this.order[0]).dice) this.drawHUD(g)
+    else if (!this.starMeteor && (this.game || this.orderRanks || this.v(this.order[0]).dice)) this.drawHUD(g)
     for (const f of this.flyers) {
       const k = easeInOut(f.t / f.dur)
       const s = 1.5 - k * 0.5
@@ -1240,7 +1286,13 @@ export class BoardScene {
         const labelY = f.y0 < 180 ? 291 : 79
         pill(g,189,labelY-20,262,30,{border: C.gold, pulse: true, t: this.t})
         text(g,`Stole ${ITEM_NAME[f.item]}!`,320,labelY,{size: 16,color: C.white,align: 'center'})
-      } else starIcon(g, app.assets, x - 8 * s, y - 8 * s, s)
+      } else {
+        g.save(); g.globalCompositeOperation = 'screen'
+        halo(g, x, y, 36, C.gold, 0.95)
+        g.restore()
+        drawSparkles(g, f.t, {x: x - 28, y: y - 28, w: 56, h: 56}, {count: 15, size: 2, speed: 33})
+        starIcon(g, app.assets, x - 8 * s, y - 8 * s, s)
+      }
     }
     if (this.prompt) {
       const w = Math.min(540, measure(g, this.prompt, 12) + 32)
@@ -1264,6 +1316,77 @@ export class BoardScene {
       const img = this.app.assets.img(spacePath(type))
       if (img) g.drawImage(img, s.x - TILE / 2, s.y - TILE / 2, TILE, TILE)
     }
+  }
+
+  drawMeteor(g) {
+    const m = this.starMeteor, age = this.t - m.start, rising = m.phase === 'rise'
+    const {x, y} = this.meteorPosition()
+    // 이전 프레임을 저장하지 않고 같은 호 위의 과거 지점을 샘플링한다.
+    g.save(); g.lineCap = 'round'
+    let previous = {x, y}
+    for (let i = 1; i <= 22; i++) {
+      const u = i / 22, past = age - u * 0.27
+      const point = rising || past < 0 ? {x: m.from.x, y: m.from.y - 100 * easeOut((past + (rising ? 0 : RISE_SEC)) / RISE_SEC)} :
+        meteorPoint(m, past / FLIGHT_SEC)
+      g.globalAlpha = (1 - u) * 0.92
+      g.beginPath(); g.moveTo(previous.x, previous.y); g.lineTo(point.x, point.y)
+      g.strokeStyle = '#FF9A18'; g.lineWidth = 35 * (1 - u) + 2; g.stroke()
+      g.strokeStyle = '#FFF6A4'; g.lineWidth = 16 * (1 - u) + 1; g.stroke()
+      const a = i * 17 + age * 6, d = 26 + u * 44, size = i % 3 ? 4 : 8
+      const dx = point.x + d * Math.cos(a), dy = point.y + d * Math.sin(a)
+      g.globalAlpha = Math.sqrt(1 - u)
+      g.fillStyle = i % 2 ? C.white : '#FFEF65'
+      g.fillRect(dx - size, dy - 1.5, size * 2, 3); g.fillRect(dx - 1.5, dy - size, 3, size * 2)
+      previous = point
+    }
+    g.restore()
+    const scale = rising ? easeOut(age / 0.25) : 1
+    g.save(); g.globalCompositeOperation = 'screen'
+    halo(g, x, y, 99, '#FF9C15', 0.98)
+    halo(g, x, y, 59, '#FFFDD8', 1)
+    drawRays(g, x, y, 89, this.t, {color: '#FFF399', count: 10, speed: 1.3, alpha: 0.94})
+    g.restore()
+    g.save(); g.translate(x, y); g.rotate?.(0.2 * Math.sin(age * 10)); g.scale(scale, scale)
+    starIcon(g, this.app.assets, -32, -32, 4)
+    g.restore()
+  }
+
+  drawStarlight(g) {
+    const {to: {x, y}, start} = this.starMeteor
+    const age = this.t - start
+    if (age >= 1.35) return
+    const fall = easeOut(age / 0.19), wave = clamp((age - 0.12) / 0.84, 0, 1)
+    g.save(); g.translate(x, y)
+    g.globalAlpha *= easeOut((1.35 - age) / 0.83)
+    const width = 51 + 11 * Math.sin(age * 9)
+    g.save(); g.globalCompositeOperation = 'screen'
+    halo(g, 0, -106, 112, C.gold, 0.98, 270)
+    g.restore()
+    g.fillStyle = gradient(g, -width, 0, width, 0, '#FFB71900', '#FFB719CC', '#FFF778', C.white, '#FFF778', '#FFB719CC', '#FFB71900')
+    g.fillRect(-width, -370, width * 2, 370 * fall)
+    for (let i = -3; i <= 3; i++) {
+      const dx = i * 15 + 5 * Math.sin(age * 12 + i)
+      g.fillStyle = i % 2 ? '#FFFDCEBD' : '#FFF9AE8C'
+      g.fillRect(dx, -370, 3, 370 * fall)
+    }
+    if (wave > 0) {
+      g.save(); g.globalCompositeOperation = 'screen'
+      halo(g, 0, 0, 139, '#FFF2A5', 1, 49)
+      g.restore()
+      g.save(); g.scale(1, 0.36)
+      ring(g, 0, 0, 24 + 138 * easeOut(wave), C.gold, 1 - wave, 13)
+      ring(g, 0, 0, 24 + 135 * easeOut(wave), C.white, 1 - wave, 6)
+      ring(g, 0, 0, 10 + 108 * easeOut(wave), '#FFED68', 1 - wave, 4)
+      g.restore()
+      for (let i = 0; i < 36; i++) {
+        const dx = Math.cos(i * 2.4) * (60 + (i * 23 % 121)) * easeOut(wave)
+        const dy = 225 * wave ** 2 - (187 + i * 47 % 203) * wave
+        g.fillStyle = i % 3 ? '#FFF16B' : C.white
+        g.fillRect(dx, dy, 5, 3 + 4 * Math.abs(Math.sin(age * 10 + i)))
+      }
+    }
+    drawSparkles(g, age, {x: -75, y: -212, w: 150, h: 213}, {count: 28, size: 3, speed: 99})
+    g.restore()
   }
 
   drawLightning(g) {
@@ -1351,7 +1474,10 @@ export class BoardScene {
       drawRays(g, x, y, 97, this.t, {color: C.gold, speed: 0.52, alpha: 0.82 * pop, count: 12})
       g.restore()
       drawSparkles(g, this.t, {x: x - 52, y: y - 45, w: 115, h: 91}, {count: 29, speed: 17, size: 2})
-      app.sprites.draw(g, 'nous-girl', 0, s.x + (occupied ? 51 : 34), s.y + 6 + bob * 0.4, 0.5, {outline: C.marble, outlineW: 1})
+      const arrive = this.starPop ?? 1, hop = Math.sin(Math.PI * clamp(arrive / 0.62, 0, 1))
+      const scale = 0.5 * easeOutBack(arrive / 0.42)
+      if (scale > 0) app.sprites.draw(g, 'nous-girl', hop > 0.1 ? 3 : 0, s.x + (occupied ? 59 : 39),
+        s.y + 6 + bob * 0.4 - 22 * hop, scale, {outline: C.marble, outlineW: 1})
       starIcon(g, app.assets, x - 16 * pop, y - 16 * pop, 2 * pop)
     }
   }
@@ -1577,11 +1703,22 @@ export class BoardScene {
     if (this.cam.zoom < 0.7) return this.drawOverviewHUD(g)
     const {app, t} = this, y = this.hudY()
     const pulse = 0.5 + 0.5 * Math.sin(5 * t)
+    const screen = g
     this.order.forEach((id, i) => {
       const v = this.v(id), active = id === this.active, accent = SEAT[v.seat]
       const x = CARD_POS[i]
       const rank = app.hp.standings?.find(r => r.id === id)?.rank ?? 1
-      g.save(); g.translate(x, y)
+      // 정지한 상대 카드만 캐시한다. 좌석당 한 장, 보상·도약·이동 중에는 즉시 그린다.
+      const live = active || playerPose(v) || t - v.starT < 0.42 || t - v.coinT < 0.42 || t - v.rankUpT < 1.15
+      let g = screen, layer, key
+      if (!live && this.game && screen.drawImage) {
+        key = `${rank}:${v.stars}:${v.coins}:${v.items.join(',')}`
+        const cached = this.hudCards.get(id)
+        if (cached?.key === key) return screen.drawImage(cached.layer, x - 4, y - 4)
+        layer = surface(CARD_W + 8, CARD_H + 8)
+        g = layer?.getContext('2d') ?? screen
+      }
+      g.save(); g.translate(g === screen ? x : 4, g === screen ? y : 4)
       card(g, 0, 0, CARD_W, CARD_H, {r: 12, border: active ? C.white : accent,
         top: active ? C.peri2 : C.indigo, glow: active ? 0.6 + 0.4 * pulse : 0, lineWidth: active ? 2 : 1.5})
       if (active && g.clip) {
@@ -1596,6 +1733,12 @@ export class BoardScene {
       roundRectPath(g, 5, 39, 34, 14, 5); g.fillStyle = accent; g.fill?.()
       text(g, `P${v.seat + 1}`, 22, 50, {size: 11, weight: 900, color: C.deep, align: 'center', shadow: null})
       if (this.game) rankMedal(g, rank, 109, 11, 25)
+      if (t - v.rankUpT < 1.15) {
+        const age = t - v.rankUpT, dy = y === HUD_Y ? 69 : -14
+        drawSparkles(g, age, {x: 85, y: -8, w: 46, h: 39}, {color: C.gold, size: 2, count: 12})
+        text(g, rank === 1 ? 'NEW 1ST!' : 'RANK UP! ↑', 74, dy + 4, {align: 'center', size: 14, weight: 900,
+          color: C.gold, outline: C.deep, alpha: easeOut((1.15 - age) / 0.3)})
+      }
       text(g, v.name, 45, 14, {size: 11, color: C.white, maxWidth: this.game ? 48 : 74})
       const lift = since => since >= 0 && since < 0.42 ? Math.sin(Math.PI * since / 0.42) : 0
       const star = lift(t - v.starT), coin = lift(t - v.coinT)
@@ -1607,6 +1750,10 @@ export class BoardScene {
         color: coin ? v.coinColor : C.white})
       bagSlots(g, v.items, SLOT_X, SLOT_Y)
       g.restore()
+      if (g !== screen) {
+        this.hudCards.set(id, {key, layer})
+        screen.drawImage(layer, x - 4, y - 4)
+      }
     })
     const label = this.game ? `TURN ${this.round}/${this.rounds}` : 'ORDER ROLL'
     const h = this.frenzy ? 39 : 28
