@@ -1,6 +1,6 @@
 // Minigame scene: teams card -> MPDS How-to-Play card (minigame_intro BGM; A: Start, B: Practice; CPU-only
 // auto-starts after 4 s) -> iris -> play (minigame BGM, cycling) -> FINISH -> win/lose jingle ducks the BGM ->
-// podium, coin flight and standings -> board (board BGM crossfades in on the iris back).
+// podium, coin flight and standings -> board (iris), or directly to the awards stage (fade).
 // Practice: iris into a throw-away instance of the game for 10 s (own rng, result ignored), iris back to the card.
 // A minigame that throws (create/update/draw) is caught, logged in __HP.errors, and replaced by a random result.
 import {COIN_CAP, rankStandings} from '../engine/engine.mjs'
@@ -10,7 +10,7 @@ import {C, SEAT, FONT, text, coinIcon, starIcon, rankMedal, rect, card, pill, ke
   polygon, drawRays, drawSparkles, roundRectPath, sweep, wings} from '../ui/draw.mjs'
 import {Anim, Banner, pop} from '../ui/widgets.mjs'
 import {KEYCAPS, PC_KEYCAPS} from '../ui/input.mjs'
-import {Co, wrap, easeOut, easeOutBack, clamp, lerp, rngFrom} from '../ui/util.mjs'
+import {Co, wrap, easeInOut, easeOut, easeOutBack, clamp, lerp, rngFrom} from '../ui/util.mjs'
 import {seatOrderedPlayers, minigameInput} from './seats.mjs'
 
 const TEAM_COL = {A: '#3D5CF2', B: '#F26D6D'}
@@ -329,7 +329,9 @@ export class MinigameScene {
     this.anim.open = false
     while (!this.anim.closed) yield 0
     this.showHowTo()
-    this.anim = new Anim(0.25)
+    // 팀 카드가 닫히는 동안 규칙 카드는 이미 열렸다.
+    this.anim.open = true
+    this.anim.v = 1
     const trackIndex = this.app.audio.nextMinigameTrack()
     this.app.audio.prefetch('minigame', trackIndex)
     for (;;) {
@@ -388,6 +390,12 @@ export class MinigameScene {
       yield 0
     }
     this.app.audio.sfx('menu_ok')
+    if (!this.duel && this.events.some(e => e.type === 'results')) {
+      const rest = this.board.finalizeForResults(this.events)
+      this.previousSeat = null // 장면 교체 시 leave()가 보드 좌석을 복구하지 않도록 한다.
+      this.app.toResults({board: this.board, events: rest})
+      return
+    }
     this.app.backToBoard(this.events, {duel: !!this.duel})
   }
 
@@ -575,7 +583,15 @@ export class MinigameScene {
   }
 
   draw(g) {
-    if (this.stage === 'teams') return this.drawTeams(g)
+    if (this.stage === 'teams') {
+      if (this.anim.open) return this.drawTeams(g)
+      const k = easeInOut(1 - this.anim.v)
+      this.drawTeams(g, 1 - k)
+      g.save(); g.globalAlpha *= k
+      this.drawHowTo(g, false, k)
+      g.restore()
+      return
+    }
     if (this.stage === 'rules') return this.drawHowTo(g)
     if (this.stage === 'practice') return this.drawPractice(g)
     if (this.stage === 'results') {
@@ -608,13 +624,15 @@ export class MinigameScene {
     g.restore()
   }
 
-  drawTeams(g) {
-    const t = this.t, teams = this.cardTeams, k = this.anim.k
+  drawTeams(g, k = this.anim.k) {
+    const t = this.t, teams = this.cardTeams
     const bg = this.app.assets?.img(bgPath(this.mg.id))
     if (bg) g.drawImage(bg, 0, 0, 640, 360)
     else rect(g, 0, 0, 640, 360, C.deep)
     rect(g, 0, 0, 640, 360, '#0D0D248C')
     g.save(); g.globalAlpha *= k
+    const scale = 0.94 + 0.06 * k
+    g.translate(320, 180); g.scale(scale, scale); g.translate(-320, -180)
     if (teams) {
       polygon(g, [[0, 0], [367, 0], [267, 360], [0, 360]], gradient(g, 0, 0, 270, 330, '#395BF3DB', '#1916528C', C.deep))
       polygon(g, [[367, 0], [640, 0], [640, 360], [267, 360]], gradient(g, 640, 0, 370, 330, '#D33861DB', '#6916418C', C.deep))
@@ -682,7 +700,7 @@ export class MinigameScene {
   // Use the pending kind even if the bag picked a 4way game for a Battle.
   get kind() { return this.duel ? 'duel' : this.pending.kind ?? this.mg.kind }
 
-  drawHowTo(g, plain = false) {
+  drawHowTo(g, plain = false, k = this.anim.k) {
     const intro = this.app.assets?.img('assets/bg/minigame-intro.png')
     if (intro) g.drawImage(intro, 0, 0)
     else rect(g, 0, 0, 640, 360, C.bg)
@@ -691,7 +709,7 @@ export class MinigameScene {
     const t = this.t
     drawRays(g, 320, -70, 550, t, {color: C.lilac, alpha: 0.22})
     drawSparkles(g, t)
-    pop(g, this.anim.k, 320, 180, () => {
+    pop(g, k, 320, 180, () => {
       wings(g, 320, 18, 86, 46)
       text(g, 'HOW TO PLAY', 320, 26, {size: 20, weight: 900, color: C.marble, outline: C.deep, align: 'center'})
       this.drawPreview(g)

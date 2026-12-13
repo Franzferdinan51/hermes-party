@@ -3,20 +3,51 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {AudioDirector} from '../src/audio.mjs'
 import {Input} from '../src/ui/input.mjs'
+import {Transition} from '../src/ui/transition.mjs'
 import {Assets, Sprites} from '../src/ui/draw.mjs'
 import {buildRoster} from '../src/ui/roster.mjs'
-import {rngFrom} from '../src/ui/util.mjs'
+import {Co, rngFrom} from '../src/ui/util.mjs'
 import {TitleScene} from '../src/scenes/title.mjs'
 import {SelectScene} from '../src/scenes/select.mjs'
 import {NetClient} from '../src/net/client.mjs'
 import {MinigameScene} from '../src/scenes/minigame.mjs'
+import {BoardScene} from '../src/scenes/board.mjs'
+import {BoardGame} from '../src/engine/engine.mjs'
+import {OLYMPUS} from '../src/engine/boards/olympus.mjs'
+import {chooseAction} from '../src/engine/cpu.mjs'
 import {BY_ID} from '../src/minigames/registry.mjs'
 import {setTimeout as wait} from 'node:timers/promises'
 import {createServer} from '../server/index.mjs'
 
-function next(net, type) {
+test('화면 전환: fade와 flash는 중간 밝기에서 완전히 덮고 한 번만 교체한 뒤 투명해진다', () => {
+  for (const kind of ['fade', 'flash']) {
+    let swaps = 0
+    const tr = new Transition(kind, {onCovered() { swaps++; assert.equal(tr.cover, 1) }})
+    const paints = [], stack = []
+    const g = {globalAlpha: 1, save() { stack.push(this.globalAlpha) }, restore() { this.globalAlpha = stack.pop() },
+      fillRect(x, y, w, h) { if (w === 640 && h === 360) paints.push([this.globalAlpha, this.fillStyle]) }}
+    assert.equal(tr.cover, 0)
+    tr.update(tr.dur / 2); tr.draw(g)
+    assert.equal(swaps, 0)
+    assert.ok(Math.abs(paints[0][0] - 0.5) < 0.01, kind)
+    assert.equal(paints[0][1], kind === 'flash' ? '#FFFDF3' : '#0D0D24')
+    tr.update(tr.dur / 2); tr.draw(g)
+    assert.equal(paints.at(-1)[0], 1)
+    tr.update(tr.holdDur + tr.outDur / 2); tr.draw(g)
+    assert.ok(Math.abs(paints.at(-1)[0] - 0.5) < 0.01)
+    assert.equal(g.globalAlpha, 1)
+    tr.update(1); tr.update(1)
+    assert.equal(swaps, 1); assert.ok(tr.done); assert.equal(tr.cover, 0)
+    assert.ok(tr.coveredFor <= 0.08)
+  }
+})
+
+function next(net, type, accept = () => true) {
   return new Promise(resolve => {
-    const off = net.on(type, msg => { off(); resolve(msg) })
+    const off = net.on(type, msg => {
+      if (!accept(msg)) return
+      off(); resolve(msg)
+    })
   })
 }
 
@@ -59,14 +90,19 @@ test('로비: 이름·좌석·준비 상태가 양쪽에 반영되고 전원 로
   const loading = Promise.all([a, b].map(app => next(app.net, 'match_loading')))
   a.step(host, 'a'); await loading
   assert.ok(labels(host).has('게임 입장 중...'))
+  a.step(host, null, 0.12)
+  assert.ok(host.loadAnim > 0 && host.loadAnim < 1)
   const picked = Promise.all([a, b].map(app => next(app.net, 'enter_pick')))
-  a.step(host, null, 1.49); b.step(guest, null, 2)
+  a.step(host, null, 1.37); b.step(guest, null, 2)
   assert.equal(a.next, undefined); assert.equal(b.next, undefined)
   a.step(host, null, 0.02)
   assert.equal(b.net.room.phase, 'loading')
   finishAssets(); await Promise.resolve(); b.step(guest)
   await picked; a.step(host); b.step(guest)
   assert.equal(a.next.name, 'select'); assert.equal(b.next.name, 'select')
+  assert.equal(a.wipeKind, 'fade'); assert.equal(b.wipeKind, 'fade')
+  assert.ok(host.loadAnim > 0 && host.loadAnim < 1)
+  a.step(host, null, 0.45); assert.equal(host.loadAnim, 0)
   assert.equal(a.params.seed, b.net.room.seed)
 })
 
@@ -233,7 +269,8 @@ test('온라인 미니게임: 개인 좌석이 달라도 포인터·클릭·슬�
     app.input.endStep()
   }
   const send = async () => {
-    const sent = next(host.net, 'mg_input')
+    // 직전 틱의 방장 입력도 서버에서 돌아오므로 게스트 패킷을 받은 뒤에만 진행한다.
+    const sent = next(host.net, 'mg_input', msg => msg.from === guest.net.seat)
     for (let i = 0; i < 2; i++) { guest.match.relay.capture(guest.input, 1 / 60); guest.input.endStep() }
     const packet = await sent
     const frame = next(guest.net, 'mg_state')
@@ -271,7 +308,7 @@ function shell(net = null) {
   const assets = new Assets(), input = new Input()
   return {assets, input, net, roster, sprites: new Sprites(assets), audio: new AudioDirector({muted: true}),
     hp: {minigamesPlayed: [], duelsPlayed: []}, params: {speed: 1, seed: 1}, rng: rngFrom(1),
-    startSelect() { this.next = new SelectScene(this) }, startGame(players) { this.lineup = players },
+    startSelect(kind) { this.wipeKind = kind; this.next = new SelectScene(this) }, startGame(players) { this.lineup = players },
     startLobby(options) { this.request = options }, logError: msg => assert.fail(msg),
     step(scene, key, dt = 1 / 60) {
       if (typeof key === 'string') input.fresh.add(`${input.localSeat ?? 0}:${key}`)
@@ -280,10 +317,74 @@ function shell(net = null) {
     },
   }
 }
+
+test('미니게임: 팀 안내가 닫히는 도중 규칙 카드가 함께 나타난다', () => {
+  const app = shell(), mg = BY_ID['token-rush']
+  const board = new BoardScene(app, roster.slice(0, 4).map(({login: id, name}, seat) => ({id, name, seat, cpu: true})))
+  const scene = new MinigameScene(app, {mg, board, pending: {kind: '4way'}})
+  scene.enter()
+  app.step(scene, null, 1.6); app.step(scene, null, 0.12)
+  const mid = labels(scene)
+  assert.ok(mid.has('FREE FOR ALL') && mid.has('HOW TO PLAY'))
+  app.step(scene, null, 0.3)
+  assert.equal(scene.stage, 'rules'); assert.ok(!labels(scene).has('FREE FOR ALL'))
+  scene.leave()
+})
+
+test('보드: 지도 HUD는 열고 닫을 때 모두 카메라 이동 중에 페이드한다', () => {
+  const app = shell(), board = new BoardScene(app, [{id: roster[0].login, seat: 0, cpu: false}])
+  board.enter()
+  board.co = new Co(board.viewBoard({starDistance: 8}, board.v(board.order[0])))
+  app.step(board, null, 0.12)
+  assert.ok(board.mapView.anim?.v > 0 && board.mapView.anim.v < 1)
+  app.step(board, null, 0.65)
+  assert.equal(board.mapView.anim.v, 1)
+  app.step(board, 'back', 0.12)
+  assert.ok(board.mapView.anim.v > 0 && board.mapView.anim.v < 1)
+  app.step(board, null, 0.7); app.step(board)
+  assert.equal(board.mapView, null)
+})
+
+test('마지막 턴: 정산 카드를 마치면 보드 복귀 없이 보상만 반영하고 시상식으로 직행한다', () => {
+  for (const bonusStars of ['classic', 'off']) {
+    const app = shell(), players = roster.slice(0, 4).map(({login: id, name}, seat) => ({id, name, seat, cpu: seat !== 1}))
+    app.hp.events = []
+    const board = new BoardScene(app, players)
+    board.game = new BoardGame(OLYMPUS, {players: board.order, seed: 3, rounds: 1, bonusStars, star: 'L27'})
+    while (board.state.phase !== 'minigame') {
+      for (const e of board.dispatch(chooseAction(board.state))) board.apply(e)
+    }
+    board.enter()
+    let removed = 0
+    board.offTakeover = () => { removed++ }
+    const calls = []
+    app.wipe = (_, {onCovered}) => onCovered()
+    app.backToBoard = () => assert.fail('마지막 턴에는 보드로 복귀할 수 없다')
+    app.toResults = args => calls.push(args)
+    const ranking = [...board.order].reverse()
+    const mg = {...BY_ID['token-rush'], create: () => ({update: () => ({ranking, winners: [ranking[0]]})})}
+    const scene = new MinigameScene(app, {mg, board, pending: board.state.pending})
+    scene.enter()
+    for (let i = 0; i < 450 && scene.stage !== 'results'; i++) app.step(scene, scene.stage === 'rules' ? 'a' : null, 1 / 30)
+    assert.equal(scene.stage, 'results'); assert.equal(calls.length, 0)
+    assert.equal(app.input.localSeat, 1)
+    for (let i = 0; i < 150; i++) app.step(scene, null, 1 / 30)
+    assert.equal(calls.length, 1); assert.equal(calls[0].board, board)
+    assert.deepEqual(calls[0].events, scene.events.filter(e => e.type === 'bonus-star' || e.type === 'results'))
+    assert.equal(calls[0].events.length, bonusStars === 'classic' ? 4 : 1)
+    for (const row of scene.afterBoard) {
+      assert.deepEqual(app.hp.standings.find(s => s.id === row.id), {...row, name: board.nameOf(row.id)})
+    }
+    assert.equal(board.game.trace.filter(e => e.action.type === 'minigame-result').length, 1)
+    scene.leave()
+    assert.equal(removed, 1); assert.equal(app.input.localSeat, null); assert.equal(app.input.actionFor('Enter'), '1:a')
+  }
+})
+
 function labels(scene) {
   const strings = new Set()
   scene.draw({globalAlpha: 1, save() {}, restore() {}, fillRect() {}, translate() {}, scale() {},
-    fillText(s) { strings.add(s) }, drawImage() {}, strokeRect() {}})
+    fillText(s) { strings.add(s) }, measureText(s) { return {width: s.length * 7} }, drawImage() {}, strokeRect() {}})
   return strings
 }
 
@@ -319,6 +420,30 @@ function keyboard(app, scene) {
   }
 }
 
+test('타이틀과 좌석 선택: 입력은 즉시 반영하되 안내와 다음 패널은 중간 프레임을 거친다', () => {
+  const app = shell(), title = new TitleScene(app)
+  title.enter()
+  keyboard(app, title)('KeyC')
+  app.step(title, null, 0.12)
+  const mid = labels(title)
+  assert.ok(mid.has('Click or press any key') && mid.has('LOCAL PLAY'))
+  app.step(title, null, 0.5)
+  assert.ok(!labels(title).has('Click or press any key'))
+  app.step(title, 'a'); title.leave()
+  const select = app.next
+  select.enter(); app.step(select, null, 0.4)
+  app.step(select, {x: 250, y: 328})
+  for (const target of ['pick', 'seats']) {
+    if (target === 'seats') app.step(select, 'back')
+    assert.equal(select.stage, target)
+    app.step(select, null, 0.12)
+    assert.ok(select.stageAnim > 0 && select.stageAnim < 1)
+    app.step(select, null, 0.4)
+    assert.equal(select.stageAnim, 1)
+  }
+  select.leave()
+})
+
 test('타이틀: 첫 C로 소리 활성화, 방향키로 이동, X로 취소한 뒤 C로 로컬 진입', () => {
   const app = shell(), scene = new TitleScene(app), press = keyboard(app, scene)
   app.input.setLocalSeat(2)
@@ -345,6 +470,19 @@ test('타이틀: 방 생성은 로컬 좌석이 아니라 방장 입장을 요�
   app.step(scene, {x: 140, y: 300})
   assert.equal(app.request?.nickname, 'Host')
   assert.equal(app.next, undefined)
+})
+
+test('로비: 연결을 끊어도 페이드가 끝날 때까지 방장과 좌석 표시가 유지된다', {timeout: 4000}, async t => {
+  const [app] = await pair(t)
+  const {LobbyScene} = await import('../src/scenes/lobby.mjs')
+  const lobby = new LobbyScene(app)
+  app.leaveRoom = () => app.net.close()
+  lobby.enter(); t.after(() => lobby.leave())
+  assert.ok(labels(lobby).has('START GAME'))
+  app.step(lobby, 'back')
+  assert.equal(app.net.room, null)
+  const fading = labels(lobby)
+  assert.ok(fading.has('START GAME') && fading.has('P1  ·  YOU'))
 })
 
 test('로비: 게스트 방향키로 준비 버튼에 돌아와 C로 준비하고 X로 나간다', {timeout: 4000}, async t => {

@@ -6,7 +6,7 @@ import {chooseAction} from '../engine/cpu.mjs'
 import {pickMinigame, KIND_LABEL, MinigameBag} from '../minigames/registry.mjs'
 import {C, SEAT, text, measure, coinIcon, starIcon, drawDiceCube, ordinal, card, pill, gradient, halo,
   polygon, drawRays, drawSparkles, roundRectPath, sweep, wings, keyCap, itemIcon, rankMedal} from '../ui/draw.mjs'
-import {Speech, Menu, Banner, Float, pop} from '../ui/widgets.mjs'
+import {Anim, Speech, Menu, Banner, Float, pop} from '../ui/widgets.mjs'
 import {createEventGame} from '../ui/event-games.mjs'
 import {Roulette} from '../ui/roulette.mjs'
 import {Camera} from '../ui/camera.mjs'
@@ -114,7 +114,6 @@ class ShopMenu extends Menu {
 
   draw(g) {
     const {buyer: v, t, index, app, anim} = this
-    g.save(); g.globalAlpha *= anim.k; g.fillStyle = '#0D0D24AB'; g.fillRect(0,0,640,360); g.restore()
     pop(g, anim.k, 320,180, () => {
       card(g,134,54,372,255,{r: 24, border: '#82F7DB', lineWidth: 3, top: '#15546D', bottom: C.navy, rivets: true})
       wings(g,320,49,107,45,'#65E7C4')
@@ -700,7 +699,7 @@ export class BoardScene {
   *viewBoard(s, v) {
     const input = this.input
     const target = {x: WORLD_W / 2, y: WORLD_H / 2}
-    const map = this.mapView = {distance: s.starDistance, seat: v.seat, zoom: OVERVIEW}
+    const map = this.mapView = {distance: s.starDistance, seat: v.seat, zoom: OVERVIEW, anim: new Anim(0.32)}
     const zoomTo = zoom => {
       map.zoom = zoom
       this.aim(zoom === OVERVIEW ? {x: WORLD_W / 2, y: WORLD_H / 2} : target, {zoom, dur: 0.55})
@@ -741,8 +740,9 @@ export class BoardScene {
       }, a => a.type === 'map-close')
     } else while (!move()) yield 0
     this.app.audio.sfx('menu_back')
-    this.mapView = null
+    map.anim.open = false
     yield* this.shot(this.focusOf(v.id), {zoom: BOARD_ZOOM, dur: 0.62})
+    this.mapView = null
   }
 
   *rollDice(v) {
@@ -960,22 +960,32 @@ export class BoardScene {
   /** Called by the app while the screen is covered, with the events of the minigame-result dispatch. */
   resume(events) { this.co = new Co(this.afterMinigame(events)) }
 
-  *afterMinigame(events) {
-    // Minigame rewards were shown on the results card: apply them silently.
+  // 정산 카드에서 이미 보여 준 잔액만 옮긴다. 이후 별이나 다음 턴의 보상은 해당 장면 몫이다.
+  settleMinigame(events) {
     const idx = events.findIndex(e => e.type === 'minigame-result')
     for (const e of events.slice(0, idx + 1)) this.apply(e)
     this.updateStandings()
     this.lastReward = -9
-    yield 0.5
-    const rest = events.slice(idx + 1)
-    if (rest.some(e => e.type === 'results')) {
-      yield* this.say("That was the last minigame! Let's head to the awards stage.")
-      this.app.input.setLocalSeat?.(null)
-      this.app.input.setHumanSeats?.([]) // 다음 좌석 선택에서 Enter는 다시 P2의 키다.
-      this.offTakeover?.()
-      this.app.toResults({board: this, events: rest})
+    return events.slice(idx + 1)
+  }
+
+  finalizeForResults(events) {
+    const rest = this.settleMinigame(events)
+    this.localSeat = null
+    this.app.input.setLocalSeat?.(null)
+    this.app.input.setHumanSeats?.([])
+    this.offTakeover?.()
+    this.offTakeover = null
+    return rest
+  }
+
+  *afterMinigame(events) {
+    if (events.some(e => e.type === 'results')) {
+      this.app.toResults({board: this, events: this.finalizeForResults(events)})
       return
     }
+    const rest = this.settleMinigame(events)
+    yield 0.5
     yield* this.play(rest)
     yield* this.loop()
   }
@@ -1267,6 +1277,7 @@ export class BoardScene {
     this.dt = dt
     this.t += dt
     this.co.update(dt)
+    this.mapView?.anim.update(dt)
     for (const w of this.widgets) {
       if (this.net && w === this.eventGame) continue // roomEvent에서 소유자만 갱신한다.
       if (w instanceof Menu && w.seat !== null && w.chosen === null && w.anim.v >= 1 &&
@@ -1331,8 +1342,16 @@ export class BoardScene {
     for (const f of this.floats) f.draw(g, app)
     g.restore()
     if (this.teamReveal) this.drawTeamReveal(g)
-    else if (this.mapView) this.drawMapHUD(g)
-    else if (!this.starMeteor && (this.game || this.orderRanks || this.v(this.order[0]).dice)) this.drawHUD(g)
+    else if (this.mapView) {
+      const progress = this.mapView.anim.v
+      // 지도 키 안내와 점수판은 같은 상단 영역을 쓰므로 서로 교차해 읽히지 않게 한다.
+      const showMap = progress > 0.5
+      const k = easeInOut(Math.abs(2 * progress - 1))
+      g.save(); g.globalAlpha *= k; g.translate(0, -8 * (1 - k))
+      if (showMap) this.drawMapHUD(g)
+      else this.drawHUD(g)
+      g.restore()
+    } else if (!this.starMeteor && (this.game || this.orderRanks || this.v(this.order[0]).dice)) this.drawHUD(g)
     for (const f of this.flyers) {
       const k = easeInOut(f.t / f.dur)
       const s = 1.5 - k * 0.5
@@ -1355,15 +1374,31 @@ export class BoardScene {
         starIcon(g, app.assets, x - 8 * s, y - 8 * s, s)
       }
     }
-    const menu = this.widgets.find(w => w instanceof Menu && !(w instanceof ShopMenu) && w.seat === this.localSeat)
-    const prompt = this.prompt ?? (menu && this.localSeat != null ? PC_KEY_HELP : null)
+    const menu = this.widgets.find(w => w instanceof Menu)
+    const shop = menu instanceof ShopMenu
+    const dim = menu ? easeInOut(menu.anim.v) : 0
+    if (dim) {
+      g.save(); g.globalAlpha *= dim * (shop ? 0.67 : 0.28)
+      g.fillStyle = C.deep; g.fillRect(0, 0, 640, 360); g.restore()
+    }
+    const hint = !shop && this.localSeat != null && menu?.seat === this.localSeat
+    const prompt = this.prompt ?? (hint ? PC_KEY_HELP : null)
     if (prompt) {
+      g.save(); if (!this.prompt) g.globalAlpha *= dim
       const w = Math.min(540, measure(g, prompt, 12) + 32)
       const y = 333
       pill(g, 320 - w / 2, y, w, 21, {border: C.marble, pulse: true, t: this.t})
       text(g, prompt, 320, y + 15, {size: 12, color: C.white, align: 'center', maxWidth: w - 22})
+      g.restore()
     }
-    for (const w of this.widgets) w.draw(g)
+    for (const w of this.widgets) {
+      // 이벤트는 자체 암막이 있다. 관전 중에도 패널과 암막 전체를 같은 시계로 페이드한다.
+      if (w !== this.eventGame) { w.draw(g); continue }
+      const left = w.result ? w.endTime - w.t : Infinity
+      g.save(); g.globalAlpha *= easeInOut(Math.min(w.t, left) / 0.26)
+      w.draw(g)
+      g.restore()
+    }
   }
 
   drawStaticBoard(g) {
@@ -1786,7 +1821,7 @@ export class BoardScene {
   }
 
   drawHUD(g) {
-    if (this.cam.zoom < 0.7) return this.drawOverviewHUD(g)
+    if (!this.mapView && this.cam.zoom < 0.7) return this.drawOverviewHUD(g)
     const {app, t} = this, y = this.hudY()
     const pulse = 0.5 + 0.5 * Math.sin(5 * t)
     const screen = g

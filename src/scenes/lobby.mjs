@@ -1,6 +1,6 @@
 import {C, FONT, SEAT, button, card, drawRays, drawSparkles, gradient, halo, pill, polygon, text, wings} from '../ui/draw.mjs'
 import {PC_KEY_HELP} from '../ui/input.mjs'
-import {rngFrom} from '../ui/util.mjs'
+import {clamp, easeInOut, rngFrom} from '../ui/util.mjs'
 import {RULE_PILLS, cycleRule, drawPartyRules} from './select.mjs'
 
 const HOLD = 1.5
@@ -14,9 +14,11 @@ export class LobbyScene {
   constructor(app, origin = globalThis.location?.origin) {
     this.app = app
     this.net = app.net
+    this.seat = app.net.seat // 퇴장 페이드 도중 소켓이 닫혀도 좌석 표시는 유지한다.
     this.origin = this.url = origin
     this.room = app.net.room
     this.stage = 'lobby'
+    this.loadAnim = 0
     this.t = 0
     this.focus = 'action'
   }
@@ -147,7 +149,7 @@ export class LobbyScene {
     }
     if (!this.pick) return
     this.leaving = true
-    this.app.startSelect()
+    this.app.startSelect('fade')
   }
 
   controls() {
@@ -186,6 +188,7 @@ export class LobbyScene {
 
   update(dt) {
     this.t += dt
+    if (this.stage === 'loading') this.loadAnim = clamp(this.loadAnim + (this.leaving ? -dt : dt) / 0.36, 0, 1)
     if (this.leaving || !this.net.room) return
     if (this.stage === 'loading') {
       this.elapsed = this.startedAt === null ? this.elapsed + dt / (this.app.params.speed || 1)
@@ -220,8 +223,21 @@ export class LobbyScene {
     g.fillStyle = gradient(g, 0, 0, 0, 360, '#1717408A', '#17174044', '#0D0D24F0')
     g.fillRect(0, 0, 640, 360)
     drawRays(g, 320, 0, 520, this.t, {alpha: 0.18}); drawSparkles(g, this.t)
-    if (this.stage === 'loading') return this.drawLoading(g)
-    const net = this.net, t = this.t
+    if (this.stage !== 'loading') return this.drawRoom(g)
+    const k = easeInOut(this.loadAnim)
+    if (!this.leaving && this.loadAnim < 0.6) {
+      const out = easeInOut(this.loadAnim / 0.6)
+      g.save(); g.globalAlpha *= 1 - out; g.translate(0, -16 * out)
+      this.drawRoom(g)
+      g.restore()
+    }
+    g.save(); g.globalAlpha *= k; g.translate(0, 12 * (1 - k))
+    this.drawLoading(g)
+    g.restore()
+  }
+
+  drawRoom(g) {
+    const isHost = this.room.hostSeat === this.seat, t = this.t
     card(g, 20, 15, 600, 78, {border: C.marble, r: 21, rivets: true})
     text(g, 'ROOM CODE', 114, 38, {size: 11, align: 'center', color: C.lilac})
     text(g, this.room.code, 114, 75, {size: 35, mono: true, align: 'center', color: C.marble})
@@ -229,21 +245,21 @@ export class LobbyScene {
     text(g, 'LAN CONNECT URL', 221, 40, {size: 11, color: C.lilac})
     text(g, this.url, 221, 66, {size: 16, mono: true, color: C.white, maxWidth: 274})
     button(g, ...copy, 'Copy', {active: this.focus === 'copy', t})
-    for (const s of this.room.seats) this.drawSeat(g, s)
-    const ready = this.room.seats[net.seat]?.ready
-    const hint = net.isHost ? this.canStart ? 'Open seats become CPUs at launch.' : 'Waiting for all guests to get ready.'
+    for (const s of this.room.seats) this.drawSeat(g, s, isHost)
+    const ready = this.room.seats[this.seat]?.ready
+    const hint = isHost ? this.canStart ? 'Open seats become CPUs at launch.' : 'Waiting for all guests to get ready.'
       : ready ? 'Ready! Waiting for the host.' : 'Choose Ready when you’re set.'
-    drawPartyRules(g, this.room.rules, this.focus, t, net.isHost)
+    drawPartyRules(g, this.room.rules, this.focus, t, isHost)
     text(g, t < this.until ? this.message : hint, 26, 349, {size: 12, color: C.white, outline: C.deep, maxWidth: 430})
     button(g, ...exit, 'Leave', {t, active: this.focus === 'exit'})
     button(g, ...edit, 'Edit Name', {t, active: this.focus === 'edit'})
-    button(g, ...action, net.isHost ? 'START GAME' : ready ? 'UNREADY' : 'READY',
-      {t, size: 16, color: C.green, active: this.focus === 'action', disabled: net.isHost && !this.canStart})
+    button(g, ...action, isHost ? 'START GAME' : ready ? 'UNREADY' : 'READY',
+      {t, size: 16, color: C.green, active: this.focus === 'action', disabled: isHost && !this.canStart})
     text(g, this.field ? 'Enter / Esc · Done' : PC_KEY_HELP, 614, 349, {size: 11, color: C.marble, align: 'right', outline: C.deep})
   }
 
-  drawSeat(g, s) {
-    const x = center(s.seat), me = this.net.seat === s.seat, host = this.room.hostSeat === s.seat
+  drawSeat(g, s, isHost) {
+    const x = center(s.seat), me = this.seat === s.seat, host = this.room.hostSeat === s.seat
     const tint = s.mode === 'off' ? C.dim : SEAT[s.seat]
     card(g, x - 68, 111, 136, 120, {border: me ? C.marble : tint, r: 18, glow: me ? 0.8 : 0, lineWidth: 2})
     halo(g, x, 134, 65, tint, 0.4, 44)
@@ -255,7 +271,7 @@ export class LobbyScene {
     }
     const label = s.connected ? s.nickname : s.cpu ? 'Computer' : s.mode === 'open' ? 'Empty seat' : 'Not playing'
     text(g, label, x, 170, {size: 16, align: 'center', color: s.connected ? C.marble : C.lilac, maxWidth: 120})
-    if (!s.connected && this.net.isHost) {
+    if (!s.connected && isHost) {
       button(g, x - 51, 192, 102, 30, `‹   ${s.mode.toUpperCase()}   ›`, {t: this.t, active: this.focus === s.seat, color: tint})
     } else {
       const state = host ? 'HOST' : !s.connected ? s.mode.toUpperCase() : s.ready ? 'READY' : 'WAITING'

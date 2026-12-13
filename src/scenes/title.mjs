@@ -1,7 +1,7 @@
 // 첫 입력은 소리만 켠다. 기존 가운데 시작 버튼과 키보드 기본값은 로컬 플레이.
 import {C, FONT, SEAT, text, button, drawRays, drawSparkles, gradient, halo, polygon, sweep, wings} from '../ui/draw.mjs'
 import {PC_KEY_HELP} from '../ui/input.mjs'
-import {easeOutBounce, clamp} from '../ui/util.mjs'
+import {easeInOut, clamp} from '../ui/util.mjs'
 
 const MODES = ['CREATE ROOM', 'LOCAL PLAY', 'JOIN ROOM']
 const left = i => 62 + i * 178
@@ -26,17 +26,20 @@ export class TitleScene {
     this.app = app
     this.t = 0
     this.started = app.audio.unlocked || app.params.auto
-    this.logoT = this.started ? 0 : -1
+    this.logoT = this.started ? 1 : -1
+    this.menuAnim = this.started ? 1 : 0
+    this.dialogAnim = 0
     this.leaving = false
     this.cursor = 1
   }
 
   enter() {
+    if (this.started) this.menuAnim = 1
     this.app.input.setLocalSeat(null)
     this.app.input.setHumanSeats([0])
     this.app.audio.bgm('title')
     this.move = e => {
-      if (!this.started || this.dialog || e.pointerType === 'touch') return
+      if (!this.started || this.dialog || this.leaving || e.pointerType === 'touch') return
       const r = this.app.canvas.getBoundingClientRect()
       const hit = this.hit({x: (e.clientX - r.left) * 640 / r.width, y: (e.clientY - r.top) * 360 / r.height})
       if (hit !== -1) this.cursor = hit
@@ -46,16 +49,22 @@ export class TitleScene {
 
   leave() {
     this.app.canvas?.removeEventListener('pointermove', this.move)
-    this.closeDialog()
+    this.closeDialog(true)
   }
 
   hit({x, y}) {
     return MODES.findIndex((_, i) => x >= left(i) && x <= left(i) + 160 && y >= 288 && y <= 326)
   }
 
-  closeDialog() {
-    this.dialog?.remove()
+  closeDialog(immediate = false) {
+    if (!this.dialog) return
+    this.closing = true
+    this.dialog.inert = true
+    if (!immediate && this.dialogAnim > 0) return
+    this.dialog.close()
+    this.dialog.remove()
     this.dialog = null
+    this.dialogAnim = 0
     this.error = ''
   }
 
@@ -77,12 +86,13 @@ export class TitleScene {
   }
 
   openJoin() {
+    this.closing = false
     const d = this.dialog = document.createElement('dialog')
     d.setAttribute('aria-labelledby', 'join-title')
     d.style.cssText = `border:2px solid ${C.lilac};border-radius:22px;background:linear-gradient(${C.indigo},${C.deep});
-      color:${C.marble};font:600 16px ${FONT};width:min(370px,78vw);padding:20px;max-height:80vh`
+      color:${C.marble};font:600 16px ${FONT};width:min(370px,78vw);padding:20px;max-height:80vh;opacity:0`
     d.innerHTML = `<style>
-      dialog::backdrop{background:#0D0D24B8} #join-title{text-align:center;font-size:22px;margin:0 0 14px}
+      dialog::backdrop{background:transparent} #join-title{text-align:center;font-size:22px;margin:0 0 14px}
       #join-room input,#join-room button{font:inherit;color:${C.navy};background:${C.marble};padding:9px;border:2px solid ${C.lilac};border-radius:10px}
       #join-room input{box-sizing:border-box;width:100%;display:block;margin:4px 0 10px}
       #join-room input:focus,#join-room button:focus-visible{outline:3px solid ${C.peri}}
@@ -134,7 +144,17 @@ export class TitleScene {
       return
     }
     this.logoT += dt
-    if (this.leaving || this.dialog) return
+    const showMenu = !this.leaving && (!this.dialog || this.closing)
+    this.menuAnim = clamp(this.menuAnim + (showMenu ? dt : -dt) / 0.32, 0, 1)
+    if (this.dialog) {
+      this.dialogAnim = clamp(this.dialogAnim + (this.closing ? -dt : dt) / 0.24, 0, 1)
+      const k = easeInOut(this.dialogAnim)
+      this.dialog.style.opacity = k
+      this.dialog.style.transform = `translateY(${(1 - k) * 18}px) scale(${0.96 + 0.04 * k})`
+      if (this.closing && !this.dialogAnim) this.closeDialog(true)
+      return
+    }
+    if (this.leaving) return
     const [tap] = inp.takeTaps()
     if (tap) {
       const hit = this.hit(tap)
@@ -179,29 +199,43 @@ export class TitleScene {
     drawSparkles(g, t, {}, {count: 88})
     this.drawCrest(g)
     this.drawCast(g)
+    const prompt = this.started ? 1 - easeInOut(this.logoT / 0.18) : 1
+    if (prompt > 0) {
+      g.save(); g.globalAlpha *= prompt; g.translate(0, -16 * (1 - prompt))
+      halo(g, 320, 306, 137, C.peri, 0.6 + 0.15 * Math.sin(4 * t), 44)
+      wings(g, 320, 307, 104, 31)
+      button(g, 222, 288, 196, 37, 'Click or press any key', {t, active: true, size: 14})
+      text(g, 'Play with sound', 320, 342, {size: 11, align: 'center', color: C.marble, outline: C.deep})
+      g.restore()
+    }
     if (this.started) {
+      const k = easeInOut((this.menuAnim - 0.18) / 0.82)
+      g.save(); g.globalAlpha *= k; g.translate(0, 10 * (1 - k))
       halo(g, left(this.cursor) + 80, 306, 123, C.peri, 0.6, 41)
       MODES.forEach((label, i) => button(g, left(i), 288, 160, 38, label,
         {t, active: i === this.cursor, pressed: i === this.cursor && this.leaving, size: 15}))
-      const status = this.error || (this.leaving ? 'Connecting…' : '')
+      const status = this.error
       const style = {size: 11, color: C.marble, outline: C.deep}
       if (status) text(g, status, 320, 346, {...style, align: 'center', maxWidth: 595})
       else {
         text(g, 'PRESS START', 310, 346, {...style, align: 'right'})
         text(g, PC_KEY_HELP, 330, 346, style)
       }
-    } else {
-      halo(g, 320, 306, 137, C.peri, 0.6 + 0.15 * Math.sin(4 * t), 44)
-      wings(g, 320, 307, 104, 31)
-      button(g, 222, 288, 196, 37, 'Click or press any key', {t, active: true, size: 14})
-      text(g, 'Play with sound', 320, 342, {size: 11, align: 'center', color: C.marble, outline: C.deep})
+      g.restore()
+      if (this.leaving && this.cursor === 0) {
+        text(g, 'Connecting…', 320, 317 - 6 * k, {...style, size: 16, align: 'center', alpha: (1 - k) ** 3})
+      }
+    }
+    if (this.dialog) {
+      g.save(); g.globalAlpha *= easeInOut(this.dialogAnim)
+      g.fillStyle = '#0D0D24B8'; g.fillRect(0, 0, 640, 360); g.restore()
     }
   }
 
   drawCrest(g) {
     const t = this.t
     const logo = this.app.assets.img('assets/ui/logo.png')
-    const k = this.started ? easeOutBounce(clamp(this.logoT / 0.9, 0, 1)) : 1
+    const k = 1 + 0.24 * Math.sin(Math.PI * easeInOut(this.logoT / 0.54))
     const cy = Math.round(72 + 2 * Math.sin(1.8 * t) - 19 * (1 - k))
     g.save()
     g.translate(320, cy)
@@ -235,7 +269,7 @@ export class TitleScene {
       ['nous-girl', 320, 269, 0.96],
     ]
     cast.forEach(([id, x, y, scale], i) => {
-      if (this.started && i < 4) y -= 42 * clamp(this.logoT / 0.38, 0, 1)
+      if (this.started && i < 4) y -= 42 * easeInOut(this.logoT / 0.38)
       const phase = (this.t * 0.37 + i / cast.length) % 1
       const hop = Math.sin(Math.PI * Math.min(1, phase * 5))
       const color = SEAT[i] ?? C.marble

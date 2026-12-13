@@ -6,7 +6,7 @@ import {C, SEAT, text, card, pill, button, keyCap, drawRays, drawSparkles, gradi
 import {KEY_HELP, KEYCAPS, PC_KEY_HELP, PC_KEYCAPS} from '../ui/input.mjs'
 import {Banner} from '../ui/widgets.mjs'
 import {BONUS_MODES, DEFAULT_RULES, ROUND_OPTIONS, START_COIN_OPTIONS} from '../engine/engine.mjs'
-import {clamp, easeOut, pick, shuffle} from '../ui/util.mjs'
+import {clamp, easeInOut, easeOut, pick, shuffle} from '../ui/util.mjs'
 
 const COLS = 7, ROWS = 5, CELL = 40, STEP = 44
 const GX = 140, GY = 76
@@ -57,7 +57,8 @@ export class SelectScene {
       downHeld: 0,
       think: null,           // CPU roll state
     }))
-    this.stage = auto ? 'pick' : 'seats'
+    this.stage = auto || app.net?.inRoom ? 'pick' : 'seats'
+    this.stageAnim = 1
     this.cursor = 0          // 0..3 좌석, 규칙 키, 4 START, 5 WATCH
     if (this.stage === 'seats' && !app.net?.inRoom) app.rules ??= DEFAULT_RULES
     this.banner = null
@@ -67,6 +68,7 @@ export class SelectScene {
     this.focus = 0
     this.zoom = new Map()
     this.net = !auto && app.net?.inRoom ? app.net : null
+    this.localSeat = this.net?.seat
     if (this.net) {
       for (const {seat, mode, nickname} of this.net.room.seats) {
         Object.assign(this.seats[seat], {mode: mode === 'open' ? 'cpu' : mode, nickname})
@@ -140,11 +142,20 @@ export class SelectScene {
     this.app.audio.sfx('menu_ok')
   }
 
-  beginPick() {
-    this.focus = this.net?.seat ?? Math.max(0, this.seats.findIndex(s => s.mode === 'human'))
+  switchStage(stage) {
+    if (stage === this.stage) return
+    // 이전 패널을 한 번만 보관한다. CPU 타이머와 입력은 즉시 새 단계에서만 처리한다.
+    this.previousPanel = this.app.canvas?.cloneNode?.(false)
+    if (this.previousPanel) this.drawPanel(this.previousPanel.getContext('2d'))
+    this.stage = stage
+    this.stageAnim = 0
     this.hover = null
+  }
+
+  beginPick() {
+    this.switchStage('pick')
+    this.focus = this.net?.seat ?? Math.max(0, this.seats.findIndex(s => s.mode === 'human'))
     this.zoom.clear()
-    this.stage = 'pick'
     if (!this.net && !this.auto) this.syncInput()
     const rng = this.app.rng
     let stagger = 0.4
@@ -219,6 +230,8 @@ export class SelectScene {
   update(dt) {
     this.t += dt
     this.enterT += dt
+    this.stageAnim = Math.min(1, this.stageAnim + dt / 0.32)
+    if (this.stageAnim === 1) this.previousPanel = null
     if (this.app.input.anyKey) this.hover = null
     const inp = this.app.input
     if (this.net && (!this.net.inRoom || this.net.room?.phase === 'board' && !this.banner)) return
@@ -339,7 +352,7 @@ export class SelectScene {
         this.app.audio.sfx('menu_back')
         if (this.net) { this.app.leaveRoom(); return }
         if (i === humans[0].i && !humans.some(h => h.s.locked)) {
-          this.stage = 'seats'; this.enterT = 0; return
+          this.switchStage('seats'); this.enterT = 0; return
         }
       }
     }
@@ -398,11 +411,27 @@ export class SelectScene {
     g.fillRect(0, 0, 640, 360)
     drawRays(g, 320, 50, 420, this.t, {alpha: 0.1})
     drawSparkles(g, this.t, {y: 60, h: 232}, {count: 48})
+    // 두 패널의 글자가 같은 자리에 겹치기 전에 이전 패널부터 물러난다.
+    const dx = this.stage === 'pick' ? 24 : -24
+    const k = easeInOut((this.stageAnim - 0.16) / 0.84)
+    if (this.previousPanel && this.stageAnim < 0.6) {
+      const out = easeInOut(this.stageAnim / 0.6)
+      g.save(); g.globalAlpha *= 1 - out
+      g.drawImage(this.previousPanel, Math.round(-dx * out), 0)
+      g.restore()
+    }
+    g.save(); g.globalAlpha *= k; g.translate(Math.round(dx * (1 - k)), 0)
+    this.drawPanel(g)
+    g.restore()
+    this.banner?.draw(g)
+  }
+
+  drawPanel(g) {
+    g.imageSmoothingEnabled = false
     if (this.stage === 'seats') this.drawStage(g)
     else { this.drawGrid(g); this.drawPreview(g) }
     this.drawSeats(g)
     this.drawBottom(g)
-    this.banner?.draw(g)
   }
 
   drawSeats(g) {
@@ -414,7 +443,7 @@ export class SelectScene {
       const sel = picking ? !off && !s.locked && s.mode === 'human' : (this.hover ?? this.cursor) === i
       const color = SEAT[i], tint = off ? C.dim : color
       const dev = picking && !off ? this.roster[s.cell] : null
-      const label = this.net?.seat === i ? 'YOU' : s.mode.toUpperCase()
+      const label = this.localSeat === i ? 'YOU' : s.mode.toUpperCase()
       card(g, x, y, 150, 56, {r: 15, border: sel ? C.marble : tint, glow: sel ? 0.55 + 0.3 * Math.sin(5 * this.t) : 0,
         top: off ? C.navy : C.indigo, bottom: C.deep, lineWidth: sel ? 2 : 1})
       halo(g, x + 24, y + 22, 42, tint, sel ? 0.42 : 0.18, 25)
@@ -535,7 +564,7 @@ export class SelectScene {
       }
       return
     }
-    const humans = this.net ? [this.net.seat ?? this.focus] : this.humanSeats
+    const humans = this.net ? [this.localSeat ?? this.focus] : this.humanSeats
     if (humans.length) {
       humans.forEach((i, j) => {
         const x = 320 + (j - (humans.length - 1) / 2) * 149

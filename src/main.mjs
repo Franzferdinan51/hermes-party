@@ -164,7 +164,7 @@ class App {
       if (info) info.cpu = true
     })
     this.board = null
-    this.go(new LobbyScene(this, url))
+    this.go(new LobbyScene(this, url), 'fade')
   }
 
   disconnect() {
@@ -181,13 +181,13 @@ class App {
     this.disconnect()
     const title = new TitleScene(this)
     title.started = true; title.logoT = 1; title.error = message
-    this.go(title)
+    this.go(title, 'fade')
   }
 
   startTitle() { this.disconnect(); this.go(new TitleScene(this), 'stripe') }
-  startSelect() {
+  startSelect(kind = 'stripe') {
     if (this.scene?.name === 'results') this.disconnect()
-    this.go(new SelectScene(this), 'stripe')
+    this.go(new SelectScene(this), kind)
   }
 
   startGame(players) {
@@ -227,7 +227,7 @@ class App {
   }
 
   toResults({board, events}) {
-    this.go(new ResultsScene(this, {board, events}), 'stripe')
+    this.go(new ResultsScene(this, {board, events}), 'fade')
   }
 
   step(dt) {
