@@ -234,7 +234,7 @@ test('select: keyboard seat paths unchanged; a click elsewhere is not a P1 `a`',
 
 test('select pick: one click on a grid cell moves the cursor, a second click locks it', () => {
   const {scene, click, key} = selectRig()
-  key('KeyS'); key('KeyS'); key('KeyS'); key('KeyS'); key('KeyF')   // cursor -> START
+  key('KeyS'); key('KeyS'); key('KeyF')   // seats -> rules -> START
   assert.equal(scene.stage, 'pick')
   const p1 = scene.seats[0]
   const cell1 = [140 + 44 + 20, 76 + 20]
