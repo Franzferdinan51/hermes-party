@@ -91,6 +91,7 @@ export class NetClient {
   setSeatMode(seat, mode) { return this.send('set_seat_mode', {seat, mode}) }
   setRules(rules) { return this.send('set_rules', {rules}) }
   startMatch() { return this.send('start_match') }
+  returnToLobby() { return this.send('return_to_lobby') }
   clientLoaded() { return this.send('client_loaded') }
 
   // 입장 성공 시 좌석이 배정된 방 상태를 반환한다. 실패 시 Error.code로 구분한다.
@@ -129,6 +130,7 @@ export class NetClient {
       this.seat = msg.seat
       this.settle()
     } else if (msg?.type === 'error') this.settle(msg.code)
+    else if (msg?.type === 'return_to_lobby') this.resetBoard()
     else if (msg?.type === 'board_action' || msg?.type === 'event_preview') this.bufferBoard(msg)
     if (typeof msg?.type === 'string') this.emit(msg.type, msg)
   }
@@ -139,15 +141,19 @@ export class NetClient {
     return true
   }
 
-  reset(code, event) {
-    this.socket = null
-    this.room = null
-    this.seat = null
+  resetBoard() {
     this.orderHits.clear()
     this.orderRows = null
     this.boardStep = 0
     this.moves.clear()
     this.previews.clear()
+  }
+
+  reset(code, event) {
+    this.socket = null
+    this.room = null
+    this.seat = null
+    this.resetBoard()
     this.settle(code)
     this.emit('close', event)
   }

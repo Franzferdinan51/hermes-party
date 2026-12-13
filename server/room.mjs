@@ -3,8 +3,8 @@ import {BONUS_MODES, DEFAULT_RULES, ROUND_OPTIONS, START_COIN_OPTIONS} from '../
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const PICK = ['pick_cursor', 'pick_lock', 'enter_board']
-const BOARD = ['board_action', 'event_preview', 'mg_input', 'mg_state', 'mg_finish']
-const HOST_ONLY = ['enter_board', 'mg_state', 'mg_finish']
+const BOARD = ['board_action', 'event_preview', 'mg_input', 'mg_state', 'mg_finish', 'return_to_lobby']
+const HOST_ONLY = ['enter_board', 'mg_state', 'mg_finish', 'return_to_lobby']
 
 function nickname(value) {
   if (typeof value !== 'string') return null
@@ -112,6 +112,15 @@ class Room {
     this.state('match_loading')
   }
 
+  returnToLobby() {
+    this.phase = 'lobby'
+    this.seed = null
+    this.seats = this.seats.map(s => this.members.has(s.seat)
+      ? {...s, mode: 'human', ready: s.seat === this.hostSeat, connected: true, cpu: false}
+      : emptySeat(s.seat))
+    this.state('return_to_lobby')
+  }
+
   loaded(seat) {
     if (this.phase !== 'loading') return
     this.waiting.delete(seat)
@@ -147,6 +156,7 @@ class Room {
     const from = peer.seat
     if (HOST_ONLY.includes(msg.type)) {
       if (!host) return error(peer, 'HOST_ONLY')
+      if (msg.type === 'return_to_lobby') return this.returnToLobby()
       if (msg.type === 'enter_board') {
         this.phase = 'board'
         return this.state('enter_board', {...msg, from})

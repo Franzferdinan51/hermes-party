@@ -2,7 +2,7 @@
 
 import {EVENT_GAMES} from './boards/olympus.mjs'
 
-export const ROUND_OPTIONS = Object.freeze([10, 15, 20])
+export const ROUND_OPTIONS = Object.freeze([5, 10, 15, 20])
 export const BONUS_MODES = Object.freeze(['classic', 'party', 'off'])
 export const START_COIN_OPTIONS = Object.freeze([10, 20, 30])
 export const DEFAULT_RULES = Object.freeze({rounds: 10, bonusStars: 'classic', startCoins: 10})
@@ -282,8 +282,8 @@ export class BoardGame {
     })
     this.#rounds = rounds
     this.#bonusMode = bonusStars
-    // Final 5 Frenzy starts with the 5th-to-last round; games shorter than 6 rounds have none.
-    this.#frenzyRound = rounds - 4 >= 2 ? rounds - 4 : null
+    // 일반 경기는 마지막 5턴, Quick은 마지막 2턴에 프렌지를 적용한다.
+    this.#frenzyRound = rounds >= 10 ? rounds - 4 : Math.max(2, rounds - 1)
     if (star === undefined) {
       this.#setStar(this.#starSpots[this.#randomInt(this.#starSpots.length)])
     } else {

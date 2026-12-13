@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {BoardGame, ITEMS, SHOP_PRICES, STAR_PRICE, battlePayout, bonusStars, effectiveType, pickMinigame, rankStandings,
-  spaceColor}
+import {BoardGame, ITEMS, ROUND_OPTIONS, SHOP_PRICES, STAR_PRICE, battlePayout, bonusStars, effectiveType,
+  pickMinigame, rankStandings, spaceColor}
   from '../src/engine/engine.mjs'
 import {chooseAction, randomMinigameResult, seededRng} from '../src/engine/cpu.mjs'
 import {OLYMPUS, BOARD_ART, GEOMETRY, EVENT_GAMES} from '../src/engine/boards/olympus.mjs'
@@ -328,10 +328,10 @@ test('duel space (from the Frenzy): stake 5/10 on a rival, resolved by a later d
   assert.equal(coinsOf(game, 'p2'), c2 - 10)
   assert.equal(game.state.phase, 'end')
 
-  // The stake is capped by the loser's coins (seed 6: p2 holds 7 when p1 lands on a duel in round 6).
+  // 6턴 결투에서 p2가 가진 7코인까지만 가져올 수 있다.
   const duelEvery2 = {0: 'duel', 2: 'duel', 4: 'duel', 6: 'duel', 8: 'duel', 10: 'duel'}
   const poor = new BoardGame(loop({fill: 'red', types: duelEvery2}),
-    {seed: 6, players: ['p1', 'p2'], star: 'S', rounds: 6, coins: {p2: 0}})
+    {seed: 37, players: ['p1', 'p2'], star: 'S', rounds: 10, coins: {p2: 4}})
   playToFrenzy(poor)
   assert.equal(coinsOf(poor, 'p2'), 7)
   poor.dispatch(ROLL)
@@ -614,7 +614,7 @@ test('round end emits minigame; winners +10; next round resumes with the first p
   let game
   let pick
   for (let seed = 1; ; seed += 1) {
-    game = new BoardGame(loop(), {seed, players: P4, star: 'S', rounds: 3})
+    game = new BoardGame(loop(), {seed, players: P4, star: 'S'})
     ;[pick] = playRound(game)
     if (pick.kind === '4way') break
   }
@@ -633,7 +633,7 @@ test('round end emits minigame; winners +10; next round resumes with the first p
 
   let team
   for (let seed = 1; ; seed += 1) {
-    team = new BoardGame(loop(), {seed, players: P4, star: 'S', rounds: 3})
+    team = new BoardGame(loop(), {seed, players: P4, star: 'S'})
     if (playRound(team)[0].kind === '4way') break
   }
   team.dispatch({type: 'minigame-result', ranking: P4, winners: ['p1', 'p2']})
@@ -646,7 +646,7 @@ test('battle minigame: each pays min(coins, round*2), pot split 70/30 with the r
   assert.deepEqual(battlePayout(1, ['a', 'b']), {a: 1, b: 0})
   let game
   for (let seed = 1; seed < 500; seed += 1) {
-    game = new BoardGame(loop(), {seed, players: P4, star: 'S', rounds: 3, coins: {p4: 0}})
+    game = new BoardGame(loop(), {seed, players: P4, star: 'S', coins: {p4: 0}})
     // p4 starts with 0 and lands blue: 3 coins, so pays 2 in round 1.
     if (playRound(game)[0].kind === 'battle') break
     game = null
@@ -724,7 +724,13 @@ test('파티 규칙: 클래식은 기존 순서·동률을 유지하고 파티�
   assert.deepEqual(bonusStars(players, 'off'), [])
 })
 
+test('파티 규칙: 5턴 Quick을 포함하고 기본값은 10턴이다', () => {
+  assert.deepEqual(ROUND_OPTIONS, [5, 10, 15, 20])
+  assert.equal(new BoardGame(OLYMPUS).state.rounds, 10)
+})
+
 for (const [rounds, frenzy, mode, awards, startCoins] of [
+  [5, 4, 'classic', 3, 10],
   [10, 6, 'classic', 3, 10], [15, 11, 'party', 6, 20], [20, 16, 'off', 0, 30],
 ]) {
   test(`파티 규칙: CPU ${rounds}턴 완주 · ${frenzy}턴 프렌지 · ${mode} · 기록표`, () => {
@@ -741,7 +747,7 @@ for (const [rounds, frenzy, mode, awards, startCoins] of [
     assert.equal(log.at(-1).type, 'results')
     assert.equal(game.state.round, rounds)
     assert.equal(events('minigame-result').length, rounds)
-    assert.deepEqual(events('frenzy'), [{type: 'frenzy', round: frenzy, roundsLeft: 5}])
+    assert.deepEqual(events('frenzy'), [{type: 'frenzy', round: frenzy, roundsLeft: rounds - frenzy + 1}])
     assert.equal(events('bonus-star').length, awards)
     for (const {id, stars, stats} of log.at(-1).standings) {
       const mine = type => events(type).filter(e => e.player === id)
