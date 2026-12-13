@@ -253,7 +253,7 @@ export default {
           shadow(g,x,y,32);
           if (r.dash>0) for(let i=1;i<=4;i++) disc(g,x-r.dx*i*10,y-r.dy*i*10,10-i*1.7,c);
           pill(g,x-22,y-4,44,10,{border:'#FFF2C7',fill:c});
-          drawActor(g,fx,r.p,x,y,{h:40,t,moving:r.moving && r.stun<=0,flip:r.dx<0,air:r.dash>0,stars:r.stun>0});
+          drawActor(g,fx,r.p,x,y,{h:40,t,moving:r.moving,north:r.dy<0,flip:r.dx<0,action:r.dash>0,stars:r.stun>0});
           brush(g,r,x,y);
           const [u,v]=slot(x,y-(r.stun>0?55:44),26);
           if (view) {

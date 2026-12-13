@@ -103,7 +103,7 @@ export default {
       g.restore();
       g.scale(1, 1 + 0.016 * Math.sin(fx.t * 5));
       const flip = s.p.id === 'jquesnelle' ? s.side > 0 : s.side < 0; // This walk cycle faces right at rest.
-      fx.drawSprite(g, s.p, 0, 0, { size, frame: slip || recoil ? 3 : lunge ? 2 : 0, flip });
+      fx.drawSprite(g, s.p, 0, 0, { size, hurt: slip || (outcome && !won), action: won && !outcome.foul, flip });
       g.restore();
       const ty = BASE - size - 27 - 14 * recoil;
       const col = seatColor(s.p);

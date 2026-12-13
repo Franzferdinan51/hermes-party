@@ -164,12 +164,12 @@ export default {
           const u = (fx.t - s.koStart) / 0.55;
           g.save(); g.translate(x + Math.sign(s.x) * 36 * u, y - 22 - Math.sin(u * Math.PI) * 34);
           g.rotate(Math.sign(s.x) * TAU * u); g.scale(1 - u, 1 - u);
-          fx.drawSprite(g, s.p, 0, SIZE / 2, { frame: 3, size: SIZE });
+          fx.drawSprite(g, s.p, 0, SIZE / 2, { hurt: u < 0.5, falling: true, size: SIZE });
           g.restore(); continue;
         }
         shadow(g, x, base + 1, 34 - height(s) * 0.27);
-        const frame = s.air ? 3 : s.running ? 1 + Math.floor(s.stride / 12) % 2 : 0;
-        fx.drawSprite(g, s.p, x, y, { frame, size: SIZE, flip: s.p.id === 'jquesnelle' ? !s.flip : s.flip });
+        fx.drawSprite(g, s.p, x, y, { size: SIZE, flip: s.p.id === 'jquesnelle' ? !s.flip : s.flip,
+          hurt: s.bumpUntil > t, air: s.air, moving: s.running, north: s.vy < 0, step: s.stride / 12 });
         const [tx, ty] = slot(x, y - SIZE - 4, 24);
         pill(g, tx - 12, ty - 12, 24, 13, { border: seatColor(s.p), top: C.navy });
         text(g, label(s.p), tx, ty - 5, { ...center, size: 10, color: seatColor(s.p), shadow: null });

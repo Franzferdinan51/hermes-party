@@ -1,6 +1,7 @@
 // Standalone preview runner for mini-b minigames (tools/preview/<id>.html).
 // Query: ?seed=7&speed=1&human=1&t=12&teams=ABBB&bg=0&juice=0
 //   human=1 -> P1 human (WASD + F), t=N -> fast-forward N simulated seconds then run live.
+import { spritePaths } from '../../ui/draw.mjs';
 const LOGINS = ['teknium1', 'jquesnelle', 'notwitcheer', 'alt-glitch'];
 const NAMES = ['Teknium', 'emozilla', 'witcheer', 'alt-glitch'];
 
@@ -39,7 +40,7 @@ export async function runPreview(mod, defaults = {}) {
 
   const players = [];
   for (let i = 0; i < 4; i++) {
-    const frames = await Promise.all([0, 1, 2, 3].map((n) => loadImg(`../../assets/sprites/${LOGINS[i]}/frame_00${n}.png`)));
+    const frames = await Promise.all(spritePaths(LOGINS[i]).map(path => loadImg(`../../${path}`)));
     players.push({ id: LOGINS[i], name: NAMES[i], cpu: !(human && i === 0), team: teams[i] || null, index: i, frames });
   }
 

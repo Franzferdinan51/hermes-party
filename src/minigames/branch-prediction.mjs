@@ -350,6 +350,9 @@ export default {
           // 상하 간격이 한 화면보다 큰 경우에도 HUD 뒤로 주자 일부가 비치지 않는다.
           g.beginPath(); g.rect(-640,safeY,1920,720); g.clip();
         }
+        for (const r of runners) if (r.caught && t-r.caught<0.32) {
+          drawActor(g,fx,r.p,r.x,r.y+21,{h:44,hurt:true,alpha:1-(t-r.caught)/0.32});
+        }
         const slot=tagSlots(bodies);
         for (const {r,x,y,h} of bodies) {
           const dash=r.dash>0;
@@ -360,7 +363,7 @@ export default {
             ring(g,x,y-18,23,4,ink);
             ring(g,x,y-18,23,2.5,r.shield<0.5?'#FF7558':aqua,-TAU/4,TAU*(r.shield/HIDE-0.25));
           }
-          drawActor(g,fx,r.p,x,y,{h:h-4,t,flip:r.dx<0,alpha:r.hidden?0.56:1,moving:r.moving,air:dash});
+          drawActor(g,fx,r.p,x,y,{h:h-4,t,flip:r.dx<0,alpha:r.hidden?0.56:1,moving:r.moving,north:r.dy<0,action:dash});
         }
         if (!camera) reticle(g,lens,focused);
         for (const {r,x,y,h} of bodies) {
@@ -393,7 +396,7 @@ export default {
         if (flow.phase!=='slow') {
           fx.drawTimer(g,320,18,flow.clockLeft);
           pill(g,10,6,167,33,{border:gold,lineWidth:1.5});
-          drawActor(g,fx,solo,30,37,{h:30}); badge(g,solo,62,22);
+          drawActor(g,fx,solo,30,37,{h:30,action:lens.reload>RELOAD-0.18}); badge(g,solo,62,22);
           text(g,lens.reload>0?'RELOAD':runner?'HUNTER':hunter?'SNAP':'A   SNAP',124,17,{size:11,color:ivory});
           pill(g,85,25,76,7,{border:gold,fill:ink});
           pill(g,87,27,Math.max(3,72*(1-lens.reload/RELOAD)),3,{lineWidth:0,fill:aqua,border:aqua});

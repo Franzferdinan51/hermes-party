@@ -179,7 +179,7 @@ export default {
             if (d < 680 && d > -200) gate(g, s.track, d, obstacle.side);
           }
           const p = point(s.x, s.d - base);
-          figures.push({ ...s, x: p.x, size: 42 * p.scale, boost: s.streak >= 3 });
+          figures.push({ ...s, x: p.x, size: 42 * p.scale, north: true });
           if (s.out) fall(g, fx, s);
           if (s.streak >= 3 && !s.out) for (const side of [-1, 1]) {
             star(g, p.x + side * 14, p.y + 6 + Math.sin(fx.t * 18 + side) * 5, 5, '#FFF1A3');

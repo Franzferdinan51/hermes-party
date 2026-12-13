@@ -20,7 +20,8 @@ export function cast(g, fx, figures, t, view, viewer, obstacles = []) {
     const { x, y, size = 42, lift = 0 } = s;
     const feet = y - lift;
     fx.drawSprite(g, s.p, x, feet, { size, flip: s.face.x < 0,
-      frame: lift > 0 || s.dash ? 3 : s.move ? 1 + Math.floor(t * 11) % 2 : 0 });
+      hurt: s.stun > 0, action: s.dash || s.action, air: lift > 0,
+      north: s.north || s.face.y < 0, moving: s.move, step: t * 11 });
     const pos = camera ? camera.toScreen(x, feet) : { x, y: feet };
     const w = 0.59 * size * z + 4, h = 0.56 * size * z + 3;
     blocks.push({ x: pos.x, y: pos.y - h + 5, w, h });
@@ -184,6 +185,11 @@ export default {
         view = follow(viewer, flow.st.rawPlayT, 1.32);
         g.save(); view?.camera.apply(g);
         parchment(g, holes, radius, slam - t, fx.t);
+        // 탈락자는 판정과 이름표에서 즉시 빼되, 충격 직후 짧게 반응을 보여 준다.
+        for (const s of team) if (s.out && t - s.fell < 0.32) {
+          const u = (t - s.fell) / 0.32;
+          fx.drawSprite(g, s.p, X(s.x), Y(s.y), { hurt: true, size: 42 * (1 - u) });
+        }
         cast(g, fx, team.map(project), t, view, viewer);
       },
     });

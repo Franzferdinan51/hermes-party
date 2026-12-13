@@ -1,6 +1,7 @@
 // Preview harness for mini-a minigames (tools/preview/<id>.html). Browser only; not used by the game.
 // URL: ?seed=7&speed=1&human=1 (P1 human: WASD + F) &skip=8 (fast-forward N seconds) &n=4 &bg=0 (no HD-2D bg) &juice=0
 // C3: loads assets/bg/mg/<mod.id>.png into ctx.bg for whatever module it runs (also the new 4way previews).
+import { spritePaths } from '../../ui/draw.mjs';
 const LOGINS = ['teknium1', 'jquesnelle', 'kshitijk4poor', 'notwitcheer', 'OutThisLife', 'alt-glitch', 'dskwe', 'helix4u'];
 const NAMES = { teknium1: 'Teknium', jquesnelle: 'emozilla', notwitcheer: 'witcheer', kshitijk4poor: 'kshitij' };
 const KEYMAP = [
@@ -28,7 +29,7 @@ export async function runPreview(id) {
   const pick = LOGINS.slice(0, n).map((l, i) => LOGINS[(i + seed) % LOGINS.length]);
   const players = await Promise.all(pick.map(async (login, i) => ({
     id: login, name: NAMES[login] || login, cpu: !(human && i === 0), team: null, index: i,
-    frames: await Promise.all([0, 1, 2, 3].map((k) => loadImg(`../../assets/sprites/${login}/frame_00${k}.png`))),
+    frames: await Promise.all(spritePaths(login).map(path => loadImg(`../../${path}`))),
   })));
 
   const down = new Set(), hit = new Set();

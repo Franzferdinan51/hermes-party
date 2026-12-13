@@ -69,7 +69,10 @@ function chariot(g, cart, x, y, t, sprite) {
   pill(g,u-51,y-30,102,38,{border:INK,top:GOLD,bottom:'#8F402C',lineWidth:3});
   for (const [i,r] of riders.entries()) {
     const v = u + (i - (riders.length-1)/2)*45;
-    sprite(r.p,v+r.dir*5,y-13-r.pump*43,39,{air:r.pump>.05,flip:r.dir < 0,stars:skid>0});
+    // 짧은 펌프의 정점부터 내려온다. 구형 4장 시트는 원래의 점프를 유지한다.
+    const extended = r.p.frames?.length > 4;
+    sprite(r.p,v+r.dir*5,y-13-r.pump*43,39,{air:r.pump>.05,flip:r.dir < 0,stars:skid>0,
+      action:extended && r.pump>.05,falling:extended && r.pump>0 && r.pump<=.05});
     const h = y-19+r.pump*54;
     line(g,INK,6,v,y-4,v,h); line(g,GOLD,3,v,y-4,v,h);
     line(g,INK,7,v-9,h,v+9,h); line(g,tagColor(r.p),4,v-8,h,v+8,h);

@@ -213,7 +213,7 @@ function conveyor(ctx, fx, flow) {
       for (let i = 0; i < 3; i++) belt(g, laneX(i), phase, lane === i);
       pill(g, 130, 111, 380, 14, {top:'#FFEDAF', bottom:'#885126', border:'#62391E'});
       const x = laneX(carriage);
-      sprite(solo, x, 120, 40, {moving:carriage !== lane, flip:lane < carriage});
+      sprite(solo, x, 120, 40, {moving:carriage !== lane, flip:lane < carriage, action:items.some(q => q.progress < .2)});
       pill(g, x - 35, 113, 70, 16, {border:'#472638', top:'#FFCD59', bottom:'#CE6138'});
       polygon(g, [[x - 9,118], [x + 9,118], [x,132]], '#FFF4B1');
       for (const q of items) {

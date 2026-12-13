@@ -338,7 +338,8 @@ export default {
           }
           if (!boss && a.dash>0 && !guardView) dust(g,a);
           shadow(g,x,y+20,31);
-          drawActor(g,fx,a.p,x,y+20,{h:boss ? 50 : 42,moving:a.moving && a.stun<=0,flip:a.dx<0,t,air:a.dash>0});
+          drawActor(g,fx,a.p,x,y+20,{h:boss ? 50 : 42,t,flip:a.dx<0,moving:a.moving,north:a.dy<0,
+            action:a.dash>0,hurt:a.stun>0});
           // Fan contested tags to opposite sides; bodies stay on their exact collision positions.
           const near = actors.find(b => b!==a && Math.abs(b.x-x)<37 && Math.abs(b.y-y)<45);
           const side = near ? Math.sign(x-near.x) || Math.sign(a.p.index-near.p.index) : 0;

@@ -1,4 +1,4 @@
-import { outlineSprite, createJuice, JUICE } from '../lib-fx/juice.mjs';
+import { outlineSprite, createJuice, JUICE, poseFrame } from '../lib-fx/juice.mjs';
 import { drawBg as backdrop, panel, countdown, clock, strip, finishBanner, finishCue } from '../lib-fx/olympus.mjs';
 export { shadow } from '../lib-fx/olympus.mjs';
 export { panel };
@@ -137,8 +137,8 @@ function usable(img) {
 export function drawChar(g, p, x, y, st = {}) {
   const h = st.h || 48;
   const frames = (p && p.frames) || [];
-  const fi = st.air ? 3 : st.moving ? 1 + (Math.floor((st.t || 0) * 8) % 2) : 0;
-  const img = frames[fi] || frames[0];
+  const fi = poseFrame(st);
+  const img = usable(frames[fi]) ? frames[fi] : frames[0];
   g.save();
   if (st.alpha != null) g.globalAlpha = st.alpha;
   if (usable(img)) {
@@ -243,7 +243,7 @@ export function veil(g, x, y, w, h, color, alpha = 0.6, outline = true) {
 
 /** Character with feet at (x, y) through the kit (flash, squash, reactions, seat outline). st: {moving, air, t, flip, alpha, h, frame, stars} */
 export function drawActor(g, fx, p, x, y, st = {}) {
-  const fi = st.frame != null ? st.frame : st.air ? 3 : st.moving ? 1 + (Math.floor((st.t || 0) * 8) % 2) : 0;
+  const fi = poseFrame(st);
   const a = g.globalAlpha;
   if (st.alpha != null) g.globalAlpha = a * st.alpha;
   fx.drawSprite(g, p, x, y, { frame: fi, flip: !!st.flip, size: st.h || 48, stars: !!st.stars });

@@ -152,7 +152,8 @@ export function drawTeam(g, fx, team, t, props = [], overhead) {
     const { x, y, lift = 0, size = 42 } = s;
     // The juice sprite path calls outlineSprite with the real seat, not the compact player index.
     fx.drawSprite(g, s.p, x, y - lift, { size, flip: s.face.x < 0,
-      frame: lift || s.dash ? 3 : s.move ? 1 + (Math.floor(t * 10) % 2) : 0 });
+      hurt: s.stun > 0 || s.hurt, action: s.dash || s.charge, air: lift > 0,
+      moving: s.move, north: s.face.y < 0, step: t * 10 });
     if (s.stun) for (const sign of [-1, 1]) star(g, x + sign * 16, y - size + 4 + Math.sin(15 * t) * 3, 5, '#FFDF42', 5, 0.5);
   }
   if (overhead) overhead(blocks);
@@ -315,7 +316,7 @@ function stylus(g, fx, s, t, shatter, close = false) {
   oval(g, x, 187, 14, 13, '#281B45', '#FEE188', 2);
   star(g, x, 187, 11, c); star(g, x, 187, 6, '#FFFFFF');
   if (hot) label(g, 'FEVER', x, 188, 13, '#FFF98B', '#891C1A');
-  fx.drawSprite(g, s.p, x, feet, { size: 42, frame: jump > 0.2 ? 3 : 0 });
+  fx.drawSprite(g, s.p, x, feet, { size: 42, action: hot || press > 0, air: jump > 0.2 });
   seatTab(g, s.p, x, Math.round(feet) - 55);
   if (close) {
     if (s.score && !s.ring && !nextRing) {

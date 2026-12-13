@@ -88,7 +88,7 @@ export default {
       if (pull > 0) dust(g, x + side * 13, FEET, side, 1 - pull);
       g.save(); g.translate(x, FEET); g.rotate(side * lean);
       const flip = s.p.id === 'jquesnelle' ? side > 0 : side < 0; // This walk cycle faces right at rest.
-      fx.drawSprite(g, s.p, 0, 0, { size, frame: !s.pulls ? 0 : 1 + s.pulls % 2, flip });
+      fx.drawSprite(g, s.p, 0, 0, { size, hurt: slipping, action: pull > 0 || power > 0, flip });
       g.restore();
       if (flow.playing && (s.pulls || chest * side < 0)) {
         const drop = fx.t * 2.4 % 1;

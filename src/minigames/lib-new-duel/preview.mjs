@@ -1,5 +1,6 @@
 // Preview harness for the new-duel minigames (tools/preview/<id>.html). Browser only; not used by the game.
 // URL: ?seed=7&speed=1&n=2 (2-4 players) &human=1 (P1 human: WASD + F) &t=6 (fast-forward N s) &pause=1 &juice=0
+import { spritePaths } from '../../ui/draw.mjs';
 const LOGINS = ['teknium1', 'jquesnelle', 'notwitcheer', 'alt-glitch'];
 const NAMES = ['Teknium', 'emozilla', 'witcheer', 'alt-glitch'];
 const KEYMAP = [
@@ -24,7 +25,7 @@ export async function runPreview(id) {
   const mod = (await import(`../${id}.mjs`)).default;
   const players = await Promise.all(LOGINS.slice(0, n).map(async (login, i) => ({
     id: login, name: NAMES[i], cpu: !(human && i === 0), team: null, index: i,
-    frames: await Promise.all([0, 1, 2, 3].map((k) => loadImg(`../../assets/sprites/${login}/frame_00${k}.png`))),
+    frames: await Promise.all(spritePaths(login).map(path => loadImg(`../../${path}`))),
   })));
   const held = new Set(), fresh = new Set();
   addEventListener('keydown', (e) => {

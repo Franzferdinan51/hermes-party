@@ -50,7 +50,7 @@ function bellows(g,a,fx,c,t,hot,streak) {
     disc(g,j*12,291,5,ink); disc(g,j*12,291,3,streak>=j+2 ? gold : c.dark);
   }
   const feet=y-5;
-  drawActor(g,fx,a.p,0,feet,{h:49,frame:down>0.45?1:age<0.17?3:0,flip:a.right});
+  drawActor(g,fx,a.p,0,feet,{h:49,action:hot || down>0.45,air:age<0.17,flip:a.right});
   pill(g,-14,feet-70,28,16,{border:tagColor(a.p),lineWidth:1.5,gloss:false});
   text(g,`P${seatOf(a.p)+1}`,0,feet-62,{size:11,color:tagColor(a.p),shadow:false});
   if (hot) for (const side of [-1,1]) bolt(g,side*35,y-18+Math.sin(t*29+side)*4,0.6);

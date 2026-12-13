@@ -243,7 +243,7 @@ export default {
         }
         for (const b of balls) flame(g, b, t);
         if (!runner) {
-          drawActor(g,fx,solo,X,Y-10,{h:42,flip:angle<0});
+          drawActor(g,fx,solo,X,Y-10,{h:42,flip:angle<0,action:recoil>0 || !!ray});
           badge(g,solo,X,23);
           chariot(g,angle,t,recoil,!!ray);
         }
@@ -258,6 +258,7 @@ export default {
           g.save(); g.translate(x, r.y);
           if (r.roll > 0) g.rotate((1 - r.roll/ROLL)*Math.PI*2 * Math.sign(r.dx || 1));
           drawActor(g, fx, r.p, 0, 20, { h: 42, flip: r.dx < 0, moving: r.moving, t,
+            north: r.dy < 0, action: r.roll > 0, hurt: r.safe > 0.75,
             alpha: r.safe > 0 ? 0.73 + 0.22*Math.sin(t*35) : 1 });
           g.restore();
           const [u,v]=slot(x,r.y-26,26);
@@ -276,7 +277,7 @@ export default {
           text(g,charge<=0 ? ready : `⚡  ${Math.ceil(charge)}`,185,20,{color:light});
           if (runner) {
             pill(g,260,4,82,32,{border:gold});
-            drawActor(g,fx,solo,280,33,{h:25,flip:angle<0});
+            drawActor(g,fx,solo,280,33,{h:25,flip:angle<0,action:recoil>0 || !!ray});
             badge(g,solo,317,20);
           }
           runners.forEach((r,i) => {

@@ -155,7 +155,7 @@ function match(ctx, fx, flow) {
           oval(g,x,y,26,20,null,'#FFFA8E',3);
         }
         disc(g,x,y,20,c,rim); wings(g,x,y,14,11,rim);
-        sprite(a.p,x,y-2,36,{moving:!!(a.dx||a.dy),air:a.swing>0,flip:!!a.side});
+        sprite(a.p,x,y-2,36,{moving:!!(a.dx||a.dy),north:a.dy<0,action:a.swing>0,flip:!!a.side});
         if (a.rest <= 0) star(g,x,y+7,5,'#FFF491');
       }
       const x = X(puck.x), y = Y(puck.y), hot = puck.fire > 0;

@@ -166,18 +166,18 @@ function vaultGame(ctx, fx, flow) {
         if (r.out && r !== carrying) {
           const u = 154 + r.slot * 54;
           oval(g, u, 110, 22, 22, '#86EBF55F', '#B8FFFD', 2);
-          sprite(r.p,u,125,31,{alpha:.84});
+          sprite(r.p,u,125,31,{alpha:.84,hurt:true});
         } else if (!r.out) {
           const v = floorY(r.y);
           if (r.dash) line(g, tagColor(r.p), 6, r.x, v-10, r.x-r.face.x*35, v-10-r.face.y*23);
           oval(g,r.x,v,19,6,'#101339AF',r.cool > 0 ? '#877989' : SKY,2);
-          sprite(r.p,r.x,v-2,39,{moving:r.move,flip:r.face.x < 0,air:!!r.dash});
+          sprite(r.p,r.x,v-2,39,{moving:r.move,flip:r.face.x < 0,north:r.face.y < 0,action:r.dash});
         }
       }
-      if (carrying) sprite(captive.p, x, hub + 43, 34, {air:true});
+      if (carrying) sprite(captive.p, x, hub + 43, 34, {hurt:true});
       crane(g, x, hub, lift ? .13 : 1 - depth * .4, dropping > 0);
       reserve(x, hub + 10, 35, 30);
-      sprite(solo, pilot, 119, 36, {moving:dropping > 0, flip:x < 320});
+      sprite(solo, pilot, 119, 36, {action:dropping > 0 || lift > 0, flip:x < 320});
       pill(g, pilot - 26, 112, 52, 14, {border:INK, top:'#FBC966', bottom:'#903F18'});
       star(g, pilot, 119, 8, '#FFFBB4', 5, .5);
     },

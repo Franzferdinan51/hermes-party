@@ -26,7 +26,7 @@
 //   fx.finish(result)           starts the finish card: win/lose reactions, 40 seat confetti, +0.3 shake.
 // Drawing (never calls ctx.rng, never changes game state):
 //   fx.beginWorld(g) / fx.endWorld(g)   shake transform (integer px) around world drawing; draw the HUD after endWorld.
-//   fx.drawSprite(g, player, x, feetY, {frame, flip, size, stars})  4-frame sprite with squash, flash and reaction.
+//   fx.drawSprite(g, player, x, feetY, {frame, flip, size, stars})  12-frame sprite with squash, flash and reaction.
 //   fx.drawCrown(g, x, y)       7x5 gold crown (bottom-centre at x,y) for fx.leader.
 //   fx.drawTimer(g, x, y, timeLeft)     pulsing timer panel, red at <= 5 s.
 //   fx.drawOverlay(g)           particles + pops (shaken), slow-mo flash (not shaken). LAST 5! lives in the clock.
@@ -36,7 +36,21 @@
 // shifts the game's rng stream after create. Nothing reads any rng in draw.
 
 import { finishStage, finishBanner, shadow, strip } from './olympus.mjs';
-import { pill, text as label, wings, polygon, gradient, rankMedal, drawSparkles, sweep } from '../../ui/draw.mjs';
+import { POSE, pill, text as label, wings, polygon, gradient, rankMedal, drawSparkles, sweep } from '../../ui/draw.mjs';
+
+// 이동 방향과 보폭은 시뮬레이션 값만 사용한다. 정지해도 마지막 시선은 유지한다.
+export function poseFrame(s, t = s.t || 0) {
+  if (s.frame != null) return s.frame;
+  if (s.hurt || s.stunned || s.stars) return POSE.HURT;
+  if (s.falling) return POSE.FALL;
+  if (s.action) return POSE.ACTION;
+  if (s.air) return POSE.JUMP;
+  const back = s.north;
+  if (!s.moving) return back ? POSE.BACK_IDLE : POSE.IDLE;
+  const left = Math.floor(s.step ?? t * 8) % 2 === 0;
+  if (back) return left ? POSE.BACK_L : POSE.BACK_R;
+  return left ? POSE.WALK_L : POSE.WALK_R;
+}
 
 export const JUICE = Object.freeze({
   SPRITE: 50,
@@ -371,16 +385,17 @@ export function createJuice(ctx, opts = {}) {
     drawSprite(g, p, x, feetY, o = {}) {
       const R = JUICE.REACT;
       const S = o.size || JUICE.SPRITE;
-      let fi = o.frame ?? 0, flip = !!o.flip, sx = 1, sy = 1, dx = 0, dy = 0, rot = 0, dark = 0, sweat = false, stars = !!o.stars;
+      let fi = poseFrame(o), flip = !!o.flip, sx = 1, sy = 1, dx = 0, dy = 0, rot = 0, dark = 0, sweat = false, stars = !!o.stars;
       const r = reactions.get(p.id);
       const rt = r ? t - r.t0 : 0;
       if (r) {
         if (r.kind === 'win') {
-          fi = 3;
+          fi = POSE.CHEER;
           if (rt < R.winHops * R.winPeriod) dy = -Math.round(R.winHop * Math.abs(Math.sin(Math.PI * rt / R.winPeriod)));
         } else if (r.kind === 'lose') {
-          fi = 0; sy *= R.loseSy; dark = R.loseDark; sweat = true;
+          fi = POSE.SULK; sy *= R.loseSy; dark = R.loseDark; sweat = true;
         } else if (r.kind === 'stun') {
+          fi = POSE.HURT;
           if (Math.floor(rt / R.stunFlip) % 2 === 1) flip = !flip;
           stars = true;
         } else if (r.kind === 'ko') {
@@ -392,7 +407,7 @@ export function createJuice(ctx, opts = {}) {
           dy = Math.round(-R.koRise + K * (u - pk) ** 2);
           dx = Math.round(r.dir * 30 * u);
           rot = (Math.floor(rt / R.koStep) % 4) * (Math.PI / 2) * r.dir;
-          fi = 3;
+          fi = u < pk ? POSE.HURT : POSE.FALL;
         }
       }
       const q = squashes.get(p.id);
@@ -404,7 +419,7 @@ export function createJuice(ctx, opts = {}) {
         if (bt < JUICE.FLASH.blinkSec && Math.floor(bt * JUICE.FLASH.blinkHz * 2) % 2 === 1) return;
       }
       const frames = p.frames || [];
-      const img = frames[fi] || frames[0];
+      const img = frameReady(frames[fi]) ? frames[fi] : frames[POSE.IDLE];
       const X = Math.round(x + dx), Y = Math.round(feetY + dy);
       const w = Math.round(S * sx), h = Math.round(S * sy);
       const hw = Math.round(w / 2), hh = Math.round(h / 2);

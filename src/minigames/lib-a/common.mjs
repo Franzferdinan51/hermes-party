@@ -1,5 +1,5 @@
 // Shared helpers for the mini-a 4way minigames (token-rush, context-overflow, rate-limit-dash, merge-conflict).
-import { createJuice, JUICE, outlineSprite } from '../lib-fx/juice.mjs';
+import { createJuice, JUICE, outlineSprite, poseFrame } from '../lib-fx/juice.mjs';
 import { countdown, hudBar, shadow } from '../lib-fx/olympus.mjs';
 export { drawBg, panel } from '../lib-fx/olympus.mjs';
 // Pure: no timers, no globals, no Audio. All time comes from update(dt); all randomness from ctx.rng.
@@ -182,14 +182,12 @@ function frameReady(img) {
 }
 
 /**
- * Draw a player sprite, feet at (x, feetY). state: {moving, air, flip, stunned, alpha}.
- * idle frame when still, walkA/walkB at 8 fps while moving, jump frame in the air.
+ * 발 위치 (x, feetY)를 고정한다. 명시한 frame이 없으면 poseFrame으로 동작을 고른다.
  */
 export function drawPlayer(g, p, x, feetY, t, s = {}) {
   const frames = p.frames || [];
-  let fi = 0;
-  if (s.air) fi = 3; else if (s.moving) fi = 1 + (Math.floor(t * 8) % 2);
-  const img = frames[fi] || frames[0];
+  const fi = poseFrame(s, t);
+  const img = frameReady(frames[fi]) ? frames[fi] : frames[0];
   const X = Math.round(x), Y = Math.round(feetY);
   // shadow
   if (!s.noShadow) shadow(g, X, s.groundY ?? Y);

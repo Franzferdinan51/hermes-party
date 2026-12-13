@@ -171,7 +171,8 @@ export default {
           else if (s.safe > t) oval(g, s.x, s.y - 21, 26, 26, '#8DFFFF45', '#B5FFFF', 2);
           else if (s === carrier) oval(g, s.x, s.y, 27, 8, '#FF441880', '#FFCF44', 3);
         }
-        drawTeam(g, fx, team, t, [], blocks => {
+        const figures = team.map(s => s === carrier && t < lock ? { ...s, hurt: true } : s);
+        drawTeam(g, fx, figures, t, [], blocks => {
           if (carrier) {
             const remaining = expiry - t, hot = remaining < 1.8;
             const color = hot ? (Math.sin(35 * t) > 0 ? '#FFF4C5' : '#FF4023') : remaining < 3.6 ? '#FF892B' : '#FFEA46';

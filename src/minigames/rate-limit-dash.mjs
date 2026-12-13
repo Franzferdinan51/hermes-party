@@ -100,7 +100,7 @@ function runway(g, fx, team, viewer, tick, t) {
       if (i % 4 === 0) star(g, sx, sy, 4, '#FFFEE2');
     }
     sled(g, x, y, col, false, false, 0);
-    fx.drawSprite(g, s.p, x, y, { size: 55, frame: kick > 0.12 ? (s.last > 0 ? 1 : 2) : 0, flip: s.slide < 0 });
+    fx.drawSprite(g, s.p, x, y, { size: 55, action: kick > 0.12, flip: s.slide < 0 });
     seatTab(g, s.p, x, y - 70);
     if (charging) {
       pill(g, base - 59, 255, 118, 23, { border: col, lineWidth: 2 });
@@ -175,7 +175,7 @@ function sky(g, ctx, fx, team, viewer, rings, tick, t) {
     sled(g, 0, 0, seatColor(s.p), !s.landed, s.boost > t, pitch); g.restore();
   }
   for (const { s, x, y, h } of bodies.sort((a, b) => a.h - b.h)) {
-    fx.drawSprite(g, s.p, x, y, { size: h, frame: s.landed ? 0 : 3 });
+    fx.drawSprite(g, s.p, x, y, { size: h, falling: !s.landed });
   }
   for (const { s, x, y, h } of bodies) {
     if (x < 0 || x > 640) continue;

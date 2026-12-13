@@ -3,7 +3,7 @@ import { outlineSprite, seatColor } from './lib-fx/juice.mjs';
 import { actionCamera, eliminate, fall, survival, watching } from './context-overflow.mjs';
 import { actor, arena, clamp, contacts, dist, label, line, oval, star, stick, TAU, unit } from './token-rush.mjs';
 import { cast } from './scroll-squirm.mjs';
-import { gradient, halo, polygon, spritePaths } from '../ui/draw.mjs';
+import { gradient, halo, polygon, spritePaths, mcPaths, MC_POSE, POSE } from '../ui/draw.mjs';
 import { pick, shuffle } from '../ui/util.mjs';
 import { HOST } from '../ui/roster.mjs';
 
@@ -83,7 +83,10 @@ export default {
   create(ctx) {
     const fx = makeJuice(ctx), rng = ctx.rng;
     const host = typeof Image === 'undefined' ? null : new Image();
-    if (host) host.src = spritePaths(HOST)[3];
+    if (host) {
+      host.onerror = () => { host.onerror = null; host.src = spritePaths(HOST)[POSE.JUMP]; };
+      host.src = mcPaths()[MC_POSE.ANNOUNCE];
+    }
     const starts = shuffle(ctx.players.map((_, i) => 320 + 81 * (i - (ctx.players.length - 1) / 2)), rng);
     const team = ctx.players.map((p, i) => ({ ...actor(p, starts[i], 219),
       air: 0, lift: 0, wave: -1, size: 40 }));

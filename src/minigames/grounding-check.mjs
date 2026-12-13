@@ -115,7 +115,8 @@ function chariot(g, fx, s, t) {
     if (s.dash > t) star(g, x + dx * 31, y + dy * 31, 11, '#FFFFAD', 7, 0.48);
   };
   if (dy < -0.25) turret();
-  fx.drawSprite(g, s.p, x, y, { size: r, flip: dx < 0, frame: s.stun > t ? 3 : s.move ? 1 + (Math.floor(t * 9) % 2) : 0 });
+  fx.drawSprite(g, s.p, x, y, { size: r, flip: dx < 0, hurt: s.stun > t, action: s.dash > t,
+    moving: s.move, north: dy < 0, step: t * 9 });
   oval(g, x, y + 3, 18, 9, gradient(g, x, y - 6, x, y + 12, '#FFFFC5', c, '#302244'), '#231533', 2);
   for (const side of [-1, 1]) {
     oval(g, x + side * 12, y + 8, 6, 6, '#31223F', '#FFE675', 2);

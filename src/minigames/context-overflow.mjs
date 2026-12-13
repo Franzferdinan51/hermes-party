@@ -73,7 +73,8 @@ export function fall(g, fx, s, y = s.y) {
   if (u >= 1) return;
   g.save(); g.translate(s.x + s.vx * 0.09 * u, y - 85 * u + 272 * u * u);
   g.rotate((s.x > 320 ? 1 : -1) * u * TAU); g.globalAlpha *= 1 - u * u;
-  fx.drawSprite(g, s.p, 0, 0, { frame: 3, size: Math.max(3, 43 * (1 - u)) });
+  // 위로 튕길 때는 피격, 정점을 지난 뒤에는 낙하.
+  fx.drawSprite(g, s.p, 0, 0, { hurt: u < 85 / (2 * 272), falling: true, size: Math.max(3, 43 * (1 - u)) });
   g.restore();
 }
 export function survival(team, metric) {

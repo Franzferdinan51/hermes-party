@@ -187,7 +187,7 @@ export default {
           line(g, '#FFE892', 2.5, s.x, s.y, x, 235);
         }
         if (state === 'safe') label(g, 'SAFE!', 320, 165, 22, '#99FFDB');
-        const figures = team.map(s => s !== active ? s : { ...s, size: 46, move: state === 'choose',
+        const figures = team.map(s => s !== active ? s : { ...s, size: 46, move: state === 'choose', action: state === 'spark' || state === 'safe',
           lift: state === 'choose' ? 0 : 12 * Math.sin(Math.PI * Math.min(ticks / 18, 1)),
           x: s.x + (leverX(cursor) - s.x) * 0.046 });
         cast(g, fx, figures, t, view, viewer);
