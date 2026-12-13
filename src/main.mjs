@@ -108,9 +108,8 @@ class App {
 
   fit() {
     const scale = Math.min(innerWidth / W, innerHeight / H)
-    const k = scale < 1 ? scale : Math.floor(scale)
-    this.canvas.style.width = `${W * k}px`
-    this.canvas.style.height = `${H * k}px`
+    this.canvas.style.width = `${W * scale}px`
+    this.canvas.style.height = `${H * scale}px`
   }
 
   /** Start a wipe (whoosh at every start). onCovered runs once while the screen is fully covered. */

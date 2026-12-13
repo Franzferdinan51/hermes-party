@@ -3,7 +3,7 @@
 // Stage 'pick': humans move their own colour cursor with their own keys, A locks (jump frame + menu_ok),
 // Back key or holding Down while locked cancels (menu_back). CPU seats roll a short "thinking" animation.
 import {C, SEAT, text, card, pill, button, keyCap, drawRays, drawSparkles, gradient, halo, polygon, wings, roundRectPath} from '../ui/draw.mjs'
-import {KEY_HELP, KEYCAPS} from '../ui/input.mjs'
+import {KEY_HELP, KEYCAPS, PC_KEY_HELP, PC_KEYCAPS} from '../ui/input.mjs'
 import {Banner} from '../ui/widgets.mjs'
 import {clamp, easeOut, pick, shuffle} from '../ui/util.mjs'
 
@@ -64,6 +64,7 @@ export class SelectScene {
   }
 
   enter() {
+    this.syncInput()
     if (this.net) this.app.hp.stage = 'pick'
     this.app.audio.bgm('select'); this.app.audio.prefetch('board')
     // Hover is a visual preview. Only takeTaps() and physical keys can change a seat's pick.
@@ -80,12 +81,22 @@ export class SelectScene {
   }
 
   leave() {
+    // App.go는 다음 장면의 enter()를 먼저 호출하므로 여기서 좌석을 초기화하지 않는다.
     for (const off of this.off ?? []) off()
     this.app.canvas?.removeEventListener?.('pointermove', this.preview)
     this.app.canvas?.removeEventListener?.('pointerleave', this.clearPreview)
   }
 
   get on() { return this.seats.filter(s => s.mode !== 'off') }
+  get humanSeats() { return this.seats.flatMap((s, i) => s.mode === 'human' ? [i] : []) }
+
+  syncInput() {
+    const humans = this.net ? [] : this.humanSeats
+    // P1 단독은 solo 별칭, P2~P4 단독과 LAN은 해당 좌석에 개인 PC 키를 연결한다.
+    this.app.input.setHumanSeats(humans)
+    this.app.input.setLocalSeat(this.net?.seat ?? (humans.length === 1 && humans[0] !== 0 ? humans[0] : null))
+  }
+
   // D1: 1-4 seats; a lone HUMAN (all others OFF) is a valid game.
   get canStart() { return this.on.length >= 1 && this.on.some(s => s.mode === 'human') }
   get canWatch() { return this.on.length >= 1 }
@@ -95,6 +106,7 @@ export class SelectScene {
     let next = MODES[(MODES.indexOf(s.mode) + 1) % 3]
     if (next === 'off' && this.on.length <= 1) next = 'human'
     s.mode = next
+    this.syncInput()
     this.app.audio.sfx('menu_ok')
   }
 
@@ -103,6 +115,7 @@ export class SelectScene {
     this.hover = null
     this.zoom.clear()
     this.stage = 'pick'
+    if (!this.net && !this.auto) this.syncInput()
     const rng = this.app.rng
     let stagger = 0.4
     this.seats.forEach((s, i) => {
@@ -206,7 +219,13 @@ export class SelectScene {
   }
 
   updateSeats(dt, inp) {
-    if (this.enterT < 0.3) return
+    if (this.done || this.enterT < 0.3) return
+    if (inp.anyPressed('back')) {
+      this.done = true
+      this.app.audio.sfx('menu_back')
+      this.app.startTitle()
+      return
+    }
     // Taps act by position; takeTaps() also consumes the P1 `a` a tap synthesises (one click = one step).
     for (const tap of inp.takeTaps()) {
       const hit = this.hitSeats(tap)
@@ -215,7 +234,6 @@ export class SelectScene {
     if (inp.anyPressed('left') || inp.anyPressed('up')) { this.cursor = (this.cursor + 5) % 6; this.app.audio.sfx('menu_move') }
     if (inp.anyPressed('right') || inp.anyPressed('down')) { this.cursor = (this.cursor + 1) % 6; this.app.audio.sfx('menu_move') }
     if (inp.anyPressed('a')) this.activateSeatsItem()
-    if (inp.anyPressed('back')) { this.app.audio.sfx('menu_back') }
   }
 
   activateSeatsItem() {
@@ -260,10 +278,9 @@ export class SelectScene {
     }
     for (const {s, i} of humans) {
       if (s.pending) continue
-      const pressed = k => this.net ? inp.anyPressed(k) : inp.pressed(i, k)
+      const pressed = k => inp.pressed(i, k)
       if (s.locked) {
-        const held = this.net ? this.seats.some((_, n) => inp.down(n, 'down')) : inp.down(i, 'down')
-        s.downHeld = held ? s.downHeld + dt : 0
+        s.downHeld = inp.down(i, 'down') ? s.downHeld + dt : 0
         if (pressed('back') || s.downHeld > 0.5) this.lock(s, null)
         continue
       }
@@ -271,11 +288,13 @@ export class SelectScene {
       if (pressed('right')) this.moveCursor(s, 1, 0)
       if (pressed('up')) this.moveCursor(s, 0, -1)
       if (pressed('down')) this.moveCursor(s, 0, 1)
-      if (this.net ? inp.anyTake('a') || inp.code('Space') : inp.take(i, 'a')) this.tryLock(s)
+      if (inp.take(i, 'a')) this.tryLock(s)
       if (pressed('back')) {
         this.app.audio.sfx('menu_back')
         if (this.net) { this.app.leaveRoom(); return }
-        if (i === humans[0].i && !this.seats.some(o => o.locked)) { this.stage = 'seats'; this.enterT = 0 }
+        if (i === humans[0].i && !humans.some(h => h.s.locked)) {
+          this.stage = 'seats'; this.enterT = 0; return
+        }
       }
     }
     // CPU 커서와 확정 입력은 방장 한 명만 보낸다.
@@ -342,6 +361,7 @@ export class SelectScene {
 
   drawSeats(g) {
     const picking = this.stage === 'pick'
+    const shared = !picking && this.humanSeats.length > 1
     this.seats.forEach((s, i) => {
       const x = 8 + i * 158, y = 6
       const off = s.mode === 'off'
@@ -362,7 +382,8 @@ export class SelectScene {
       const w = dev ? 80 : 70
       pill(g, x + 49, y + 7, w, 16, {color: tint, fill: tint, gloss: false})
       text(g, badge, x + 49 + w / 2, y + 19, {size: 10, color: off ? C.white : C.deep, shadow: null, align: 'center', maxWidth: w - 4})
-      const line = off ? (picking ? 'Not playing' : 'Tap to join') : !picking ? (s.mode === 'human' ? KEY_HELP[i] : 'Computer') : dev?.name ?? 'Random'
+      const keys = shared ? KEY_HELP[i] : PC_KEY_HELP
+      const line = off ? (picking ? 'Not playing' : 'Tap to join') : !picking ? (s.mode === 'human' ? keys : 'Computer') : dev?.name ?? 'Random'
       text(g, s.nickname || line, x + 49, y + 41, {size: 11, color: off ? C.lilac : C.white, maxWidth: 94})
       if (sel && !picking) polygon(g, [[x + 66, 59], [x + 84, 59], [x + 75, 69]], C.marble)
     })
@@ -457,7 +478,7 @@ export class SelectScene {
   drawBottom(g) {
     if (this.stage === 'seats') {
       const cursor = this.hover ?? this.cursor
-      const help = this.canStart ? 'Tap a seat or press F to switch between Human, CPU and Off.' : 'Add a human to start, or watch the CPUs play.'
+      const help = this.canStart ? 'Tap a seat or press C to switch between Human, CPU and Off.' : 'Add a human to start, or watch the CPUs play.'
       text(g, help, 320, 300, {size: 12, align: 'center', color: C.white, outline: C.deep})
       button(g, 190, 318, 120, 26, 'START', {active: cursor <= 4 && this.canStart, disabled: !this.canStart, t: this.t})
       button(g, 330, 318, 120, 26, 'WATCH CPUS', {active: cursor === 5, disabled: !this.canWatch, t: this.t, pulse: true})
@@ -467,16 +488,17 @@ export class SelectScene {
       }
       return
     }
-    const humans = this.net ? [this.net.seat ?? this.focus] : this.seats.flatMap((s, i) => s.mode === 'human' ? [i] : [])
+    const humans = this.net ? [this.net.seat ?? this.focus] : this.humanSeats
     if (humans.length) {
       humans.forEach((i, j) => {
         const x = 320 + (j - (humans.length - 1) / 2) * 149
-        const {move, a, b} = KEYCAPS[i]
+        const {move, a, b} = humans.length === 1 ? PC_KEYCAPS : KEYCAPS[i]
         text(g, `P${i + 1}`, x - 52, 320, {size: 11, color: SEAT[i], align: 'right', outline: C.deep})
         ;[...move, a, b].forEach((key, k) => keyCap(g, key, x - 47 + k * 18 + (k >= 4 ? 5 : 0), 307,
           k === 4 ? SEAT[i] : C.lilac, {w: 16, h: 18}))
       })
-      text(g, 'Move  ·  Pick  ·  Cancel    /    Click to preview, click again to pick.', 320, 345,
+      const keys = humans.length === 1 ? `${PC_KEY_HELP}    ·    ` : ''
+      text(g, `${keys}Move  ·  Pick  ·  Cancel    /    Click to preview, click again to pick.`, 320, 345,
         {size: 11, color: C.marble, align: 'center', outline: C.deep})
     } else text(g, 'Choosing the lineup…', 320, 330, {size: 14, align: 'center', color: C.white})
   }

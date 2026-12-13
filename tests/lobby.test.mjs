@@ -89,17 +89,19 @@ test('온라인 선택: 본인 좌석만 이동하며 중복 잠금·해제와 C
   const h = host.scene, g = guest.scene
   assert.equal(g.stage, 'pick'); assert.equal(h.stage, 'pick')
   assert.ok(labels(h).has('Guest'))
-  const cursor = both('pick_cursor'); guest.step(g, 'left'); await cursor
+  const hostKey = keyboard(host, h), guestKey = keyboard(guest, g)
+  assert.equal(guest.input.actionFor('KeyC'), '1:a')
+  const cursor = both('pick_cursor'); guestKey('ArrowLeft'); await cursor
   assert.deepEqual(h.seats.map(s => s.cell), [0, 5, 28, 34])
   const moved = both('pick_cursor'); guest.step(g, {x: 159, y: 95}); await moved
   const twice = new Promise(resolve => {
     const locks = []
     const off = guest.net.on('pick_lock', msg => { locks.push(msg); if (locks.length === 2) { off(); resolve() } })
   })
-  host.step(h, 'a'); guest.step(g, 'a'); await twice
+  hostKey('KeyC'); guestKey('KeyC'); await twice
   for (const scene of [h, g]) assert.equal(scene.on.filter(s => s.locked).length, 1)
-  const winner = h.seats[0].locked ? host : guest
-  const cancel = both('pick_lock'); winner.step(winner.scene, 'back'); await cancel
+  const winnerKey = h.seats[0].locked ? hostKey : guestKey
+  const cancel = both('pick_lock'); winnerKey('KeyX'); await cancel
   assert.ok(g.on.every(s => !s.locked))
   const sent = both('pick_cursor'); guest.step(g, 'right'); await sent
   for (const app of [host, guest]) {
@@ -256,15 +258,56 @@ function labels(scene) {
   return strings
 }
 
-test('타이틀: 소리 활성화 후 세 모드를 표시하고 키를 다시 누르면 로컬 좌석으로 진입한다', () => {
-  const app = shell(), scene = new TitleScene(app)
-  app.step(scene, {x: 320, y: 300}); app.step(scene, null, 1)
+test('개인 PC: 솔로와 LAN은 같은 키를 쓰고 다인 전환 시 방향키는 P2로 돌아간다', () => {
+  const input = new Input()
+  const keys = {up: ['ArrowUp', 'KeyW'], left: ['ArrowLeft', 'KeyA'], down: ['ArrowDown', 'KeyS'],
+    right: ['ArrowRight', 'KeyD'], a: ['KeyC', 'KeyZ', 'KeyF', 'Space', 'Enter'], back: ['KeyX', 'KeyQ', 'Escape', 'Backspace']}
+  input.setHumanSeats([0])
+  for (const seat of [null, 0, 1, 2, 3]) {
+    input.setLocalSeat(seat)
+    for (const [action, codes] of Object.entries(keys)) {
+      for (const code of codes) assert.equal(input.actionFor(code), `${seat ?? 0}:${action}`, code)
+    }
+  }
+  input.setLocalSeat(null)
+  input.setHumanSeats([0, 1])
+  assert.equal(input.actionFor('ArrowDown'), '1:down')
+  assert.equal(input.actionFor('Enter'), '1:a')
+  assert.equal(input.actionFor('Backspace'), '1:back')
+  assert.equal(input.actionFor('Space'), null)
+  assert.equal(input.actionFor('KeyC'), '0:a')
+  assert.equal(input.actionFor('KeyZ'), '0:a')
+  assert.equal(input.actionFor('KeyX'), '0:back')
+})
+
+function keyboard(app, scene) {
+  const target = new EventTarget()
+  app.input.attach(target)
+  return code => {
+    target.dispatchEvent(Object.assign(new Event('keydown'), {code}))
+    app.step(scene)
+    target.dispatchEvent(Object.assign(new Event('keyup'), {code}))
+  }
+}
+
+test('타이틀: 첫 C로 소리 활성화, 방향키로 이동, X로 취소한 뒤 C로 로컬 진입', () => {
+  const app = shell(), scene = new TitleScene(app), press = keyboard(app, scene)
+  app.input.setLocalSeat(2)
+  scene.enter()
+  press('KeyC')
   const menu = labels(scene)
   for (const label of ['LOCAL PLAY', 'CREATE ROOM', 'JOIN ROOM']) assert.ok(menu.has(label), label)
   assert.equal(app.next, undefined)
-  app.input.anyKey = true; app.step(scene)
-  assert.equal(app.next.stage, 'seats')
-  assert.equal(app.request, undefined)
+  press('ArrowLeft'); assert.equal(scene.cursor, 0)
+  press('KeyX'); assert.equal(app.request, undefined)
+  assert.equal(scene.cursor, 1)
+  press('ArrowRight'); assert.equal(scene.cursor, 2)
+  press('ArrowUp'); assert.equal(scene.cursor, 1)
+  press('ShiftLeft'); assert.equal(app.next, undefined)
+  press('KeyC'); assert.equal(app.next.stage, 'seats')
+  assert.ok(menu.has('Arrows · C / X'))
+  assert.equal(app.input.actionFor('ArrowUp'), '0:up')
+  scene.leave()
 })
 
 test('타이틀: 방 생성은 로컬 좌석이 아니라 방장 입장을 요청한다', () => {
@@ -273,6 +316,58 @@ test('타이틀: 방 생성은 로컬 좌석이 아니라 방장 입장을 요�
   app.step(scene, {x: 140, y: 300})
   assert.equal(app.request?.nickname, 'Host')
   assert.equal(app.next, undefined)
+})
+
+test('로비: 게스트 방향키로 준비 버튼에 돌아와 C로 준비하고 X로 나간다', {timeout: 4000}, async t => {
+  const [host, guest] = await pair(t)
+  const {LobbyScene} = await import('../src/scenes/lobby.mjs')
+  const lobby = new LobbyScene(guest), press = keyboard(guest, lobby)
+  guest.input.setHumanSeats([0])
+  guest.leaveRoom = () => guest.net.close()
+  lobby.enter(); t.after(() => lobby.leave())
+  assert.equal(guest.input.actionFor('KeyC'), '1:a')
+  assert.ok(labels(lobby).has('Arrows · C / X'))
+  press('ArrowLeft'); assert.equal(lobby.focus, 'edit')
+  press('ArrowRight'); assert.equal(lobby.focus, 'action')
+  const ready = next(host.net, 'room_state'); press('KeyC'); await ready
+  assert.equal(host.net.room.seats[1].ready, true)
+  const left = next(host.net, 'room_state'); press('KeyX'); await left
+  assert.equal(host.net.room.seats[1].connected, false)
+})
+
+test('캐릭터 선택: 방향키와 C로 고르고 X로 잠금 해제 → 좌석 → 타이틀로 돌아간다', () => {
+  const app = shell(), scene = new SelectScene(app), press = keyboard(app, scene)
+  app.startTitle = () => { app.next = new TitleScene(app) }
+  scene.enter(); app.step(scene, null, 0.4)
+  press('ArrowLeft'); press('ArrowLeft'); press('KeyC')
+  assert.equal(scene.stage, 'pick')
+  press('ArrowRight'); press('ArrowDown')
+  assert.equal(scene.seats[0].cell, 8)
+  const hints = labels(scene)
+  for (const cap of ['↑', '←', '↓', '→', 'C', 'X']) assert.ok(hints.has(cap), cap)
+  press('KeyC'); assert.equal(scene.seats[0].locked, roster[8].login)
+  press('KeyX'); assert.equal(scene.seats[0].locked, null)
+  app.step(scene, null, 3) // CPU가 먼저 확정해도 좌석 설정으로 나갈 수 있어야 한다.
+  press('KeyX'); assert.equal(scene.stage, 'seats')
+  assert.ok(labels(scene).has('Arrows · C / X'))
+  app.step(scene, null, 0.4); press('KeyX'); assert.equal(app.next?.name, 'title')
+  scene.leave()
+})
+
+test('캐릭터 선택: P2 단독에서 P1·P2 공유로 바꾸면 방향키와 C가 서로 다른 좌석에 적용된다', () => {
+  const app = shell(), scene = new SelectScene(app), press = keyboard(app, scene)
+  scene.enter(); app.step(scene, null, 0.4)
+  press('KeyC'); press('ArrowRight'); press('KeyC'); press('KeyC')
+  assert.equal(app.input.actionFor('KeyC'), '1:a')
+  press('ArrowLeft'); press('KeyC'); press('KeyC')
+  press('ArrowLeft'); press('ArrowLeft'); press('KeyC')
+  assert.equal(scene.stage, 'pick')
+  press('ArrowLeft'); press('KeyC')
+  assert.equal(scene.seats[0].locked, roster[0].login)
+  assert.equal(scene.seats[1].cell, 5); assert.equal(scene.seats[1].locked, null)
+  press('Enter'); press('KeyX')
+  assert.equal(scene.seats[0].locked, null); assert.equal(scene.seats[1].locked, roster[5].login)
+  scene.leave()
 })
 
 test('자동 진행: 서버 없이 서로 다른 CPU 캐릭터 네 명을 확정한다', () => {
@@ -313,16 +408,26 @@ if (process.env.LOBBY_SHOTS) test('실서버 두 탭: 입장·준비·로딩·�
     if (!i) await shot(p, 'boot')
     await tap(p, 320, 300); await p.waitForFunction(() => __APP.scene.logoT >= 1)
   }))
+  await g.setViewportSize({width: 1200, height: 648})
+  await g.waitForFunction(() => document.querySelector('canvas').getBoundingClientRect().height === 648)
+  assert.deepEqual(await g.locator('canvas').boundingBox(), {x: 24, y: 0, width: 1152, height: 648})
+  await g.setViewportSize({width: 1280, height: 720})
   await shot(h, 'title'); await tap(h, 142, 306); await at(h, 'lobby')
   const {code, lan} = await h.evaluate(() => ({code: __APP.net.room.code, lan: __APP.scene.url}))
   assert.equal(code.length, 5); assert.equal(lan, server.lanUrls[0] ?? url)
   await tap(h, 552, 52); await h.waitForFunction(() => __APP.scene.message?.includes('copied'))
   assert.equal(await h.evaluate(() => navigator.clipboard.readText()), lan)
-  await tap(g, 499, 304); await g.getByLabel('Room Code').fill(code.toLowerCase())
+  await g.keyboard.press('ArrowRight'); await g.waitForFunction(() => __APP.scene.cursor === 2)
+  await g.keyboard.press('c')
+  const roomCode = g.getByLabel('Room Code')
+  await roomCode.pressSequentially('cx'); await roomCode.press('ArrowLeft'); await roomCode.press('Backspace')
+  assert.equal(await roomCode.inputValue(), 'x')
+  await roomCode.fill(code.toLowerCase())
   await g.getByLabel('Nickname').fill('Min'); await shot(g, 'join')
   await g.getByRole('button', {name: 'Join', exact: true}).click(); await at(g, 'lobby')
   await tap(h, 502, 309); await h.waitForFunction(() => __APP.scene.message?.includes('Waiting'))
   await tap(g, 237, 165); const nick = g.getByLabel('Nickname')
+  await nick.fill(''); await nick.pressSequentially('c x'); assert.equal(await nick.inputValue(), 'c x')
   await nick.fill('하늘 파티'); await h.waitForFunction(() => __APP.net.room.seats[1].nickname === '하늘 파티')
   await nick.press('Enter'); await tap(h, 228, 307)
   await h.getByLabel('Nickname').fill('Olympus'); await h.getByLabel('Nickname').press('Enter')
@@ -341,8 +446,9 @@ if (process.env.LOBBY_SHOTS) test('실서버 두 탭: 입장·준비·로딩·�
   const load = await h.evaluate(() => window.pickAt - window.loadingAt)
   console.log('로딩 시간(ms):', load); assert.ok(load >= 1500)
   await g.keyboard.press('ArrowLeft'); await h.waitForFunction(() => __APP.scene.seats[1].cell === 5); await shot(g, 'pick')
-  await Promise.all(tabs.map(p => p.keyboard.press('f'))); await Promise.all(tabs.map(p => at(p, 'board')))
+  await Promise.all([h.keyboard.press('f'), g.keyboard.press('c')]); await Promise.all(tabs.map(p => at(p, 'board')))
   const [hs, gs] = await Promise.all(tabs.map(state))
+  assert.deepEqual(await Promise.all(tabs.map(p => p.evaluate(() => __APP.input.localSeat))), [0, 1])
   assert.deepEqual(hs, gs); assert.equal(hs.players.length, 4); assert.ok(hs.players[2].cpu)
   await g.close(); await h.waitForFunction(() => __APP.board.players[1].cpu && __APP.board.v(__APP.board.players[1].id).cpu && __HP.players[1].cpu)
   console.log('양쪽 보드 명단 및 이탈 인계 확인:', hs, '콘솔·응답 오류:', errors)

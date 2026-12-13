@@ -1,4 +1,5 @@
 import {C, FONT, SEAT, button, card, drawRays, drawSparkles, gradient, halo, pill, polygon, text, wings} from '../ui/draw.mjs'
+import {PC_KEY_HELP} from '../ui/input.mjs'
 import {rngFrom} from '../ui/util.mjs'
 
 const HOLD = 1.5
@@ -20,6 +21,8 @@ export class LobbyScene {
   }
 
   enter() {
+    this.app.input.setHumanSeats([])
+    this.app.input.setLocalSeat(this.net.seat)
     this.app.hp.stage = 'lobby'
     this.app.audio.bgm('select')
     this.off = [
@@ -187,7 +190,7 @@ export class LobbyScene {
       this.focus = keys[(keys.indexOf(this.focus) + dir + keys.length) % keys.length]
       this.app.audio.sfx('menu_move')
     }
-    if (input.anyPressed('a') || input.code('Space')) this.activate(this.focus)
+    if (input.anyPressed('a')) this.activate(this.focus)
   }
 
   draw(g) {
@@ -214,6 +217,7 @@ export class LobbyScene {
     button(g, ...edit, 'Edit Name', {t, active: this.focus === 'edit'})
     button(g, ...action, net.isHost ? 'START GAME' : ready ? 'UNREADY' : 'READY',
       {t, size: 16, color: C.green, active: this.focus === 'action', disabled: net.isHost && !this.canStart})
+    text(g, this.field ? 'Enter / Esc · Done' : PC_KEY_HELP, 320, 349, {size: 11, color: C.marble, align: 'center', outline: C.deep})
   }
 
   drawSeat(g, s) {

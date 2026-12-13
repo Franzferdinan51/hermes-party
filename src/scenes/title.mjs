@@ -1,5 +1,6 @@
 // 첫 입력은 소리만 켠다. 기존 가운데 시작 버튼과 키보드 기본값은 로컬 플레이.
 import {C, FONT, SEAT, text, button, drawRays, drawSparkles, gradient, halo, polygon, sweep, wings} from '../ui/draw.mjs'
+import {PC_KEY_HELP} from '../ui/input.mjs'
 import {easeOutBounce, clamp} from '../ui/util.mjs'
 
 const MODES = ['CREATE ROOM', 'LOCAL PLAY', 'JOIN ROOM']
@@ -31,6 +32,8 @@ export class TitleScene {
   }
 
   enter() {
+    this.app.input.setLocalSeat(null)
+    this.app.input.setHumanSeats([0])
     this.app.audio.bgm('title')
     this.move = e => {
       if (!this.started || this.dialog || e.pointerType === 'touch') return
@@ -104,7 +107,13 @@ export class TitleScene {
       }
       this.connect({url, code: code.value.toUpperCase(), nickname: nickname.value.trim()})
     }
-    d.onkeydown = d.onpointerdown = e => e.stopPropagation()
+    d.onpointerdown = e => e.stopPropagation()
+    d.onkeydown = e => {
+      e.stopPropagation()
+      if (e.target.tagName === 'INPUT' || this.leaving || e.isComposing || e.keyCode === 229 || e.repeat) return
+      if (e.code === 'KeyX') this.closeDialog()
+      else if (e.code === 'KeyC' && e.target.tagName === 'BUTTON') e.target.click()
+    }
     d.oncancel = e => { e.preventDefault(); if (!this.leaving) this.closeDialog() }
     d.querySelector('button').onclick = () => { if (!this.leaving) this.closeDialog() }
     document.body.append(d)
@@ -132,12 +141,17 @@ export class TitleScene {
       if (hit < 0) return
       this.cursor = hit
     } else {
+      if (inp.anyPressed('back')) {
+        this.cursor = 1
+        this.error = ''
+        this.app.audio.sfx('menu_back'); return
+      }
       const dir = inp.anyPressed('left') || inp.anyPressed('up') ? -1 : inp.anyPressed('right') || inp.anyPressed('down') ? 1 : 0
       if (dir) {
         this.cursor = (this.cursor + dir + MODES.length) % MODES.length
         this.app.audio.sfx('menu_move'); return
       }
-      if (!inp.anyKey && !inp.anyPressed('a')) return
+      if (!inp.anyPressed('a')) return
     }
     this.app.audio.sfx('menu_ok')
     if (this.cursor === 0) return void this.connect({nickname: 'Host'})
@@ -169,8 +183,13 @@ export class TitleScene {
       halo(g, left(this.cursor) + 80, 306, 123, C.peri, 0.6, 41)
       MODES.forEach((label, i) => button(g, left(i), 288, 160, 38, label,
         {t, active: i === this.cursor, pressed: i === this.cursor && this.leaving, size: 15}))
-      text(g, this.error || (this.leaving ? 'Connecting…' : 'PRESS START'), 320, 346,
-        {size: 11, color: C.marble, align: 'center', outline: C.deep, maxWidth: 595})
+      const status = this.error || (this.leaving ? 'Connecting…' : '')
+      const style = {size: 11, color: C.marble, outline: C.deep}
+      if (status) text(g, status, 320, 346, {...style, align: 'center', maxWidth: 595})
+      else {
+        text(g, 'PRESS START', 310, 346, {...style, align: 'right'})
+        text(g, PC_KEY_HELP, 330, 346, style)
+      }
     } else {
       halo(g, 320, 306, 137, C.peri, 0.6 + 0.15 * Math.sin(4 * t), 44)
       wings(g, 320, 307, 104, 31)

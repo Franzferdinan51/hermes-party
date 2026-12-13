@@ -1,14 +1,16 @@
 // 공유 키보드는 최대 네 좌석, 개인 PC는 한 좌석에 키보드와 마우스를 연결한다.
-// P1 WASD + F, P2 arrows + Enter, P3 IJKL + H, P4 numpad 8 4 5 6 + 0. Tap = P1 `a`.
-// Back keys: P1 Q / Escape, P2 Backspace, P3 U, P4 numpad '.'.
+// 공유 모드에서 방향키와 Enter/Backspace는 P2 전용, C/Z/X는 P1의 추가 키다.
 
 export const KEYMAP = [
-  {KeyW: 'up', KeyA: 'left', KeyS: 'down', KeyD: 'right', KeyF: 'a', KeyQ: 'back', Escape: 'back'},
+  {KeyW: 'up', KeyA: 'left', KeyS: 'down', KeyD: 'right',
+    KeyC: 'a', KeyZ: 'a', KeyF: 'a', KeyX: 'back', KeyQ: 'back', Escape: 'back'},
   {ArrowUp: 'up', ArrowLeft: 'left', ArrowDown: 'down', ArrowRight: 'right', Enter: 'a', Backspace: 'back'},
   {KeyI: 'up', KeyJ: 'left', KeyK: 'down', KeyL: 'right', KeyH: 'a', KeyU: 'back'},
   {Numpad8: 'up', Numpad4: 'left', Numpad5: 'down', Numpad6: 'right', Numpad0: 'a', NumpadDecimal: 'back'},
 ]
 const PC_KEYS = {...KEYMAP[0], ...KEYMAP[1], Space: 'a'}
+export const PC_KEYCAPS = {move: ['↑', '←', '↓', '→'], a: 'C', b: 'X'}
+export const PC_KEY_HELP = 'Arrows · C / X'
 export const KEY_HELP = ['WASD + F', 'Arrows + Enter', 'IJKL + H', 'Num 8456 + 0']
 /** Key-cap glyphs per seat for the How-to-Play card: move (up, left, down, right), A, B (= the seat's back key). */
 export const KEYCAPS = [
@@ -42,7 +44,7 @@ export class Input {
     this.reset()
   }
 
-  // 보드의 솔로 별칭은 그대로 두고, 개인 화면을 쓰는 미니게임에서만 키를 합친다.
+  // 개인 PC에서는 솔로 별칭보다 지정 좌석을 우선한다.
   setLocalSeat(seat) {
     if (seat === this.localSeat) return
     this.localSeat = seat
@@ -63,7 +65,7 @@ export class Input {
       const key = PC_KEYS[code] ?? KEYMAP[this.localSeat]?.[code]
       return key ? `${this.localSeat}:${key}` : null
     }
-    if (this.solo && (code === 'Space' || code === 'Enter')) return '0:a'
+    if (this.solo && PC_KEYS[code]) return `0:${PC_KEYS[code]}`
     const seat = KEYMAP.findIndex(map => map[code])
     return seat < 0 ? null : `${seat}:${KEYMAP[seat][code]}`
   }
@@ -71,6 +73,7 @@ export class Input {
   attach(target, toLogical) {
     const on = (type, fn, opts) => { target.addEventListener(type, fn, opts); this.listeners.push([target, type, fn]) }
     on('keydown', e => {
+      if (e.isComposing || e.keyCode === 229 || e.target?.isContentEditable || e.target?.matches?.('input, textarea, select')) return
       this.anyKey = true
       const code = e.code
       if (code.startsWith('Arrow') || code === 'Space' || code === 'Backspace') e.preventDefault()
