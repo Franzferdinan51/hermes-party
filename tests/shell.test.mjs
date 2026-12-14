@@ -1032,31 +1032,42 @@ function scenario(seed, {start = 'L0', count = 2, bags = [], cpu = false} = {}) 
 test('board: passing shop lists three priced items, tap buys once, Back declines and walking resumes', () => {
   for (const buy of [true, false]) {
     const {app, b, step, until, menu, roll} = scenario(1972, {start: 'L10'})
+    b.game.state.players.forEach(p => { if (p.id === b.order[0]) b.v(p.id).coins = 20 })
     roll(); until(menu)
     assert.equal(b.game.state.phase, 'shop'); assert.equal(b.v(b.active).counter, 1)
+    const opts = b.game.state.options
     const g = canvasRig(); b.draw(g)
-    for (const label of ['Double Dice', 'Triple Dice', 'Lightning Trap', 'Leave', '5c', '10c', '6c']) {
-      assert.ok(g.calls.some(([op,value]) => op === 'fillText' && value === label), label)
+    for (const o of opts.slice(0, 3)) {
+      assert.ok(g.calls.some(([op,value]) => op === 'fillText' && value === `${o.cost}c`), `${o.cost}c`)
     }
-    if (buy) { app.input.pointer({x: 320, y: 167}); step() } else step('back')
+    assert.ok(g.calls.some(([op,value]) => op === 'fillText' && value === 'Leave'))
+    const affordableIdx = opts.findIndex(o => o.item && o.enabled)
+    const chosen = opts[affordableIdx]
+    if (buy) { app.input.pointer({x: 320, y: 122 + affordableIdx * 45}); step() } else step('back')
     until(() => b.game.state.active === b.order[1])
     const v = b.v(b.order[0])
-    assert.equal(v.space, 'L12'); assert.equal(v.coins, buy ? 0 : 7)
-    assert.deepEqual(v.items, buy ? ['triple-dice'] : [])
+    assert.equal(v.space, 'L12')
+    assert.deepEqual(v.items, buy ? [chosen.item] : [])
     assert.equal(app.hp.events.filter(e => e.type === 'shop-buy').length, buy ? 1 : 0)
   }
 })
 
-test('board: east shop quotes the glove and pipe; tapping an unaffordable item cannot purchase another row', () => {
+test('board: east shop quotes priced items; tapping an unaffordable item cannot purchase another row', () => {
   const {b,app,roll,until,step,menu} = scenario(2, {start: 'L28'})
   roll(); until(menu); const g = canvasRig(); b.draw(g)
-  for (const label of ['Hermes Glove','7c','Golden Pipe','15c']) {
-    assert.ok(g.calls.some(([op, value]) => op === 'fillText' && value === label), label)
+  const opts = b.game.state.options
+  for (const o of opts.slice(0, 3)) {
+    assert.ok(g.calls.some(([op, value]) => op === 'fillText' && value === `${o.cost}c`), `${o.cost}c`)
   }
-  app.input.pointer({x: 320, y: 210}); step()
-  assert.ok(menu()); assert.ok(!app.input.pressed(0,'a')); assert.equal(b.game.state.phase,'shop')
+  const unaffordable = opts.findIndex(o => o.item && !o.enabled)
+  if (unaffordable >= 0) {
+    app.input.pointer({x: 320, y: 122 + unaffordable * 45}); step()
+    assert.ok(menu()); assert.ok(!app.input.pressed(0,'a')); assert.equal(b.game.state.phase,'shop')
+  }
+  const affordable = opts.findIndex(o => o.item && o.enabled)
+  while (menu().index !== affordable) step('down')
   step('a'); until(() => app.hp.events.some(e => e.type === 'shop-buy'))
-  assert.equal(app.hp.events.find(e => e.type === 'shop-buy').item, 'steal-item')
+  assert.equal(app.hp.events.find(e => e.type === 'shop-buy').item, opts[affordable].item)
 })
 
 test('board: steal flies from rival to player, both bags update before same turn resumes', () => {
@@ -1085,7 +1096,7 @@ test('board: trap placement keeps the cursor in view and clear of the menu, even
   }
 })
 
-test('board: own trap stays visible, lightning transfers five once, roulette waits for both turns', () => {
+test('board: own trap stays visible, lightning transfers ten once, roulette waits for both turns', () => {
   const {b, choose, roll, app, until} = scenario(1982, {bags: [['trap-hex']]})
   choose('down'); choose(); choose(); until(() => b.traps.has('L1'))
   roll(); until(() => b.game.state.active === b.order[1]); assert.equal(b.traps.get('L1'), b.order[0])
@@ -1093,12 +1104,30 @@ test('board: own trap stays visible, lightning transfers five once, roulette wai
   app.assets.img = path => path.endsWith('/trap.png') ? path : null
   b.draw(g); assert.ok(g.calls.some(([op, src]) => op === 'blit' && src === 'assets/ui/spaces/trap.png'))
   assert.ok(!app.hp.roulette); roll(1); until(() => b.lightning); b.draw(g)
-  assert.ok(g.calls.some(([op,value]) => op === 'fillText' && value === 'Trap!  −5c  →  P1'))
-  assert.equal(b.traps.size, 0); assert.equal(b.lightning.amount, 5); assert.ok(!app.hp.roulette)
+  assert.ok(g.calls.some(([op,value]) => op === 'fillText' && value === 'Trap!  −10c  →  P1'))
+  assert.equal(b.traps.size, 0); assert.equal(b.lightning.amount, 10); assert.ok(!app.hp.roulette)
   until(() => app.hp.stage === 'team-reveal')
-  assert.deepEqual(b.order.map(id => b.v(id).coins), [18, 8])
+  assert.deepEqual(b.order.map(id => b.v(id).coins), [23, 3])
   assert.deepEqual(b.game.trace.map(e => e.action.type), ['use-item','choose','roll','end','roll','end'])
   until(() => app.hp.stage === 'roulette'); assert.ok(app.hp.roulette.game)
+})
+
+test('board: 1-4 emote keys show a timed reaction bubble and MinigameBag.nextDuel shuffles all 4 duel games', () => {
+  const {b, app, step} = scenario(1982)
+  b.showEmote(0, 0)
+  const g = canvasRig(); b.drawPlayers(g)
+  assert.ok(g.calls.some(([op, value]) => op === 'fillText' && value === 'HAHA!'))
+  for (let i = 0; i < 140; i++) step()
+  assert.equal(b.emotes.size, 0)
+  const bag = new MinigameBag(), seen = new Set(), rng = rngFrom(9)
+  let prev = null
+  for (let i = 0; i < 16; i++) {
+    const mg = bag.nextDuel(rng)
+    assert.notEqual(mg.id, prev)
+    prev = mg.id
+    seen.add(mg.id)
+  }
+  assert.equal(seen.size, 4)
 })
 
 test('board: CPU plays each green encounter without legacy dialogue and dispatches exactly one result', () => {

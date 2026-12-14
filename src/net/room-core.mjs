@@ -2,7 +2,7 @@ import {BONUS_MODES, DEFAULT_RULES, ROUND_OPTIONS, START_COIN_OPTIONS} from '../
 
 export const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const PICK = ['pick_cursor', 'pick_lock', 'enter_board']
-const BOARD = ['board_action', 'event_preview', 'mg_input', 'mg_state', 'mg_finish', 'return_to_lobby']
+const BOARD = ['board_action', 'event_preview', 'mg_input', 'mg_state', 'mg_finish', 'return_to_lobby', 'emote']
 const HOST_ONLY = ['enter_board', 'mg_state', 'mg_finish', 'return_to_lobby']
 
 /** Node와 브라우저 모두에서 편향 없는 0..max-1 정수 난수를 반환한다. */

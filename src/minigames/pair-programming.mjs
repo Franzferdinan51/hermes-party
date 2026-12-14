@@ -113,9 +113,11 @@ function airship(g,b,t,endT,fx) {
     for (const s of [-1,1]) {
       for (const [w,color] of [[5,ink],[2,gold]]) tube(g,x+s*20,valve-6,x+s*0.52*r,y+0.72*r,valve-11,color,w);
     }
-    halo(g,x,y,r*1.6,b.fever?gold:c.mid,0.7);
-    g.save(); g.translate(x,y); g.scale(1+wobble,1-wobble);
+    halo(g,x,y,r*1.6,b.gustT > 0 ? '#92F7FF' : b.fever?gold:c.mid,0.7);
+    const gustShake = b.gustT > 0 ? Math.sin(t * 58) * 6 : 0;
+    g.save(); g.translate(x + gustShake, y); g.scale(1+wobble,1-wobble);
     envelope(g,c,r,b.fever,t); g.restore();
+    if (b.gustT > 0) text(g, 'GUST -8!', x, y - r - 10, {size: 16, color: '#92F7FF'});
   } else {
     // 폭발 직후 팽창하는 섬광과 찢어진 색종이가 슬로 모션 동안 남는다.
     halo(g,x,y,150,gold,0.98);
@@ -155,12 +157,13 @@ export default {
   controls:'Tap A, ↑ or ↓ in time with your partner.',
   create(ctx) {
     const fx = makeJuice(ctx), flow = makeJuiceFlow(ctx,fx,PLAY);
-    const teams = splitPairs(ctx.players).map((people,side) => ({side,air:0,fever:false,popped:false,streak:0,pending:null,last:-1,
+    const teams = splitPairs(ctx.players).map((people,side) => ({side,air:0,fever:false,popped:false,streak:0,pending:null,last:-1,gustT:0,
       pumps:people.map((p,i) => ({p, x:mid(side)+(i?128:-128), right:!!i, last:-1, next:0.1+ctx.rng()*0.18}))}));
 
     let soundAt=0;
     function pump(team) {
       const t=flow.sinceGo;
+      if (team.gustT > 0) team.gustT = Math.max(0, team.gustT - 1 / 60);
       if (t-team.last>BEAT) { team.pending=null; team.streak=0; }
       let strokes=0, paired=false;
       for (const a of team.pumps) {
@@ -181,6 +184,13 @@ export default {
       const hot=team.streak>=3;
       if (hot && !team.fever) {
         fx.burst(mid(team.side),204,[gold,cream],16); fx.sfx('bonus');
+        const rival = teams[1 - team.side];
+        if (rival?.pumps.length && !rival.popped) {
+          rival.air = Math.max(0, rival.air - 8);
+          rival.gustT = 1.4;
+          fx.shake(0.18);
+          fx.burst(mid(rival.side), 160, ['#92F7FF', '#FFFFFF', gold], 14);
+        }
       }
       team.fever=hot;
       if (!strokes) return;

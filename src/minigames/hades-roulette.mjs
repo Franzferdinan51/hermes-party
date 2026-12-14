@@ -91,8 +91,8 @@ export default {
   controls: 'Left / Right: Choose. A or click: Pull',
   create(ctx) {
     const fx = makeJuice(ctx), rng = ctx.rng;
-    const team = ctx.players.map((p, i) => actor(p, ...SPOTS[i]));
-    let active = pick(team, rng), allowed, trap, cursor, auto, delay, state, ticks, previousAim, omen;
+    const team = ctx.players.map((p, i) => ({ ...actor(p, ...SPOTS[i]), reversed: false }));
+    let active = pick(team, rng), allowed, trap, cursor, auto, delay, state, ticks, previousAim, omen, dirOrder = 1, revFlash = 0;
     function beginTurn() {
       state = 'choose'; ticks = 0;
       cursor = allowed[Math.floor(allowed.length / 2)];
@@ -128,18 +128,26 @@ export default {
       return input.pressed.a;
     }
     function advance() {
-      do { active = team[(team.indexOf(active) + 1) % team.length]; } while (active.out);
+      do { active = team[(team.indexOf(active) + dirOrder + team.length) % team.length]; } while (active.out);
       if (state === 'blast') reset();
       else { allowed = allowed.filter(i => i !== cursor); beginTurn(); }
     }
     return arena(ctx, fx, PLAY, {
-      roster: team, title: 'Hades Roulette', hint: 'Avoid !   •   Choose with ← →   •   Click or press A', personalHint: 'Avoid !   •   Choose with ← →   •   Click or press C', layout: [320, 302],
+      roster: team, title: 'Hades Roulette', hint: 'Avoid !   •   ← → Choose · ↑ Reverse (1×) · A Pull', personalHint: 'Avoid !   •   ← → Choose · ↑ Reverse (1×) · C Pull', layout: [320, 302],
       step(h, humans, flow) {
         const t = flow.st.playT;
         ticks++;
+        if (revFlash > 0) revFlash--;
         if (team.length === 1) { if (ticks >= 60) flow.finish(); return; }
         if (state === 'choose') {
           const human = humans[active.p.index];
+          if (human && !active.reversed && allowed.length > 1 && (human.pressed.up || human.pressed.down)) {
+            active.reversed = true; dirOrder = -dirOrder; revFlash = 34;
+            fx.sfx('whoosh'); fx.burst(active.x, active.y - 24, ['#DFACFF', '#FFF599'], 12);
+            do { active = team[(team.indexOf(active) + dirOrder + team.length) % team.length]; } while (active.out);
+            beginTurn();
+            return;
+          }
           if (!human && ticks % 10 === 0) cursor = allowed[(allowed.indexOf(cursor) + 1) % allowed.length];
           const pull = human ? choose(human, t) : ticks >= delay;
           if (!pull && ticks < PICK) return;
@@ -173,7 +181,15 @@ export default {
           const x = leverX(trap);
           halo(g, x, 174, 21, '#FF422E', 0.9);
           label(g, '!', x, 174, 22, '#FFE85C', '#74152D');
+        } else if (state === 'choose' && !omen && ticks >= 34 && allowed.length > 1) {
+          // 눈썰미 심리전 힌트: 경고가 없는 턴에도 저주 레버 끝에서 아주 미세한 열기 불꽃이 깜빡인다.
+          const pulse = Math.sin(fx.t * 17);
+          if (pulse > 0.55) {
+            const x = leverX(trap);
+            star(g, x + Math.sin(fx.t * 29) * 3, 186 - (pulse - 0.55) * 14, 4.5, '#FF6B4A');
+          }
         }
+        if (revFlash > 0) label(g, 'REVERSE!', 320, 118, 22, '#DFACFF', '#28104B');
         for (const s of team) {
           if (s.out) { fall(g, fx, s); continue; }
           oval(g, s.x, s.y + 5, 35, 10, '#180E35', '#D1956B', 2);

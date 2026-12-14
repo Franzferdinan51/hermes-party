@@ -10,16 +10,18 @@ export const STARTING_COINS = DEFAULT_RULES.startCoins
 export const STAR_PRICE = 20
 export const COIN_CAP = 999
 export const ITEM_CAP = 3
-export const ITEMS = ['double-dice', 'triple-dice', 'steal-item', 'trap-hex', 'golden-pipe']
-export const SHOP_PRICES = {'double-dice': 5, 'triple-dice': 10, 'steal-item': 7, 'trap-hex': 6, 'golden-pipe': 15}
+export const ITEMS = ['double-dice', 'triple-dice', 'steal-item', 'trap-hex', 'cursed-dice', 'warp-swap', 'golden-pipe']
+export const SHOP_PRICES = {'double-dice': 6, 'triple-dice': 12, 'steal-item': 8, 'trap-hex': 8,
+  'cursed-dice': 7, 'warp-swap': 12, 'golden-pipe': 18}
 export const SPACE_TYPES = ['start', 'blue', 'red', 'star', 'item', 'friend', 'duel', 'event']
-export const DUEL_STAKES = [5, 10]
+export const DUEL_STAKES = [10, 20, 'star']
 export const FRIEND_BONUS = 5
 export const MINIGAME_REWARD = 10
 
 const DEFAULT_PLAYERS = ['p1', 'p2', 'p3', 'p4']
 const DICE_COUNT = {'double-dice': 2, 'triple-dice': 3}
-const ITEM_WEIGHTS = [['double-dice', 5], ['triple-dice', 3], ['steal-item', 2], ['trap-hex', 3], ['golden-pipe', 2]]
+const ITEM_WEIGHTS = [['double-dice', 5], ['triple-dice', 3], ['steal-item', 2], ['trap-hex', 3],
+  ['cursed-dice', 3], ['warp-swap', 2], ['golden-pipe', 2]]
 const SHOP_MIN = Math.min(...Object.values(SHOP_PRICES))
 const BLUE_ISH = new Set(['blue', 'star', 'item', 'start'])
 const GREEN_ISH = new Set(['friend', 'duel', 'event'])
@@ -70,7 +72,9 @@ export function pickMinigame(players, randomInt) {
   for (const player of players) colors[player.id] = spaceColor(player.lastSpace ?? 'start', randomInt)
   const ids = players.map(player => player.id)
   if (ids.length < 4) return {kind: '4way', teams: null, colors}
-  if (randomInt(8) === 0) return {kind: 'battle', teams: null, colors}
+  const roll = randomInt(8)
+  if (roll === 0) return {kind: 'battle', teams: null, colors}
+  if (roll === 1 || roll === 2) return {kind: '4way', teams: null, colors}
   const blue = ids.filter(id => colors[id] === 'blue')
   const red = ids.filter(id => colors[id] === 'red')
   if (blue.length === 0 || red.length === 0) return {kind: '4way', teams: null, colors}
@@ -107,9 +111,10 @@ const BONUS_STARS = [
 ]
 
 /** MPDS bonus stars from player stats; every tied leader receives the star. */
-export function bonusStars(players, mode = DEFAULT_RULES.bonusStars) {
+export function bonusStars(players, mode = DEFAULT_RULES.bonusStars, rounds = DEFAULT_RULES.rounds) {
   if (mode === 'off') return []
-  const awards = mode === 'party' ? BONUS_STARS : BONUS_STARS.slice(0, 3)
+  const count = mode === 'party' ? BONUS_STARS.length : rounds === 5 ? 2 : 3
+  const awards = BONUS_STARS.slice(0, count)
   return awards.map(({kind, title, stat}) => {
     const value = Math.max(...players.map(player => player.stats[stat]))
     return {kind, title, value, players: players.filter(p => p.stats[stat] === value).map(p => p.id)}
@@ -276,7 +281,7 @@ export class BoardGame {
     this.#players = players.map(id => {
       const balance = Math.min(COIN_CAP, startingCoins.get(id) ?? startCoins)
       return {id, space: startingSpaces.get(id) ?? startingSpace, coins: balance, stars: 0,
-        items: [...(startingItems.get(id) ?? [])],
+        items: [...(startingItems.get(id) ?? [])], cursed: false,
         lastSpace: null, stats: {minigameCoins: 0, maxCoins: balance, happenings: 0, steps: 0, itemsUsed: 0,
           redSpaces: 0, starsBought: 0, minigamesWon: 0, duelsWon: 0, trapsTriggered: 0}}
     })
@@ -369,7 +374,8 @@ export class BoardGame {
         requireRule(option && option.enabled, 'Choice is unavailable')
         accepted = buy ? {type: 'shop-buy', item: id} : {type: 'choose', option: id}
         if (this.#phase === 'duel') {
-          requireRule(DUEL_STAKES.includes(action.stake), `A duel stake must be one of ${DUEL_STAKES}`)
+          const allowed = option.stakes ?? DUEL_STAKES
+          requireRule(allowed.includes(action.stake), `A duel stake must be one of ${allowed}`)
           accepted.stake = action.stake
         }
         this.#choose(option, accepted, events)
@@ -377,14 +383,16 @@ export class BoardGame {
       }
       case 'event-result': {
         requireRule(this.#phase === 'event', 'No event is waiting for a result')
-        const {coinsDelta = 0, item, warpTo, label} = action
+        const {coinsDelta = 0, item, warpTo, swapCoins = false, label} = action
         requireRule(Number.isInteger(coinsDelta), 'An event needs an integer coin delta')
         requireRule(item == null || item === 'random' || ITEMS.includes(item), 'Unknown event item')
         requireRule(warpTo == null || this.#spaces.has(warpTo), 'Unknown event warp destination')
+        requireRule(typeof swapCoins === 'boolean', 'Invalid event swapCoins flag')
         requireRule(label == null || typeof label === 'string', 'Invalid event label')
         accepted = {type: 'event-result', coinsDelta: Math.max(-15, Math.min(25, coinsDelta))}
         if (item != null) accepted.item = item
         if (warpTo != null) accepted.warpTo = warpTo
+        if (swapCoins) accepted.swapCoins = true
         if (label != null) accepted.label = label
         this.#eventResult(accepted, events)
         break
@@ -468,6 +476,7 @@ export class BoardGame {
     return [...new Set(this.#player.items)].filter(item => {
       if (item === 'steal-item') return this.#others().some(p => p.items.length)
       if (item === 'trap-hex') return this.#trapOptions().length > 0
+      if (item === 'cursed-dice' || item === 'warp-swap') return this.#others().length > 0
       return true
     })
   }
@@ -482,20 +491,26 @@ export class BoardGame {
       const to = this.#predecessors.get(this.#star).find(edge => edge.cost === 0).from
       events.push({type: 'warp', player: player.id, from: player.space, to, reason: 'golden-pipe'})
       player.space = to
-    } else if (item === 'steal-item' || item === 'trap-hex') {
-      this.#phase = item === 'steal-item' ? 'steal-item' : 'trap-place'
+    } else if (item === 'steal-item' || item === 'trap-hex' || item === 'cursed-dice' || item === 'warp-swap') {
+      this.#phase = item === 'trap-hex' ? 'trap-place' : item
     } else {
       this.#armedItem = item
     }
   }
 
   #roll(events) {
+    const player = this.#player
     const count = DICE_COUNT[this.#armedItem] ?? 1
+    const cursed = !!player.cursed
+    player.cursed = false
     this.#armedItem = null
     this.#usedItem = true
-    this.#dice = Array.from({length: count}, () => 1 + this.#randomInt(10))
+    const maxFace = cursed ? 3 : 10
+    this.#dice = Array.from({length: count}, () => 1 + this.#randomInt(maxFace))
     this.#remaining = this.#dice.reduce((sum, value) => sum + value, 0)
-    events.push({type: 'roll', player: this.#player.id, values: [...this.#dice], total: this.#remaining})
+    const ev = {type: 'roll', player: player.id, values: [...this.#dice], total: this.#remaining}
+    if (cursed) ev.cursed = true
+    events.push(ev)
     this.#advance(events)
   }
 
@@ -519,6 +534,12 @@ export class BoardGame {
       }
       case 'steal-item':
         return this.#others().filter(p => p.items.length).map(p => ({id: p.id, label: p.id, cost: 0, enabled: true}))
+      case 'cursed-dice':
+        return this.#others().map(p => ({id: p.id, label: p.id, cost: 0, enabled: true,
+          starDistance: this.#starDistance.get(p.space) ?? null}))
+      case 'warp-swap':
+        return this.#others().map(p => ({id: p.id, label: p.id, cost: 0, enabled: true,
+          starDistance: this.#starDistance.get(p.space) ?? null}))
       case 'shop':
         return [...this.#stock.map(item => ({id: item, label: item, item, cost: SHOP_PRICES[item],
           enabled: coins >= SHOP_PRICES[item]})), {id: 'leave', label: 'Leave', cost: 0, enabled: true}]
@@ -537,8 +558,10 @@ export class BoardGame {
       case 'friend':
         return this.#others().map(p => ({id: p.id, label: p.id, cost: 0, enabled: true}))
       case 'duel':
-        return this.#others().map(p => ({id: p.id, label: p.id, cost: 0, enabled: true,
-          stakes: [...DUEL_STAKES]}))
+        return this.#others().map(p => {
+          const stakes = this.#player.stars > 0 && p.stars > 0 ? [...DUEL_STAKES] : [10, 20]
+          return {id: p.id, label: p.id, cost: 0, enabled: true, stakes}
+        })
       default:
         return []
     }
@@ -560,6 +583,22 @@ export class BoardGame {
         const [item] = target.items.splice(this.#randomInt(target.items.length), 1)
         player.items.push(item) // The glove freed one slot.
         events.push({type: 'steal-item', player: player.id, target: target.id, item})
+        this.#phase = 'roll'
+        return
+      }
+      case 'cursed-dice': {
+        const target = this.#players.find(p => p.id === option.id)
+        target.cursed = true
+        events.push({type: 'curse', player: player.id, target: target.id})
+        this.#phase = 'roll'
+        return
+      }
+      case 'warp-swap': {
+        const target = this.#players.find(p => p.id === option.id)
+        const [from, to] = [player.space, target.space]
+        player.space = to
+        target.space = from
+        events.push({type: 'warp-swap', player: player.id, target: target.id, from, to})
         this.#phase = 'roll'
         return
       }
@@ -602,13 +641,14 @@ export class BoardGame {
     }
   }
 
-  #eventResult({coinsDelta, item, warpTo, label}, events) {
+  #eventResult({coinsDelta, item, warpTo, swapCoins, label}, events) {
     const {id, game} = this.#encounter
     this.#encounter = null
     this.#phase = 'end'
     if (coinsDelta) this.#changeCoins(this.#player, coinsDelta, 'event', events)
     if (item) this.#giveItem(this.#player, item === 'random' ? this.#drawItem() : item, events)
     if (warpTo) this.#applyEffects({type: 'warp', to: warpTo}, events)
+    if (swapCoins) this.#applyEffects({type: 'swap-coins'}, events)
     events.push({type: 'event-resolved', player: this.#player.id, id, game, label: label ?? ''})
   }
 
@@ -623,6 +663,13 @@ export class BoardGame {
     const winner = this.#players.find(p => p.id === winnerId)
     winner.stats.duelsWon += 1
     const loser = this.#players.find(p => p.id === (winnerId === player ? rival : player))
+    if (stake === 'star') {
+      const taken = loser.stars > 0 ? 1 : 0
+      loser.stars -= taken
+      winner.stars += taken
+      events.push({type: 'duel-result', winner: winner.id, loser: loser.id, amount: 0, star: taken})
+      return
+    }
     const amount = Math.min(stake, loser.coins)
     events.push({type: 'duel-result', winner: winner.id, loser: loser.id, amount})
     this.#changeCoins(loser, -amount, 'duel', events)
@@ -694,7 +741,8 @@ export class BoardGame {
       this.#traps.delete(space.id)
       player.stats.trapsTriggered += 1
       const recipient = this.#players.find(p => p.id === owner)
-      const amount = Math.min(5, player.coins, COIN_CAP - recipient.coins)
+      const trapHit = this.#frenzy ? 15 : 10
+      const amount = Math.min(trapHit, player.coins, COIN_CAP - recipient.coins)
       events.push({type: 'trap-trigger', player: player.id, owner, space: space.id, amount})
       this.#changeCoins(player, -amount, 'trap', events)
       this.#changeCoins(recipient, amount, 'trap', events)
@@ -702,6 +750,7 @@ export class BoardGame {
     const multiplier = this.#frenzy ? 2 : 1
     switch (kind) {
       case 'blue':
+      case 'star':
         this.#changeCoins(player, 3 * multiplier, 'blue', events)
         break
       case 'red':
@@ -868,7 +917,7 @@ export class BoardGame {
     const last = this.#players.find(p => p.id === standings.at(-1).id)
     const first = this.#players.find(p => p.id === standings[0].id)
     const draw = this.#randomInt(18)
-    const prize = draw < 3 ? 'star' : draw < 8 ? 'coins-10' : draw < 13 ? 'coins-20' : 'swap-first'
+    const prize = draw < 3 ? 'star' : draw < 8 ? 'golden-pipe' : draw < 13 ? 'coins-20' : 'swap-first'
     const result = {type: 'frenzy-roulette', player: last.id, prize}
     if (prize === 'swap-first') result.with = first.id
     events.push(result)
@@ -876,8 +925,9 @@ export class BoardGame {
       last.stars += 1
       events.push({type: 'star', player: last.id, space: null, stars: last.stars, next: this.#star,
         reason: 'frenzy'})
-    } else if (prize === 'coins-10') {
-      this.#changeCoins(last, 10, 'frenzy', events)
+    } else if (prize === 'golden-pipe') {
+      if (last.items.length < ITEM_CAP) this.#giveItem(last, 'golden-pipe', events)
+      else this.#changeCoins(last, 15, 'frenzy', events)
     } else if (prize === 'coins-20') {
       this.#changeCoins(last, 20, 'frenzy', events)
     } else if (first !== last) {
@@ -886,7 +936,7 @@ export class BoardGame {
   }
 
   #finish(events) {
-    this.#bonusStars = bonusStars(this.#players, this.#bonusMode)
+    this.#bonusStars = bonusStars(this.#players, this.#bonusMode, this.#rounds)
     for (const award of this.#bonusStars) {
       for (const id of award.players) this.#players.find(p => p.id === id).stars += 1
       events.push({type: 'bonus-star', ...structuredClone(award)})

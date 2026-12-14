@@ -8,8 +8,8 @@ import {createEventGame} from '../src/ui/event-games.mjs'
 const audioSlots = JSON.parse(readFileSync(new URL('../assets/audio-manifest.json', import.meta.url))).sfx
 const audio = {sfx(name) { assert.ok(audioSlots[name], name) }}
 const payouts = {
-  'three-chests': [12, 5, -5], 'clock-strike': [15, -3], 'oracle-doors': [10, -4],
-  'coin-wheel': [15, 8, 5, 'random', -3, -6], 'scale-bet': [0, 10, -5], 'hermes-slots': [15, 6, -3],
+  'three-chests': [12, 5, -6], 'clock-strike': [12, -5], 'oracle-doors': [10, -6],
+  'coin-wheel': [12, 'swap-coins', 'warp-top', 'random', -5, -8], 'scale-bet': [0, 10, -6], 'hermes-slots': [12, 5, -4],
 }
 
 for (const id of EVENT_GAMES) test(`${id}: seeded CPU finishes in 5–10s, independent of frame rate`, () => {
@@ -20,7 +20,7 @@ for (const id of EVENT_GAMES) test(`${id}: seeded CPU finishes in 5–10s, indep
     assert.ok(game.done && frames >= 5 * fps, `${id} ${frames / fps}s`)
     const result = structuredClone(game.result)
     assert.ok(result.label && Number.isInteger(result.coinsDelta))
-    assert.equal(result.warpTo, null)
+    assert.ok(result.warpTo === null || result.warpTo === 'L20')
     game.update(1); assert.deepEqual(game.result, result)
     return result
   }
@@ -28,7 +28,8 @@ for (const id of EVENT_GAMES) test(`${id}: seeded CPU finishes in 5–10s, indep
   for (let seed = 0; seed < 96; seed++) {
     const result = play(seed, 60)
     assert.deepEqual(play(seed, 24), result)
-    seen.add(result.item ?? result.coinsDelta)
+    const key = result.swapCoins ? 'swap-coins' : result.warpTo ? 'warp-top' : (result.coinsDelta === 0 && result.item ? result.item : result.coinsDelta)
+    seen.add(key)
   }
   assert.deepEqual(seen, new Set(payouts[id]))
 })
@@ -56,7 +57,7 @@ test('clock-strike: only three consecutive golden hits win; a miss freezes the r
       assert.equal(game.result, null); step(1 / 60, i === 1 ? {x: 317, y: 186} : 'a')
     }
     if (hits < 3) step(1 / 60, 'a')
-    assert.equal(game.result.coinsDelta, hits === 3 ? 15 : -3)
+    assert.equal(game.result.coinsDelta, hits === 3 ? 12 : -5)
     const prior = game.result; step(10, 'a'); assert.ok(game.done); assert.deepEqual(game.result, prior)
   }
 })
@@ -104,15 +105,16 @@ test('scale-bet: pass is free, no credit, and betting exposes both timing outcom
     const {game, step} = human('scale-bet'); step(1); step(i / 20, 'a'); assert.equal(game.result, null)
     step(0, {x: 320, y: 188}); seen.add(game.result.coinsDelta)
   }
-  assert.deepEqual(seen, new Set([10, -5]))
+  assert.deepEqual(seen, new Set([10, -6]))
 })
 
 test('coin-wheel: brake coasts once and pays the wedge beneath the top pointer', () => {
   const {game, step} = human('coin-wheel'); step(2); const start = game.angle
   step(0.5, {x: 319, y: 188}); assert.ok(game.angle > start); assert.equal(game.result, null)
-  step(0.8, 'a'); const {item, coinsDelta} = game.result
+  step(0.8, 'a'); const {item, warpTo, swapCoins, coinsDelta} = game.result
   const pointer = (270 - game.angle * 180 / Math.PI % 360 + 360) % 360
-  assert.equal(item ?? coinsDelta, [15, 8, 5, 'random', -3, -6][Math.floor((pointer + 30) / 60) % 6])
+  const actual = swapCoins ? 'swap-coins' : warpTo ? 'warp-top' : (item ?? coinsDelta)
+  assert.equal(actual, [12, 'swap-coins', 'warp-top', 'random', -5, -8][Math.floor((pointer + 30) / 60) % 6])
 })
 
 test('hermes-slots: one tap stops one reel, matching the symbols under the payline', () => {
@@ -123,7 +125,8 @@ test('hermes-slots: one tap stops one reel, matching the symbols under the payli
       assert.equal(game.result, null); step(0.02, i === 1 ? 'a' : {x: 320, y: 200})
       assert.deepEqual(game.stops, symbols.slice(0, i + 1))
     })
-    assert.equal(game.result.coinsDelta, [15, 6, -3][new Set(symbols).size - 1])
+    assert.equal(game.result.coinsDelta, [12, 5, -4][new Set(symbols).size - 1])
+    assert.equal(game.result.item, new Set(symbols).size === 1 ? 'random' : null)
   }
 })
 

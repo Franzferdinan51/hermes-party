@@ -22,8 +22,10 @@ function shopChoice(state, me, enabled, rivals) {
   const reserve = !far || me.coins >= STAR_PRICE ? STAR_PRICE : 5
   const canBuy = item => enabled.some(o => o.id === item && me.coins - o.cost >= reserve) && !me.items.includes(item)
   if (far && canBuy('golden-pipe') && me.coins >= STAR_PRICE + SHOP_PRICES['golden-pipe']) return 'golden-pipe'
+  if (far && rivals.length && canBuy('warp-swap')) return 'warp-swap'
   if (canBuy('steal-item') && rivals.some(p => bagValue(p) >= SHOP_PRICES['steal-item'])) return 'steal-item'
   if (far && canBuy('triple-dice')) return 'triple-dice'
+  if (rivals.length && canBuy('cursed-dice')) return 'cursed-dice'
   if (rivals.length && canBuy('trap-hex')) return 'trap-hex'
   return canBuy('double-dice') ? 'double-dice' : 'leave'
 }
@@ -44,6 +46,12 @@ export function chooseAction(state, rng = seededRng(1)) {
       if (items.includes('golden-pipe') && me.coins >= STAR_PRICE && state.starDistance !== 1) {
         return {type: 'use-item', item: 'golden-pipe'}
       }
+      if (items.includes('warp-swap') && rivals.length && (state.starDistance === null || state.starDistance > 8)) {
+        return {type: 'use-item', item: 'warp-swap'}
+      }
+      if (items.includes('cursed-dice') && rivals.length) {
+        return {type: 'use-item', item: 'cursed-dice'}
+      }
       const steal = items.includes('steal-item')
       if (steal && rivals.some(p => bagValue(p) >= SHOP_PRICES['triple-dice'])) {
         return {type: 'use-item', item: 'steal-item'}
@@ -62,6 +70,17 @@ export function chooseAction(state, rng = seededRng(1)) {
       const targets = rivals.filter(p => enabled.some(o => o.id === p.id))
       targets.sort((a, b) => bagValue(b) - bagValue(a) || byStanding(a, b))
       return {type: 'choose', option: targets[0].id}
+    }
+    case 'cursed-dice': {
+      // 별에 가장 가까우면서 순위가 높은 라이벌의 발목을 잡는다.
+      const byId = new Map(rivals.map(p => [p.id, p]))
+      const best = [...enabled].sort((a, b) =>
+        (a.starDistance ?? 99) - (b.starDistance ?? 99) || byStanding(byId.get(a.id), byId.get(b.id)))[0]
+      return {type: 'choose', option: best.id}
+    }
+    case 'warp-swap': {
+      const best = [...enabled].sort((a, b) => (a.starDistance ?? 99) - (b.starDistance ?? 99))[0]
+      return {type: 'choose', option: best.id}
     }
     case 'trap-place': {
       const best = enabled.sort((a, b) => b.rivalsInRange - a.rivalsInRange || b.steps - a.steps)[0]
@@ -87,11 +106,18 @@ export function chooseAction(state, rng = seededRng(1)) {
       return {type: 'choose', option: [...others].sort(byStanding).at(-1).id}
     }
     case 'duel': {
-      // Challenge the richest rival; stake high only when both can cover it.
+      // Challenge the richest or leading rival; stake a Star when behind or tied in late game, else coins.
       const others = state.players.filter(player => enabled.some(option => option.id === player.id))
-      const rival = [...others].sort((a, b) => b.coins - a.coins || byStanding(a, b))[0]
-      const high = DUEL_STAKES.at(-1)
-      const stake = rival.coins >= high && me.coins >= high ? high : DUEL_STAKES[0]
+      const rival = [...others].sort((a, b) => byStanding(a, b) || b.coins - a.coins)[0]
+      const opt = enabled.find(o => o.id === rival.id)
+      const stakes = opt?.stakes ?? DUEL_STAKES
+      if (stakes.includes('star') && rival.stars >= me.stars) {
+        return {type: 'choose', option: rival.id, stake: 'star'}
+      }
+      const coins = stakes.filter(s => typeof s === 'number')
+      const high = coins.at(-1) ?? 10
+      const low = coins[0] ?? 10
+      const stake = rival.coins >= high && me.coins >= high ? high : low
       return {type: 'choose', option: rival.id, stake}
     }
     case 'end':

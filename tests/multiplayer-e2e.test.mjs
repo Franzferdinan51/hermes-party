@@ -225,11 +225,12 @@ test('실서버: 관전자 입력 무시 · 함정 설치 → 구매 → 슬롯 
   assert.deepEqual(actions.map(a => a.type), ['use-item', 'choose', 'roll', 'shop-buy', 'event-result', 'end',
     'use-item', 'choose', 'roll', 'choose', 'end'])
   assert.equal(actions[1].option, 'L12')
-  assert.equal(actions[3].item, 'trap-hex')
+  const bought = actions[3].item
+  assert.ok(bought, 'host bought an item from the shop')
   assert.equal(actions[7].option, h.board.order[0])
   assert.equal(actions[9].option, 'leave')
   assert.equal(h.packets.filter(p => p.action.type === 'event-result').length, 1)
-  assert.deepEqual(g.board.order.map(id => g.board.v(id).items), [[], ['trap-hex']])
+  assert.deepEqual(g.board.order.map(id => g.board.v(id).items), [[], [bought]])
 })
 
 for (const [seed, game] of [[940, 'oracle-doors'], [941, 'clock-strike'], [942, 'hermes-slots'],

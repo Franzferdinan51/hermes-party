@@ -48,10 +48,14 @@ function coinStream(amount, from, to, start, end) {
     value: Math.floor((i + 1) * amount / n) - Math.floor(i * amount / n)}))
 }
 
-/** C5: exactly one winner takes the stake (capped by the loser's coins); anything else is a tie, no coins move. */
-export function duelOutcome(winners, order, stake, coinsOf) {
+/** C5: exactly one winner takes the stake (coins or 1 Star); anything else is a tie, nothing moves. */
+export function duelOutcome(winners, order, stake, coinsOf, starsOf) {
   const winner = winners.length === 1 ? winners[0] : null
   const loser = winner ? order.find(id => id !== winner) : null
+  if (stake === 'star') {
+    const star = winner && (!starsOf || starsOf(loser) > 0) ? 1 : 0
+    return {winner, loser, amount: 0, star}
+  }
   const amount = winner ? Math.min(stake, coinsOf(loser)) : 0
   return {winner, loser, amount}
 }
@@ -369,7 +373,8 @@ export class MinigameScene {
     const players = this.board.state?.players ?? this.board.order.map(id => this.board.v(id))
     this.beforeBoard = rankStandings(players)
     if (this.duel) {
-      this.events = duelOutcome(this.result.winners, this.order, this.duel.stake, id => players.find(p => p.id === id).coins)
+      this.events = duelOutcome(this.result.winners, this.order, this.duel.stake,
+        id => players.find(p => p.id === id).coins, id => players.find(p => p.id === id).stars)
       this.app.hp.duelsPlayed.push({game: this.mg.id, round: this.board.round, ...this.events})
     } else {
       this.events = this.board.dispatch({type: 'minigame-result', ranking: this.result.ranking, winners: this.result.winners})
@@ -414,15 +419,18 @@ export class MinigameScene {
     const {ranking, winners} = this.result
     const result = !this.duel && this.events.find(e => e.type === 'minigame-result')
     const pot = !this.duel && this.events.find(e => e.type === 'battle-pot')
-    const {winner, loser, amount} = this.duel ? this.events : {}
+    const {winner, loser, amount, star = 0} = this.duel ? this.events : {}
     const victors = this.duel ? (winner ? [winner] : []) : pot ? [ranking[0]] : winners
     const paid = id => this.duel ? (id === loser ? amount : 0) : pot?.contributions[id] ?? 0
     const gain = id => this.duel ? (id === winner ? amount : 0) : result?.rewards[id] ?? 0
+    const starDelta = id => this.duel && star ? (id === winner ? star : id === loser ? -star : 0) : 0
     // 정산과 같은 dispatch에서 다음 라운드의 룰렛이나 최종 보너스 스타까지 처리할 수 있다.
     // 이때만 지급 내역으로 중간 잔액을 복원한다. 결투 역시 실제 dispatch 전의 미리보기다.
     const later = this.duel || this.events.some(e => e.type === 'frenzy' || e.type === 'results')
     const after = !later && this.board.state?.players
-    this.afterBoard = rankStandings(after || players.map(p => ({...p, coins: Math.min(COIN_CAP, p.coins - paid(p.id) + gain(p.id))})))
+    this.afterBoard = rankStandings(after || players.map(p => ({...p,
+      stars: Math.max(0, p.stars + starDelta(p.id)),
+      coins: Math.min(COIN_CAP, p.coins - paid(p.id) + gain(p.id))})))
     this.podium = podium(ranking, victors)
     this.cards = this.beforeBoard.map((before, i) => {
       const j = this.afterBoard.findIndex(p => p.id === before.id), end = this.afterBoard[j]
@@ -658,7 +666,8 @@ export class MinigameScene {
       this.players.forEach((pl, i) => this.contender(g, pl, 320 + (i - (this.players.length - 1) / 2) * 145, 145, 1.07))
     }
     drawSparkles(g, t, {h: 280}, {count: 56, speed: 28})
-    const title = this.duel ? `${this.mg.title}  ·  ${this.duel.stake} coins` : this.mg.title
+    const stakeText = this.duel ? (this.duel.stake === 'star' ? '1 Star!' : `${this.duel.stake} coins`) : ''
+    const title = this.duel ? `${this.mg.title}  ·  ${stakeText}` : this.mg.title
     wings(g, 320, 319, 151, 44)
     pill(g, 168, 298, 304, 39, {color: C.marble, t, pulse: true})
     text(g, title, 320, 324, {size: 18, weight: 900, color: C.marble, align: 'center', maxWidth: 277})
@@ -761,7 +770,8 @@ export class MinigameScene {
     sweep(g, x, y, w, h, t, 5)
     rect(g, x, y + h - 72, w, 72, gradient(g, x, y + h - 72, x, y + h, 'transparent', C.deep))
     g.restore()
-    const badge = this.duel ? `Duel  ·  ${this.duel.stake} coins` : KIND_LABEL[this.kind] ?? this.kind
+    const stakeText = this.duel ? (this.duel.stake === 'star' ? '1 Star!' : `${this.duel.stake} coins`) : ''
+    const badge = this.duel ? `Duel  ·  ${stakeText}` : KIND_LABEL[this.kind] ?? this.kind
     const bw = this.duel ? 116 : 82
     pill(g, x + 7, y + 7, bw, 22, {color: this.duel ? C.red : C.lilac})
     text(g, badge, x + 7 + bw / 2, y + 22, {size: 11, color: C.white, align: 'center', maxWidth: bw - 10})

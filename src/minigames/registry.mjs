@@ -37,6 +37,9 @@ export const BY_ID = Object.fromEntries(MINIGAMES.map(m => [m.id, m]))
 
 export const BY_KIND = Object.fromEntries(KINDS.map(kind => [kind, MINIGAMES.filter(m => m.kind === kind)]))
 
+// 보드 결투는 전용 2종 + 1v1 링아웃 난투 2종(4종 풀)을 셔플해 후반 결투 반복을 막는다.
+export const DUEL_POOL = [...BY_KIND.duel, contextOverflow, cacheEviction]
+
 export const KIND_LABEL = {'4way': '4-Player', '1v3': '1 vs 3', '2v2': '2 vs 2', battle: 'Battle', duel: 'Duel'}
 
 /** HD-2D background of a minigame (C1): the game's backdrop and the How-to-Play preview picture. */
@@ -52,7 +55,25 @@ export const bgPath = id => `assets/bg/mg/${id}.png`
  * Duels use their own pool and do not count as the last round minigame.
  */
 export class MinigameBag {
-  constructor() { this.bags = {}; this.last = {}; this.prev = null }
+  constructor() { this.bags = {}; this.last = {}; this.prev = null; this.duelBag = []; this.lastDuel = null }
+
+  nextDuel(rng) {
+    if (!this.duelBag.length) {
+      const bag = [...DUEL_POOL]
+      for (let i = bag.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(rng() * (i + 1));
+        [bag[i], bag[j]] = [bag[j], bag[i]]
+      }
+      if (bag.length >= 2 && bag[0].id === this.lastDuel) {
+        const j = 1 + Math.floor(rng() * (bag.length - 1));
+        [bag[0], bag[j]] = [bag[j], bag[0]]
+      }
+      this.duelBag = bag
+    }
+    const game = this.duelBag.shift()
+    this.lastDuel = game.id
+    return game
+  }
 
   next(kind, rng) {
     const k = BY_KIND[kind]?.length ? kind : '4way'

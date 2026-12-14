@@ -67,7 +67,8 @@ test('item space gives a valid item, capped at 3 held', () => {
 })
 
 test('shop: three distinct seeded items at fixed prices, buy one without spending a step', () => {
-  const prices = {'double-dice': 5, 'triple-dice': 10, 'steal-item': 7, 'trap-hex': 6, 'golden-pipe': 15}
+  const prices = {'double-dice': 6, 'triple-dice': 12, 'steal-item': 8, 'trap-hex': 8,
+    'cursed-dice': 7, 'warp-swap': 12, 'golden-pipe': 18}
   assert.deepEqual(ITEMS, Object.keys(prices))
   assert.deepEqual(SHOP_PRICES, prices)
   const board = loop({fill: 'start'})
@@ -110,7 +111,7 @@ test('shop: three distinct seeded items at fixed prices, buy one without spendin
 test('shop: fork entry, leave, unaffordable choices, poor or full players pass through', () => {
   const board = loop({fill: 'start', next: {0: ['p1', 'p9']}})
   board.spaces[1].shop = true
-  for (const [coins, items, offer] of [[5, [], true], [4, [], false], [25, Array(3).fill('double-dice'), false]]) {
+  for (const [coins, items, offer] of [[6, [], true], [5, [], false], [25, Array(3).fill('double-dice'), false]]) {
     const game = new BoardGame(board, {players: ['p1'], star: 'S', coins: {p1: coins}, items: {p1: items}})
     const [roll] = game.dispatch(ROLL)
     game.dispatch(choose('p1'))
@@ -188,7 +189,7 @@ test('trap-hex: current space and every fork up to three steps, excluding start,
 })
 
 test('trap-hex: land only, owner immune, no stacking, one capped transfer before tile payout', () => {
-  for (const [balance, amount] of [[12, 5], [2, 2], [0, 0]]) {
+  for (const [balance, amount] of [[12, 10], [2, 2], [0, 0]]) {
     // Seed 1 rolls 3, 4, 6, 8. Owner stops on p3; p2 passes it; p3 and p4 both land on it.
     const game = new BoardGame(loop(), {seed: 1, star: 'S', starts: {p3: 'p9', p4: 'p7'},
       coins: {p3: balance}, items: {p1: ['trap-hex'], p2: ['trap-hex']}})
@@ -301,13 +302,13 @@ test('friend space from the Frenzy round becomes a duel', () => {
   const events = game.dispatch(ROLL)
   assert.deepEqual(events.find(e => e.type === 'land').kind, 'duel')
   assert.deepEqual(events.find(e => e.type === 'land').base, 'friend')
-  assert.deepEqual(events.at(-1), {type: 'duel-pick', player: 'p1', stakes: [5, 10]})
+  assert.deepEqual(events.at(-1), {type: 'duel-pick', player: 'p1', stakes: [10, 20, 'star']})
   assert.equal(game.state.phase, 'duel')
-  const [duel] = game.dispatch(choose('p2', {stake: 5}))
-  assert.deepEqual(duel, {type: 'duel', player: 'p1', rival: 'p2', stake: 5})
+  const [duel] = game.dispatch(choose('p2', {stake: 10}))
+  assert.deepEqual(duel, {type: 'duel', player: 'p1', rival: 'p2', stake: 10})
 })
 
-test('duel space (from the Frenzy): stake 5/10 on a rival, resolved by a later duel result', () => {
+test('duel space (from the Frenzy): stake 10/20/star on a rival, resolved by a later duel result', () => {
   const game = new BoardGame(loop({fill: 'duel'}), {players: ['p1', 'p2'], star: 'S', coins: {p2: 7}})
   playToFrenzy(game)
   for (const p of game.state.players) assert.ok(p.coins >= 7)
@@ -347,9 +348,33 @@ test('duel space (from the Frenzy): stake 5/10 on a rival, resolved by a later d
   playToFrenzy(draw)
   const before = draw.state.players.map(p => p.coins)
   draw.dispatch(ROLL)
-  draw.dispatch(choose('p2', {stake: 5}))
+  draw.dispatch(choose('p2', {stake: 10}))
   draw.dispatch({type: 'duel-result', winner: null})
   assert.deepEqual(draw.state.players.map(p => p.coins), before)
+})
+
+test('cursed-dice locks rival next roll to 1-3, warp-swap trades spaces, inactive star pays blue coins', () => {
+  const g = new BoardGame(loop({types: {3: 'star'}}), {seed: 2, players: ['p1', 'p2'], star: 'S',
+    starts: {p1: 'p0', p2: 'p6'}, items: {p1: ['cursed-dice', 'warp-swap']}})
+  g.dispatch(use('cursed-dice'))
+  assert.deepEqual(g.dispatch(choose('p2')), [{type: 'curse', player: 'p1', target: 'p2'}])
+  assert.equal(playerOf(g, 'p2').cursed, true)
+  g.dispatch(ROLL); g.dispatch(END)
+  const r2 = g.dispatch(ROLL).find(e => e.type === 'roll')
+  assert.equal(r2.cursed, true)
+  assert.ok(r2.total >= 1 && r2.total <= 3, `cursed roll ${r2.total}`)
+  assert.equal(playerOf(g, 'p2').cursed, false)
+  g.dispatch(END)
+  g.dispatch({type: 'minigame-result', ranking: ['p1', 'p2'], winners: ['p1']})
+  const s1 = playerOf(g, 'p1').space, s2 = playerOf(g, 'p2').space
+  g.dispatch(use('warp-swap'))
+  assert.deepEqual(g.dispatch(choose('p2')), [{type: 'warp-swap', player: 'p1', target: 'p2', from: s1, to: s2}])
+  assert.equal(playerOf(g, 'p1').space, s2)
+  assert.equal(playerOf(g, 'p2').space, s1)
+  // 비활성 star 칸 착지 시 빈 꽝이 아니라 파란 칸 코인(+3c)을 지급한다.
+  const starTile = new BoardGame(loop({fill: 'star'}), {seed: 1, players: ['p1'], star: 'S', coins: {p1: 10}})
+  starTile.dispatch(ROLL)
+  assert.equal(coinsOf(starTile, 'p1'), 13)
 })
 
 test('event space draws a board encounter: coins, item, warp, swap coins; counts happenings', () => {
@@ -680,7 +705,7 @@ test('Final 5 Frenzy fires once at the start of round 6 with a last-place roulet
     }
     assert.deepEqual(frenzies, [{type: 'frenzy', round: 6, roundsLeft: 5, after: 5}])
   }
-  assert.deepEqual([...prizes].sort(), ['coins-10', 'coins-20', 'star', 'swap-first'])
+  assert.deepEqual([...prizes].sort(), ['coins-20', 'golden-pipe', 'star', 'swap-first'])
 })
 
 test('frenzy doubles blue and red spaces', () => {
@@ -730,7 +755,7 @@ test('파티 규칙: 5턴 Quick을 포함하고 기본값은 10턴이다', () =>
 })
 
 for (const [rounds, frenzy, mode, awards, startCoins] of [
-  [5, 4, 'classic', 3, 10],
+  [5, 4, 'classic', 2, 10],
   [10, 6, 'classic', 3, 10], [15, 11, 'party', 6, 20], [20, 16, 'off', 0, 30],
 ]) {
   test(`파티 규칙: CPU ${rounds}턴 완주 · ${frenzy}턴 프렌지 · ${mode} · 기록표`, () => {
@@ -759,7 +784,8 @@ for (const [rounds, frenzy, mode, awards, startCoins] of [
       assert.equal(stats.minigamesWon, events('minigame-result').filter(e => e.winners.includes(id)).length)
       assert.equal(stats.duelsWon, events('duel-result').filter(e => e.winner === id).length)
       assert.equal(stats.trapsTriggered, mine('trap-trigger').length)
-      assert.equal(stars, mine('star').length + events('bonus-star').filter(e => e.players.includes(id)).length)
+      const duelStars = events('duel-result').reduce((s, e) => s + (e.star ? (e.winner === id ? e.star : e.loser === id ? -e.star : 0) : 0), 0)
+      assert.equal(stars, mine('star').length + duelStars + events('bonus-star').filter(e => e.players.includes(id)).length)
     }
   })
 }

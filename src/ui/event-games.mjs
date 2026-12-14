@@ -5,14 +5,14 @@ import {clamp, easeInOut, easeOut, lerp, rngFrom, shuffle} from './util.mjs'
 import {pop} from './widgets.mjs'
 
 const TAU = 2 * Math.PI, HZ = 120, LIMIT = 8.25, BRAKE = 1.25, ARC = 0.52
-const PRIZES = [15, 8, 5, 'random', -3, -6]
+const PRIZES = [12, 'swap-coins', 'warp-top', 'random', -5, -8]
 const THEMES = {
-  'three-chests': ['Three Chests', 'Follow the treasure!   +12  /  +5  /  −5', 'gpu-heist', '#5BF1CE'],
-  'clock-strike': ['Clock Strike', 'Hit gold 3 times in a row!   +15  /  Miss −3', 'rate-limit-dash', '#8CDEFF'],
-  'oracle-doors': ['Oracle Doors', 'Remember the golden door!   +10  /  −4', 'branch-prediction', '#DFACFF'],
-  'coin-wheel': ['Zeus’ Coin Wheel', 'Brake the wheel. The top arrow picks your prize!', 'benchmark-shootout', '#94B9FF'],
-  'scale-bet': ['Scales of Fate', 'Stop in the golden zone!   Win +10  /  Miss −5', 'all-reduce', '#8BF1DB'],
-  'hermes-slots': ['Hermes Slots', 'Match three +15   ·   Pair +6   ·   No match −3', 'token-rush', '#FFA4CE'],
+  'three-chests': ['Three Chests', 'Follow the treasure!   +12  /  +5  /  −6', 'gpu-heist', '#5BF1CE'],
+  'clock-strike': ['Clock Strike', 'Hit gold 3 times in a row!   +12  /  Miss −5', 'rate-limit-dash', '#8CDEFF'],
+  'oracle-doors': ['Oracle Doors', 'Remember the golden door!   +10  /  −6', 'branch-prediction', '#DFACFF'],
+  'coin-wheel': ['Zeus’ Coin Wheel', 'Coins, Item, Warp, or Coin Swap! Brake the wheel.', 'benchmark-shootout', '#94B9FF'],
+  'scale-bet': ['Scales of Fate', 'Stop in the golden zone!   Win +10  /  Miss −6', 'all-reduce', '#8BF1DB'],
+  'hermes-slots': ['Hermes Slots', 'Match three +12 & Item   ·   Pair +5   ·   No match −4', 'token-rush', '#FFA4CE'],
 }
 const mod = (x, n) => (x % n + n) % n
 const signed = n => n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0'
@@ -36,7 +36,7 @@ class EventGame {
       case 'three-chests': {
         this.ready = 3.1
         // 도착 위치를 먼저 정해 두고, 매 교환마다 두 상자의 높이를 엇갈리게 한다.
-        this.orders = [shuffle([12, 5, -5], rng)]
+        this.orders = [shuffle([12, 5, -6], rng)]
         for (let i = 0; i < 4; i++) {
           const order = this.orders.at(-1).slice(), j = Math.floor(rng() * 2)
           ;[order[j], order[j + 1]] = [order[j + 1], order[j]]
@@ -78,11 +78,14 @@ class EventGame {
   reel(i) { return this.stops[i] ?? mod(this.offsets[i] + (this.resolved ?? this.t) * (4.2 + i * 0.42), 4) }
   sound(name) { this.audio?.sfx?.(name, {gain: 0.72}) }
 
-  finish(amount, label) {
-    const item = amount === 'random' ? 'random' : null
-    this.result = {coinsDelta: item ? 0 : amount, item, warpTo: null, label}
+  finish(amount, label, extra = {}) {
+    const item = extra.item ?? (amount === 'random' ? 'random' : null)
+    const warpTo = extra.warpTo ?? (amount === 'warp-top' ? 'L20' : null)
+    const swapCoins = extra.swapCoins ?? (amount === 'swap-coins')
+    const coinsDelta = typeof amount === 'number' ? amount : 0
+    this.result = {coinsDelta, item, warpTo, swapCoins, label}
     this.resolved = this.t
-    this.sound(amount < 0 ? 'wrong' : amount === 0 ? 'menu_back' : 'bonus')
+    this.sound(coinsDelta < 0 ? 'wrong' : !coinsDelta && !item && !warpTo && !swapCoins ? 'menu_back' : 'bonus')
   }
 
   confirm() {
@@ -92,11 +95,11 @@ class EventGame {
         return this.finish(value, value === 12 ? 'Grand Chest' : value === 5 ? 'Silver Chest' : 'Bomb Mimic')
       }
       case 'oracle-doors':
-        return this.index === this.trueDoor ? this.finish(10, 'Oracle’s blessing') : this.finish(-4, 'False door')
+        return this.index === this.trueDoor ? this.finish(10, 'Oracle’s blessing') : this.finish(-6, 'False door')
       case 'clock-strike': {
         const distance = Math.abs(mod(this.angle - this.target + Math.PI, TAU) - Math.PI)
-        if (distance > ARC) return this.finish(-3, 'Miss!')
-        if (++this.hits === 3) return this.finish(15, 'Three perfect strikes!')
+        if (distance > ARC) return this.finish(-5, 'Miss!')
+        if (++this.hits === 3) return this.finish(12, 'Three perfect strikes!')
         this.lastHit = this.t; this.target += 4.15; this.sound('menu_ok')
         break
       }
@@ -108,13 +111,14 @@ class EventGame {
           if (this.index === 1 || this.coins < 5) return this.finish(0, 'Passed')
           this.bet = this.t; this.autoAt = this.stopAt; this.sound('menu_ok')
         } else if (Math.abs(this.needle) <= 0.32) this.finish(10, 'Golden balance!')
-        else this.finish(-5, 'Out of balance')
+        else this.finish(-6, 'Out of balance')
         break
       case 'hermes-slots': {
         this.stops.push(Math.round(this.reel(this.stops.length)) % 4)
         if (this.stops.length === 3) {
           const kinds = new Set(this.stops).size
-          return this.finish([0, 15, 6, -3][kinds], ['', 'Jackpot!', 'Pair!', 'No match'][kinds])
+          return this.finish([0, 12, 5, -4][kinds], ['', 'Jackpot + Item!', 'Pair!', 'No match'][kinds],
+            kinds === 1 ? {item: 'random'} : {})
         }
         this.autoAt += 1.22; this.lastHit = this.t; this.sound('menu_ok')
         break
@@ -153,7 +157,9 @@ class EventGame {
         this.angle = this.brakeAngle + this.speed * BRAKE * (k - k * k / 2)
         if (k >= 1) {
           this.index = mod(Math.round((-Math.PI / 2 - this.angle) * 6 / TAU), 6)
-          this.finish(PRIZES[this.index], 'Wheel prize')
+          const p = PRIZES[this.index]
+          const lbl = p === 'swap-coins' ? 'Coin Swap!' : p === 'warp-top' ? 'Winged Warp!' : p === 'random' ? 'Bonus Item!' : 'Wheel prize'
+          this.finish(p, lbl)
         }
         return
       }
@@ -314,7 +320,8 @@ function dial(g, s) {
       polygon(g, [[0,0], ...edge], s.result && i === s.index ? gold : colors[i])
       g.strokeStyle = ivory; g.lineWidth = 1.4; g.stroke()
       const [x,y] = point(a, 51)
-      center(g, i === 3 ? 'ITEM' : signed(prize), x, y + 6, i === 3 ? 13 : 18)
+      const tag = prize === 'random' ? 'ITEM' : prize === 'swap-coins' ? 'SWAP' : prize === 'warp-top' ? 'WARP' : signed(prize)
+      center(g, tag, x, y + 6, typeof prize === 'string' ? 12 : 18)
     })
     polygon(g, [[-14,-93],[14,-93],[0,-63]], gold); g.strokeStyle = C.deep; g.lineWidth = 3; g.stroke()
     jewel(g, 0, -86, 4, C.red); symbol(g, 0, 0, 3, 1.1)

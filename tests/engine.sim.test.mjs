@@ -119,7 +119,7 @@ test('CPU reserves the star price, buys a useful pipe and refuses a final-turn p
     options: stock.map(id => ({id, cost: prices[id] ?? 0, enabled: true}))}
   assert.deepEqual(chooseAction(state), {type: 'choose', option: 'leave'})
   state.starDistance = 19
-  state.players[0].coins = 35
+  state.players[0].coins = 38
   assert.deepEqual(chooseAction(state), {type: 'choose', option: 'golden-pipe'})
   assert.deepEqual(chooseAction({...state, round: 10}), {type: 'choose', option: 'leave'})
 })

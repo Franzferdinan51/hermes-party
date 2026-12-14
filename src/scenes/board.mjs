@@ -30,9 +30,10 @@ function roomInput(input) {
 const keycaps = (input, seat) => input.localSeat != null ? PC_KEYCAPS : KEYCAPS[seat]
 
 export const ITEM_NAME = {'double-dice': 'Double Dice', 'triple-dice': 'Triple Dice', 'golden-pipe': 'Golden Pipe',
-  'steal-item': 'Hermes Glove', 'trap-hex': 'Lightning Trap'}
+  'steal-item': 'Hermes Glove', 'trap-hex': 'Lightning Trap', 'cursed-dice': 'Cursed Dice', 'warp-swap': 'Warp Swap'}
 const ITEM_HELP = {'double-dice': 'Roll two dice', 'triple-dice': 'Roll three dice', 'golden-pipe': 'Warp to the step before the Star',
-  'steal-item': 'Steal an item from a rival', 'trap-hex': 'Take 5 coins when a rival lands'}
+  'steal-item': 'Steal an item from a rival', 'trap-hex': 'Take 10c (15c Frenzy) on landing',
+  'cursed-dice': 'Lock a rival’s next roll to 1–3', 'warp-swap': 'Trade board spots with a rival'}
 
 function playerPose(v) {
   if (v.reaction != null) return v.reaction
@@ -327,9 +328,15 @@ function atmosphere(g, t) {
   drawSparkles(g, t, {w: WORLD_W, h: WORLD_H}, {count: 42, speed: 6, size: 2, alpha: 0.68})
 }
 
-const PRIZE_LABEL = {'coins-10': '10 Coins', 'coins-20': '20 Coins', star: 'A Star!', 'swap-first': 'Swap with 1st'}
-const PRIZES = ['coins-10', 'coins-20', 'star', 'swap-first']
+const PRIZE_LABEL = {'golden-pipe': 'Golden Pipe!', 'coins-20': '20 Coins', star: 'A Star!', 'swap-first': 'Swap with 1st'}
+const PRIZES = ['golden-pipe', 'coins-20', 'star', 'swap-first']
 const KEYS_SHORT = ['WASD + F', 'Arrows + Enter', 'IJKL + H', 'Numpad + 0']
+export const EMOTES = [
+  {code: 'Digit1', text: 'HAHA!', color: C.gold, sfx: 'menu_ok'},
+  {code: 'Digit2', text: 'WHAT?!', color: '#7CE4FF', sfx: 'bonus'},
+  {code: 'Digit3', text: 'NOOO!', color: '#FF8598', sfx: 'wrong'},
+  {code: 'Digit4', text: 'GG!', color: C.green, sfx: 'coin_one'},
+]
 
 export class BoardScene {
   name = 'board'
@@ -359,7 +366,10 @@ export class BoardScene {
       }
       for (const slot of this.net.room.seats) if (slot.cpu) takeover(slot)
       this.offTakeover = this.net.on('seat_cpu_takeover', takeover)
+      this.offEmote = this.net.on('emote', ({seat, id}) => this.showEmote(seat, id))
     }
+    this.emotes = new Map()
+    this.lastEmoteAt = -9
     this.order = players.map(p => p.id)
     // B3: one camera owns x, y and zoom; every pan/zoom is an eased shot (>= 0.5 s).
     this.cam = new Camera({worldW: WORLD_W, worldH: WORLD_H, x: start.x, y: start.y - FOCUS_DY, zoom: BOARD_ZOOM})
@@ -763,7 +773,8 @@ export class BoardScene {
     yield* this.waitJingle()
     const s = this.game.state
     const count = s.armedItem === 'triple-dice' ? 3 : s.armedItem === 'double-dice' ? 2 : 1
-    v.dice = {spin: true, faces: Array.from({length: count}, () => 1), shown: null, t: 0}
+    const cursed = !!v.cursed
+    v.dice = {spin: true, cursed, faces: Array.from({length: count}, () => 1), shown: null, t: 0}
     const spin = this.app.audio.loop('dice_spin')
     const delay = 0.6 + this.app.rng() * 0.6
     const t0 = this.t
@@ -780,6 +791,7 @@ export class BoardScene {
     this.app.audio.sfx('dice_hit')
     if (roll.values.length > 1 && new Set(roll.values).size === 1) this.app.audio.jingle?.('match')
     yield roll.values.length > 1 ? 1.3 : 0.95
+    v.cursed = false
     v.dice = null
     v.counter = roll.total; v.stepT = this.t
     yield* this.play(events.filter(e => e !== roll))
@@ -808,7 +820,8 @@ export class BoardScene {
       if (frame.result && !prev) game.finish(frame.result.item ?? frame.result.coinsDelta, frame.result.label)
       if (Number.isFinite(frame.resolved)) game.resolved = frame.resolved
     }, a => a.type === 'event-result' && Number.isInteger(a.coinsDelta) &&
-      (a.item == null || a.item === 'random') && a.warpTo == null && typeof a.label === 'string')
+      (a.item == null || a.item === 'random') && (a.warpTo == null || this.spaces.has(a.warpTo)) &&
+      (a.swapCoins == null || typeof a.swapCoins === 'boolean') && typeof a.label === 'string')
     game.done = true
     return result
   }
@@ -836,6 +849,18 @@ export class BoardScene {
         const rows = s.options.map(({id}) => ({label: this.nameOf(id), sub: `${this.v(id).items.length} in bag`,
           icon: (g,x,y) => this.app.sprites.head(g,id,x,y,16)}))
         return yield* this.choose('Hermes Glove · Pick a rival', rows, v, pick, s.phase, choose)
+      }
+      case 'cursed-dice': {
+        const rows = s.options.map(({id, starDistance}) => ({label: this.nameOf(id),
+          sub: starDistance != null ? `${starDistance} to Star` : '',
+          icon: (g,x,y) => this.app.sprites.head(g,id,x,y,16)}))
+        return yield* this.choose('Cursed Dice · Pick a rival (1–3)', rows, v, pick, s.phase, choose)
+      }
+      case 'warp-swap': {
+        const rows = s.options.map(({id, starDistance}) => ({label: this.nameOf(id),
+          sub: starDistance != null ? `${starDistance} to Star` : '',
+          icon: (g,x,y) => this.app.sprites.head(g,id,x,y,16)}))
+        return yield* this.choose('Warp Swap · Trade spots with…', rows, v, pick, s.phase, choose)
       }
       case 'trap-place': {
         const rows = s.options.map(o => {
@@ -870,11 +895,15 @@ export class BoardScene {
         return yield* this.choose('Pick a friend (+5 each)', opts, v, pick, s.phase, choose)
       }
       case 'duel': {
-        const opts = s.options.map(o => ({label: this.nameOf(o.id), sub: `${this.v(o.id).coins}`}))
+        const opts = s.options.map(o => ({label: this.nameOf(o.id),
+          sub: `${this.v(o.id).stars}★ ${this.v(o.id).coins}c`}))
         const {index} = yield* this.choose('Duel! Pick a rival', opts, v, pick, 'rival', i => ({type: 'rival', index: i}))
-        const stakes = s.options[index].stakes ?? [5, 10]
-        return yield* this.choose('Stake', stakes.map(n => ({label: `${n} coins`})), v,
-          stakes.indexOf(cpu?.stake ?? stakes[0]), s.phase, i => ({...choose(index), stake: stakes[i]}))
+        const stakes = s.options[index].stakes ?? [10, 20]
+        const stakeRows = stakes.map(n => n === 'star'
+          ? {label: '1 Star!', icon: (g, x, y) => starIcon(g, this.app.assets, x, y)}
+          : {label: `${n} coins`})
+        return yield* this.choose('Stake', stakeRows, v,
+          Math.max(0, stakes.indexOf(cpu?.stake ?? stakes[0])), s.phase, i => ({...choose(index), stake: stakes[i]}))
       }
       case 'duel-result': {
         const result = yield* this.duel(s)
@@ -933,7 +962,7 @@ export class BoardScene {
   *duel(s) {
     const {player, rival, stake} = s.pending
     yield* this.waitHold()
-    const mg = this.bag.next('duel', this.app.rng)
+    const mg = this.bag.nextDuel(this.app.rng)
     this.duelOutcome = null
     this.focus = player
     this.duelCount += 1
@@ -990,6 +1019,8 @@ export class BoardScene {
     this.app.input.setHumanSeats?.([])
     this.offTakeover?.()
     this.offTakeover = null
+    this.offEmote?.()
+    this.offEmote = null
     return rest
   }
 
@@ -1231,12 +1262,58 @@ export class BoardScene {
       case 'friend':
         yield* this.say(`${this.nameOf(e.player)} and ${this.nameOf(e.friend)} are friends! +5 coins each.`, {seats: this.turnSeats(e.player)})
         return
+      case 'curse': {
+        const target = this.v(e.target)
+        target.cursed = true
+        target.reaction = POSE.HURT
+        app.audio.sfx('wrong')
+        yield* this.shot(this.focusOf(e.target), {zoom: REACT_ZOOM, dur: 0.55})
+        this.floats.push(new Float('CURSED 1–3!', target.x, target.y - 68, {color: '#DFACFF'}))
+        yield 0.85
+        target.reaction = null
+        yield* this.shot(this.focusOf(e.player), {zoom: BOARD_ZOOM, dur: 0.55})
+        return
+      }
+      case 'warp-swap': {
+        const a = this.v(e.player), b = this.v(e.target)
+        const pa = this.layoutSpace(e.from, a.seat), pb = this.layoutSpace(e.to, b.seat)
+        const ta = this.layoutSpace(e.to, a.seat), tb = this.layoutSpace(e.from, b.seat)
+        app.audio.sfx('whoosh')
+        this.floats.push(new Float('SWAP!', a.x, a.y - 66, {color: '#5CF2E2'}))
+        this.floats.push(new Float('SWAP!', b.x, b.y - 66, {color: C.gold}))
+        for (let k = 0; k < 1;) {
+          k = Math.min(1, k + this.dt / 0.85)
+          const u = easeInOut(k), arc = Math.sin(k * Math.PI) * 58
+          a.x = lerp(pa.x, ta.x, u); a.y = lerp(pa.y, ta.y, u) - arc
+          b.x = lerp(pb.x, tb.x, u); b.y = lerp(pb.y, tb.y, u) + arc * 0.45
+          yield 0
+        }
+        a.space = e.to; a.x = ta.x; a.y = ta.y
+        b.space = e.from; b.x = tb.x; b.y = tb.y
+        app.audio.sfx('bonus')
+        yield* this.shot(this.focusOf(e.player), {zoom: BOARD_ZOOM, dur: 0.6})
+        yield 0.55
+        return
+      }
       case 'duel-pick':
         yield* this.banner('DUEL CHALLENGE', {sub: 'Pick a rival and a stake!', color: C.red, hold: 1.35})
         return
       case 'duel':
-        yield* this.say(`${this.nameOf(e.player)} challenges ${this.nameOf(e.rival)} for ${e.stake} coins!`, {seats: this.turnSeats(e.player)})
+        yield* this.say(`${this.nameOf(e.player)} challenges ${this.nameOf(e.rival)} for ${e.stake === 'star' ? 'a Star' : `${e.stake} coins`}!`, {seats: this.turnSeats(e.player)})
         return
+      case 'duel-result': {
+        if (e.star && e.winner && e.loser) {
+          const w = this.v(e.winner), l = this.v(e.loser)
+          w.stars += e.star; w.starT = this.t
+          l.stars = Math.max(0, l.stars - e.star); l.starT = this.t
+          app.audio.sfx('star_get')
+          this.floats.push(new Float('+1 ★', w.x, w.y - 68, {color: C.gold}))
+          this.floats.push(new Float('-1 ★', l.x, l.y - 68, {color: C.red}))
+          this.updateStandings()
+          yield 0.85
+        }
+        return
+      }
       case 'round': {
         this.round = e.round
         this.app.hp.round = e.round
@@ -1301,12 +1378,35 @@ export class BoardScene {
     return meteorPoint(m, age / FLIGHT_SEC)
   }
 
+  showEmote(seat, idx) {
+    const emote = EMOTES[idx]
+    if (!emote) return
+    const player = this.players.find(p => p.seat === seat)
+    if (!player) return
+    this.emotes.set(player.id, {text: emote.text, color: emote.color, start: this.t, dur: 2.1})
+    this.app.audio.sfx(emote.sfx, {gain: 0.55})
+  }
+
+  pollEmotes() {
+    const inp = this.app.input
+    if (!inp?.code || this.t - this.lastEmoteAt < 0.45) return
+    const idx = EMOTES.findIndex(e => inp.code(e.code))
+    if (idx < 0) return
+    const seat = this.net ? this.net.seat : (this.localSeat ?? this.humanSeats()[0])
+    if (seat == null) return
+    this.lastEmoteAt = this.t
+    if (this.net) this.net.send('emote', {id: idx})
+    else this.showEmote(seat, idx)
+  }
+
   // ---------------- per-frame ----------------
   update(dt) {
     const input = this.input
     if (this.v(this.active)?.cpu && ['ShiftLeft','ShiftRight','Space'].some(c => input.codeDown?.(c))) dt *= 2
     this.dt = dt
     this.t += dt
+    this.pollEmotes()
+    for (const [id, em] of this.emotes) if (this.t - em.start >= em.dur) this.emotes.delete(id)
     this.co.update(dt)
     this.mapView?.anim.update(dt)
     for (const w of this.widgets) {
@@ -1649,6 +1749,9 @@ export class BoardScene {
       seats.forEach((id, i) => offs.set(id, seats.length === 1 ? {x: 0, y: 0} : {x: (i - (seats.length - 1) / 2) * FAN, y: (i % 2) * 8 - 4}))
     }
     const list = this.order.map(id => this.v(id)).sort((a, b) => (a.id === this.active) - (b.id === this.active) || a.y - b.y)
+    const standings = this.game ? (this.app.hp.standings ?? []) : []
+    const leaders = new Set(standings.filter(r => r.rank === 1).map(r => r.id))
+    const showCrown = this.game && leaders.size > 0 && leaders.size < this.order.length
     for (const v of list) {
       const o = offs.get(v.id) ?? {x: 0, y: 0}
       const x = Math.round(v.x + o.x), y = Math.round(v.y + o.y)
@@ -1664,10 +1767,30 @@ export class BoardScene {
       // seat-colour outline (thicker for the active player) keeps neighbours separable on the bright board
       app.sprites.draw(g, v.id, frame, x, y - v.hop - jump, SCALE, {flip: v.flip, alpha: v.alpha, outline: SEAT[v.seat], outlineW: v.id === this.active ? 3 : 2})
       const top = y - app.sprites.height(v.id, SCALE) - 6
+      if (showCrown && leaders.has(v.id) && !v.dice && v.counter === null) {
+        const cy = top - 11 + Math.round(Math.sin(this.t * 4.5) * 2)
+        polygon(g, [[x - 9, cy + 5], [x - 10, cy - 3], [x - 4, cy + 1], [x, cy - 5], [x + 4, cy + 1], [x + 10, cy - 3], [x + 9, cy + 5]], C.gold)
+        g.strokeStyle = C.navy; g.lineWidth = 1.4; g.stroke?.()
+      }
+      if (v.cursed && !v.dice) {
+        pill(g, x + 15, top - 2, 28, 15, {fill: '#39155E', border: '#DFACFF', lineWidth: 1.5})
+        text(g, '1–3', x + 29, top + 10, {size: 9, weight: 900, color: '#F3D9FF', align: 'center', shadow: null})
+      }
       if (v.id === this.active && !v.dice && v.counter === null) {
         g.fillStyle = SEAT[v.seat]
         const b = Math.round(Math.sin(this.t * 5) * 2)
         g.beginPath(); g.moveTo(x - 5, top - 6 + b); g.lineTo(x + 5, top - 6 + b); g.lineTo(x, top + b); g.fill()
+      }
+      const em = this.emotes.get(v.id)
+      if (em) {
+        const age = this.t - em.start
+        const alpha = age > em.dur - 0.35 ? clamp((em.dur - age) / 0.35, 0, 1) : 1
+        const lift = Math.min(1, age / 0.16)
+        const ey = top - 26 - Math.sin(lift * Math.PI / 2) * 8
+        g.save(); g.globalAlpha *= alpha
+        pill(g, x - 34, ey - 12, 68, 22, {fill: C.navy, border: em.color, lineWidth: 2})
+        text(g, em.text, x, ey + 3, {size: 12, weight: 900, color: em.color, align: 'center', shadow: null})
+        g.restore()
       }
       if (this.orderRanks) this.drawRank(g, v, x, top)
       else if (v.dice) this.drawDice(g, v, x, top - 4)

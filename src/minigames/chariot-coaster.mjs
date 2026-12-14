@@ -122,10 +122,13 @@ function race(ctx, fx, flow) {
     // 두 사람이 진입 직전까지 0.18초 이상 함께 기울여야 한다.
     c.sync = turn && c.riders.every(r => r.dir === turn.dir) ? c.sync+dt : 0;
     c.speed += (70 - c.speed) * .64 * dt;
-    c.z += c.speed * (c.turbo > 0 ? 1.38 : c.skid > 0 ? .56 : 1) * dt * flow.tempo;
+    const rival = carts[1 - c.side];
+    const draft = rival && rival.z - c.z > 45 ? 1.07 : 1;
+    const overdrive = flow.left <= 5 ? 1.56 : 1.38;
+    c.z += c.speed * (c.turbo > 0 ? overdrive : c.skid > 0 ? .56 : 1) * draft * dt * flow.tempo;
     if (turn && c.z >= turn.z) {
       const success = c.sync >= .18;
-      if (success) c.turbo = .81; else { c.skid = .52; c.speed *= .82; }
+      if (success) c.turbo = flow.left <= 5 ? .96 : .81; else { c.skid = .52; c.speed *= .82; }
       c.turn++; c.sync = 0;
       for (const r of c.riders) r.aim = 0;
       const pos = track(turns,centre()).pos(c.side,c.z);

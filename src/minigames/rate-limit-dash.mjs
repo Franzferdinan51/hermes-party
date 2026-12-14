@@ -127,7 +127,13 @@ function runway(g, fx, team, viewer, tick, t) {
   }
 }
 
-function ring(g, x, y, t) {
+function ring(g, x, y, t, claimed = false) {
+  if (claimed) {
+    halo(g, x, y, 22, '#9CD8FF', 0.45);
+    oval(g, x, y, 8, 15, '#DFF6FF38', '#4E6B8A', 5);
+    oval(g, x, y, 8, 15, null, '#B4E2FF', 2.5);
+    return;
+  }
   halo(g, x, y, 32, '#FFDB49', 0.88);
   oval(g, x, y, 10, 18, '#FFFDE567', '#9C4917', 7);
   oval(g, x, y, 10, 18, null, '#FFBA14', 5);
@@ -137,7 +143,7 @@ function ring(g, x, y, t) {
 }
 
 // 거리와 고도는 하나의 좌표계를 쓴다. 내 기체 앞에 다음 고리가 보일 여유를 둔다.
-function sky(g, ctx, fx, team, viewer, rings, tick, t) {
+function sky(g, ctx, fx, team, viewer, rings, claimed, tick, t) {
   const distances = team.map(s => s.distance), first = Math.max(...distances), last = Math.min(...distances);
   const focus = viewer?.distance ?? (first + last) / 2;
   const scale = viewer ? 5.3 : Math.min(4.6, 496 / Math.max(1, first - last));
@@ -153,7 +159,7 @@ function sky(g, ctx, fx, team, viewer, rings, tick, t) {
     const x = xAt(ringAt(k));
     if (x > 680) break;
     if (x < -40 || team.every(s => s.landed || s.ring > k)) continue;
-    g.save(); g.translate(x, yAt(rings[k]) - 13); g.scale(1.2, 1.2); ring(g, 0, 0, t); g.restore();
+    g.save(); g.translate(x, yAt(rings[k]) - 13); g.scale(1.2, 1.2); ring(g, 0, 0, t, claimed[k]); g.restore();
   }
   // 추월할 때 x 순서가 뒤집히지 않도록 깊이축으로만 펼친다. 내 고도와 링의 판정선은 고정한다.
   const pilot = team.indexOf(viewer);
@@ -205,10 +211,11 @@ export default {
   create(ctx) {
     const fx = makeJuice(ctx), rng = ctx.rng;
     const rings = Array.from({ length: 12 }, (_, i) => (i % 2 ? -1 : 1) * (11 + 5 * rng()));
+    const claimed = Array(rings.length).fill(false);
     const team = ctx.players.map((p, i) => ({ p, x: 320 + (i - (ctx.players.length - 1) / 2) * 154,
       next: rng() * 0.25, pace: 0.142 + rng() * 0.061, last: 0, charge: 0, slide: 0,
       lock: CHARGE + 19 + 36 * Math.floor(rng() * 4) + Math.floor(rng() * 17) - 8,
-      distance: 0, height: 0, lift: 0, drift: 0, ring: 0, boost: 0, steering: 0 }));
+      distance: 0, height: 0, lift: 0, drift: 0, ring: 0, boost: 0, superBoost: false, steering: 0 }));
     let tick = 0;
     function charge(s, input, t) {
       const keys = input?.pressed;
@@ -245,7 +252,7 @@ export default {
       }
       const flight = t - LAUNCH / 60;
       s.drift = clamp(s.drift + h * (s.steering * 71 - s.drift * 1.55), -23, 23);
-      s.distance += (s.speed + (s.boost > t ? 10 : 0)) * h;
+      s.distance += (s.speed + (s.boost > t ? (s.superBoost ? 15 : 8) : 0)) * h;
       s.air -= h;
       const arc = Math.sin(Math.PI * clamp(flight * 1.45, 0, 1));
       const pitch = arc * Math.sin(radians(s.angle)) * 14;
@@ -254,8 +261,15 @@ export default {
       s.lift = Math.max(0, s.lift - 16 * h);
       if (s.ring < rings.length && s.distance >= ringAt(s.ring)) {
         if (Math.abs(rings[s.ring] - s.height) <= 9) {
-          s.boost = t + 0.78; s.lift = 11; s.air += 0.24;
-          fx.sfx('bonus', s.p.id); fx.squash(s.p.id, 'jump');
+          const first = !claimed[s.ring];
+          claimed[s.ring] = true;
+          s.superBoost = first;
+          s.boost = t + (first ? 0.92 : 0.65);
+          s.lift = first ? 13 : 9;
+          s.air += first ? 0.34 : 0.18;
+          fx.sfx(first ? 'bonus' : 'coin_one', s.p.id);
+          fx.squash(s.p.id, 'jump');
+          if (first) { fx.shake(0.16); fx.burst(320, 180, ['#FFE666', '#FFFFFF'], 14); }
         }
         s.ring++;
       }
@@ -290,7 +304,7 @@ export default {
             if (tick === LAUNCH) launch(s);
           } else glide(s, humans[i], t, h);
         }
-        if (tick === LAUNCH) fx.sfx('power_shot');
+        if (tick === LAUNCH) { fx.sfx('power_shot'); fx.shake(0.22); }
         if (team.every(s => s.landed && t - s.landed > 0.6)) flow.finish();
       },
       result: () => rankBy(ctx.players, i => Math.round(team[i].distance * 10)),
@@ -304,7 +318,7 @@ export default {
       },
       draw(g, t, flow, viewer) {
         if (tick < LAUNCH) runway(g, fx, team, viewer, tick, t);
-        else sky(g, ctx, fx, team, viewer, rings, tick, t);
+        else sky(g, ctx, fx, team, viewer, rings, claimed, tick, t);
       },
     });
   },

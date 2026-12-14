@@ -31,6 +31,7 @@ const COUPLED = new Set(['token-rush', 'grounding-check', 'cache-eviction', 'bra
   'hades-roulette',  // only the active player pulls; later turns and knockouts shift
   'chariot-hockey',  // paddle collisions and goal shake
   'chariot-coaster', // riders lean together and both carts share a track projection
+  'pair-programming', // sync fever blasts a gust into the rival balloon
 ])
 // Tag check: a sprite counts when some tag is drawn within TAG_R px of its head; it passes when one of its own tags
 // is within STACK px of the nearest tag (players stacked on one spot draw tags a few px apart). Mid-move frames of
