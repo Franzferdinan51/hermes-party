@@ -30,7 +30,7 @@ export class Anim {
  * `a` completes, `a` again closes. CPU/auto lines close after a reading hold (≥ 0.8 s).
  */
 export class Speech {
-  constructor(app, {speaker = 'Nous Girl', login = 'nous-girl', text: body, seats = [], hold = 0.9, top = false}) {
+  constructor(app, {speaker = 'Nous Girl', login = 'nous-girl', text: body, seats = [], hold = 1.25, top = false}) {
     this.app = app
     this.top = top              // draw near the top when the action is in the lower half
     this.speaker = speaker

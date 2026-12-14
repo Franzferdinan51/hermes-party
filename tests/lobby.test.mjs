@@ -237,6 +237,18 @@ async function startMinigame(t, id) {
   return {host, guest, both, mg}
 }
 
+test('온라인 미니게임: 규칙 화면은 4초에 강제 시작하지 않고 12초 여유 뒤 자동 시작한다', {timeout: 6000}, async t => {
+  const {host, guest} = await startMinigame(t, 'token-rush')
+  assert.equal(host.match.stage, 'rules')
+  host.step(host.match, null, 5)
+  assert.equal(host.match.stage, 'rules', '4초 시점에 강제 시작하지 않는다')
+  const start = next(guest.net, 'mg_state')
+  host.step(host.match, null, 7.2); await start
+  host.step(host.match); guest.step(guest.match)
+  assert.equal(host.match.stage, 'play')
+  assert.equal(guest.match.stage, 'play')
+})
+
 test('온라인 미니게임: 게스트의 짧은 입력을 30Hz로 보내고 두 화면에서 방장 결과만 한 번 정산한다', {timeout: 6000}, async t => {
   const {host, guest, both, mg} = await startMinigame(t, 'token-rush')
   guest.step(guest.match, 'a')
@@ -342,7 +354,7 @@ test('미니게임: 팀 안내가 닫히는 도중 규칙 카드가 함께 나�
   const board = new BoardScene(app, roster.slice(0, 4).map(({login: id, name}, seat) => ({id, name, seat, cpu: true})))
   const scene = new MinigameScene(app, {mg, board, pending: {kind: '4way'}})
   scene.enter()
-  app.step(scene, null, 1.6); app.step(scene, null, 0.12)
+  app.step(scene, null, 1.95); app.step(scene, null, 0.12)
   const mid = labels(scene)
   assert.ok(mid.has('FREE FOR ALL') && mid.has('HOW TO PLAY'))
   app.step(scene, null, 0.3)

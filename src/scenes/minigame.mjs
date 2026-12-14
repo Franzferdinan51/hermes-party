@@ -16,12 +16,13 @@ import {seatOrderedPlayers, minigameInput} from './seats.mjs'
 const TEAM_COL = {A: '#3D5CF2', B: '#F26D6D'}
 const TEAM_NAME = {'1v3': ['SOLO', 'TEAM'], '2v2': ['BLUE', 'RED'], duel: ['CHALLENGER', 'RIVAL']}
 export const RULES_AUTO = 4
+export const RULES_AUTO_ONLINE = 12
 export const FINISH_HOLD = 2.4
-export const RESULT_HOLD = 1.6
+export const RESULT_HOLD = 1.8
 export const PRACTICE_SEC = 10
 
 // 앱이 이미 배속을 적용한 시계다. 비행과 도착음, 숫자 변경은 같은 시간표를 쓴다.
-const PAY = 1.3, SWAP = 2.6, RETURN = 3.9
+const PAY = 1.45, SWAP = 2.95, RETURN = 4.9
 const cardX = (slot, n) => 320 + (slot - (n - 1) / 2) * 156
 const CARD_Y = 280
 
@@ -258,7 +259,7 @@ export class MinigameScene {
       if (!net.isHost) return null
       const input = this.app.input
       const click = input.takeTaps().some(tap => howtoTap(tap) === 'start')
-      if (click || input.anyTake('a') || input.code('Space') || this.stageT >= RULES_AUTO) {
+      if (click || input.anyTake('a') || input.code('Space') || this.stageT >= RULES_AUTO_ONLINE) {
         this.relay.started = net.send('mg_state', {match, start: true})
         if (this.relay.started) return 'start'
       }
@@ -325,7 +326,7 @@ export class MinigameScene {
 
   *flow() {
     // Teams card.
-    yield 1.6
+    yield 1.95
     this.anim.open = false
     while (!this.anim.closed) yield 0
     this.showHowTo()
@@ -716,7 +717,8 @@ export class MinigameScene {
       this.drawRules(g)
       if (this.viewerSeat !== null) this.drawPCControls(g)
       else this.players.forEach((pl, i) => this.drawControls(g, pl, i))
-      const left = Math.max(0, Math.ceil(RULES_AUTO - this.stageT))
+      const autoSec = this.relay ? RULES_AUTO_ONLINE : RULES_AUTO
+      const left = Math.max(0, Math.ceil(autoSec - this.stageT))
       if (this.relay && !this.relay.net.isHost) {
         text(g, 'Waiting for the host to start…', 320, 334, {size: 14, color: C.marble, align: 'center'})
       } else if (this.relay || this.humanSeats().length) {

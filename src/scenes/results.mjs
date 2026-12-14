@@ -6,8 +6,8 @@ import {C, SEAT, POSE, MC_POSE, drawHost, text, starIcon, coinIcon, rankMedal, c
 import {Anim, pop} from '../ui/widgets.mjs'
 import {Co, clamp, lerp, easeInOut, easeOut, easeOutBack, easeOutBounce} from '../ui/util.mjs'
 
-const INTRO = 2.8, CATEGORY = 0.74, REVEAL = 1.8, FLIGHT = 2.02, LAND = 2.74, SWAP = 3.16, AWARD_TIME = 5.1
-const STAMP = 0.46, FALL = 0.68, MOVE = 0.56
+const INTRO = 3.0, CATEGORY = 1.05, REVEAL = 2.15, FLIGHT = 2.37, LAND = 3.10, SWAP = 3.55, AWARD_TIME = 5.55
+const STAMP = 0.72, FALL = 0.82, MOVE = 0.68
 const BOX_Y = 201, AWARD_Y = 232
 const spacing = [0, 0, 196, 178, 150], sizes = [0, 1.26, 1.26, 1.12, 1]
 const CATEGORIES = {

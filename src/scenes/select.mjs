@@ -378,7 +378,7 @@ export class SelectScene {
       }
     }
     const on = this.on
-    if (on.length && on.every(s => s.locked && !s.pending && s.lockT > 0.5)) {
+    if (on.length && on.every(s => s.locked && !s.pending && s.lockT > 0.95)) {
       if (!this.net) this.showReady()
       else if (this.net.isHost) this.sentBoard = this.net.send('enter_board', {players: this.lineup()})
     }

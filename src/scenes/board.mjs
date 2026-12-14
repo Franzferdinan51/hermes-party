@@ -37,7 +37,7 @@ const ITEM_HELP = {'double-dice': 'Roll two dice', 'triple-dice': 'Roll three di
 function playerPose(v) {
   if (v.reaction != null) return v.reaction
   if (v.hop > 0) {
-    const left = Math.floor(v.walk / 0.09) % 2 === 0
+    const left = Math.floor(v.walk / 0.11) % 2 === 0
     if (v.north) return left ? POSE.BACK_L : POSE.BACK_R
     return left ? POSE.WALK_L : POSE.WALK_R
   }
@@ -166,7 +166,7 @@ class ShopMenu extends Menu {
     })
   }
 }
-const STEP_T = 0.21, COIN_BEAT = 0.16
+const STEP_T = 0.29, COIN_BEAT = 0.20
 const SCALE = 0.76                 // ~73 px tall characters (sprites are ~96 px); khope: bigger
 const TILE = 56                    // 엔진 좌표가 곧 타일 중심이다.
 const FAN = 52                     // x spacing of players sharing a space (73 px chars; 44 still overlapped 4-up)
@@ -522,9 +522,9 @@ export class BoardScene {
     this.aim({x: WORLD_W / 2, y: WORLD_H / 2}, {zoom: OVERVIEW})
     for (const v of this.view.values()) v.coins = 0
     this.app.audio.jingle('turn_start')
-    yield* this.banner('OLYMPUS COLOSSEUM', {sub: `${this.rounds} Turns · Collect Stars!`, color: C.gold, hold: 1.8, y: 180})
+    yield* this.banner('OLYMPUS COLOSSEUM', {sub: `${this.rounds} Turns · Collect Stars!`, color: C.gold, hold: 2.0, y: 180})
     yield* this.shot({x: GEOMETRY.templeCx, y: GEOMETRY.templeCy}, {zoom: 1.12, dur: 1.4})
-    yield* this.banner('STAR SHRINE', {sub: '20 Coins for a Star!', color: C.gold, hold: 1.0, y: 270})
+    yield* this.banner('STAR SHRINE', {sub: '20 Coins for a Star!', color: C.gold, hold: 1.45, y: 270})
     yield* this.shot({x: start.x, y: start.y - 98}, {zoom: 1.10, dur: 1.8})
     for (const p of this.players) {
       this.v(p.id).jumpT = 0.45
@@ -543,14 +543,14 @@ export class BoardScene {
       this.floats.push(new Float(`+${coins}`, v.x, v.y - 86, {icon: 'coin', color: C.gold}))
     }
     this.updateStandings()
-    yield* this.banner(`${this.rules.startCoins} Coins Each!`, {color: C.gold, y: 100, hold: 1})
+    yield* this.banner(`${this.rules.startCoins} Coins Each!`, {color: C.gold, y: 100, hold: 1.45})
     yield* this.say('Bring me 20 coins and I will trade you a Star. Here is where it waits right now!', {seats: this.humanSeats()})
     const star = this.spaces.get(this.starSpace)
     this.app.audio.bgm('star_show')
     this.app.audio.prefetch('board')
     yield* this.shot({x: star.x, y: star.y - 40}, {zoom: 1.08, dur: 1, max: 4})
     this.starPop = 0
-    yield* this.banner(`FIRST STAR · ${landmarkOf(star)}!`, {color: C.gold, hold: 1.6, y: 286})
+    yield* this.banner(`FIRST STAR · ${landmarkOf(star)}!`, {color: C.gold, hold: 2.0, y: 286})
     yield* this.shot(this.focusOf(this.order[0]), {zoom: BOARD_ZOOM, dur: 0.9, max: 4})
     this.app.audio.sfx('turn_banner')
     yield* this.banner(`TURN 1/${this.rounds}`, {turn: true, sub: 'Let the games begin!'})
@@ -603,7 +603,7 @@ export class BoardScene {
     for (const v of this.view.values()) v.dice = null
     this.orderRanks = {start: this.t, rows}
     this.app.audio.sfx('turn_banner')
-    yield 1.2
+    yield 1.8
     this.orderRanks = null
     this.order = rows.map(row => row.id)
     const {rounds, bonusStars, startCoins} = this.rules
@@ -943,7 +943,7 @@ export class BoardScene {
     const {winner} = this.duelOutcome
     this.duelOutcome = null
     this.app.hp.stage = null
-    yield 0.4
+    yield 0.65
     yield* this.say(winner ? `${this.nameOf(winner)} wins the duel!` : 'A draw! Nobody pays.', {seats: this.turnSeats(player)})
     return {type: 'duel-result', winner}
   }
@@ -959,7 +959,7 @@ export class BoardScene {
     this.app.audio.prefetch('minigame_intro')
     this.app.audio.sfx('turn_banner')
     this.teamReveal = {...pending, start: this.t}
-    yield 1.1
+    yield 1.45
     this.teamReveal = null
     const {game, slots, target} = pickMinigame(pending.kind, this.app.rng, this.bag)
     this.app.hp.roulette = {kind: pending.kind, game: game.id}
@@ -999,7 +999,7 @@ export class BoardScene {
       return
     }
     const rest = this.settleMinigame(events)
-    yield 0.5
+    yield 0.75
     yield* this.play(rest)
     yield* this.loop()
   }
@@ -1026,7 +1026,7 @@ export class BoardScene {
       this.lastReward = this.t
       if (i + 1 < count) yield COIN_BEAT
     }
-    yield 0.55
+    yield 0.85
     this.coinPop = null
   }
 
@@ -1066,7 +1066,7 @@ export class BoardScene {
           this.cam.leadTarget = {x: (to.x - from.x) / len * LEAD, y: (to.y - from.y) / len * LEAD * 0.6}
         }
         const stride = Math.max(1, Math.hypot(to.x - from.x, to.y - from.y) / 130)
-        const duration = STEP_T * stride * (e.remaining === 0 ? 1.25 : 1)
+        const duration = STEP_T * stride * (e.remaining === 0 ? 1.3 : 1)
         let k = 0
         while (k < 1) {
           k = Math.min(1, k + this.dt / duration)
@@ -1090,13 +1090,13 @@ export class BoardScene {
         app.audio.sfx(e.amount < 0 ? 'coin_lose' : e.amount >= 10 ? 'coin_big' : e.amount === 1 ? 'coin_one' : 'coin_gain')
         this.lastReward = this.t
         this.updateStandings()
-        yield 0.45
+        yield 0.78
         return
       }
       case 'land': {
         const v = this.v(e.player)
         v.counter = null
-        v.jumpT = 0.45
+        v.jumpT = 0.62
         this.cam.leadTarget = {x: 0, y: 0}
         const kind = e.kind ?? e.base
         const color = {event: C.green, star: C.gold, duel: C.red, friend: SEAT[3]}[kind]
@@ -1104,7 +1104,7 @@ export class BoardScene {
         if (kind === 'event' || kind === 'friend') app.audio.sfx('bonus')
         if (kind === 'duel') app.audio.sfx('hit')
         if (color) yield* this.shot(this.focusOf(e.player), {zoom: REACT_ZOOM, dur: 0.6})
-        yield kind === 'event' ? 0.6 : 0.35
+        yield kind === 'event' ? 0.85 : 0.55
         return
       }
       case 'star-offer': {
@@ -1145,7 +1145,7 @@ export class BoardScene {
       case 'star-skip': {
         const v = this.v(e.player)
         this.floats.push(new Float('No Star', v.x, v.y - app.sprites.height(v.id, SCALE, POSE.SULK), {color: C.text}))
-        yield 0.3
+        yield 0.65
         yield* this.unzoom()
         return
       }
@@ -1180,7 +1180,7 @@ export class BoardScene {
         this.cam.leadTarget = {x: 0, y: 0}
         this.flash = {space: e.space, t: 0, color: C.green, dur: 0.6}
         app.audio.sfx('menu_ok')
-        yield 0.38
+        yield 0.65
         return
       case 'steal-item': {
         const from = this.v(e.target), to = this.v(e.player)
@@ -1194,7 +1194,7 @@ export class BoardScene {
         yield 1.1
         to.items.push(e.item); to.jumpT = 0.45
         app.audio.sfx('item')
-        yield 0.32
+        yield 0.65
         return
       }
       case 'trap-place': {
@@ -1203,7 +1203,7 @@ export class BoardScene {
         this.flash = {space: e.space, t: 0, color: SEAT[this.v(e.player).seat], dur: 0.85}
         app.audio.sfx('power_shot')
         yield* this.shot(s, {zoom: BOARD_ZOOM, dur: 0.55})
-        yield 0.36
+        yield 0.65
         yield* this.shot(this.focusOf(e.player), {zoom: BOARD_ZOOM, dur: 0.55})
         return
       }
@@ -1212,7 +1212,7 @@ export class BoardScene {
         this.lightning = {...e, start: this.t}
         this.v(e.player).jumpT = 0.45
         app.audio.sfx('hit')
-        yield 0.78
+        yield 1.05
         this.lightning = null
         return
       case 'event-resolved':
@@ -1222,7 +1222,7 @@ export class BoardScene {
       case 'swap-coins': {
         for (const v of [this.v(e.player), this.v(e.other)]) this.floats.push(new Float('Swap!', v.x, v.y - 60, {color: C.peri}))
         app.audio.sfx('item')
-        yield 0.5
+        yield 0.85
         return
       }
       case 'friend-pick':
@@ -1232,7 +1232,7 @@ export class BoardScene {
         yield* this.say(`${this.nameOf(e.player)} and ${this.nameOf(e.friend)} are friends! +5 coins each.`, {seats: this.turnSeats(e.player)})
         return
       case 'duel-pick':
-        yield* this.banner('DUEL CHALLENGE', {sub: 'Pick a rival and a stake!', color: C.red, hold: 0.9})
+        yield* this.banner('DUEL CHALLENGE', {sub: 'Pick a rival and a stake!', color: C.red, hold: 1.35})
         return
       case 'duel':
         yield* this.say(`${this.nameOf(e.player)} challenges ${this.nameOf(e.rival)} for ${e.stake} coins!`, {seats: this.turnSeats(e.player)})
@@ -1253,7 +1253,7 @@ export class BoardScene {
         // B3: whole-board overview for the Frenzy (friend spaces turn into duel spaces), then back.
         const back = this.follow
         yield* this.shot({x: WORLD_W / 2, y: WORLD_H / 2}, {zoom: OVERVIEW, dur: 1.0, max: 4})
-        yield* this.banner('LAST 5 TURNS!', {sub: 'Final 5 Frenzy', color: C.red, hold: 1.4})
+        yield* this.banner('LAST 5 TURNS!', {sub: 'Final 5 Frenzy', color: C.red, hold: 1.9})
         yield* this.say('It is the Final 5 Frenzy! Blue and red spaces give and take double coins, and Friend Spaces are now Duel Spaces!', {seats: this.humanSeats()})
         yield* this.shot(back ?? this.focusOf(this.order[0]), {zoom: BOARD_ZOOM, dur: 1.0, max: 4})
         return
@@ -1289,7 +1289,7 @@ export class BoardScene {
     this.starPop = 0
     this.aim({x: to.x, y: to.y - 40}, {zoom: 1.08, dur: 0.6})
     this.app.audio.sfx('bonus')
-    yield* this.banner(`NEW STAR · ${landmarkOf(to)}!`, {y: 39, color: C.gold, hold: 1.2})
+    yield* this.banner(`NEW STAR · ${landmarkOf(to)}!`, {y: 39, color: C.gold, hold: 1.7})
     this.starMeteor = null
     this.boardMusic()
     yield* this.shot(this.focusOf(player), {zoom: BOARD_ZOOM, dur: 0.9})

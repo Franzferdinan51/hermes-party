@@ -35,7 +35,7 @@ export class Roulette {
         this.step += 1
         this.index = (this.index + 1) % this.items.length
         const p = this.step / Math.max(1, this.steps)
-        this.interval = 0.05 + 0.42 * p ** 3
+        this.interval = 0.055 + 0.46 * p ** 3
         if (this.step >= this.steps) {
           this.stopped = true
           this.app.audio.sfx('menu_ok')
@@ -44,7 +44,7 @@ export class Roulette {
       return
     }
     this.after += dt
-    if (this.after > 1.2) this.anim.open = false
+    if (this.after > 1.75) this.anim.open = false
     if (this.anim.closed) this.done = true
   }
 
