@@ -2,10 +2,12 @@ import {C, FONT, SEAT, MC_POSE, drawHost, button, card, drawRays, drawSparkles, 
 import {PC_KEY_HELP} from '../ui/input.mjs'
 import {clamp, easeInOut, rngFrom} from '../ui/util.mjs'
 import {PLAY_MINUTES, RULE_PILLS, cycleRule} from './select.mjs'
+import {saveNickname} from './title.mjs'
 
 const HOLD = 1.5
 const MODES = ['open', 'cpu', 'off']
-const action = [426, 298, 194, 38], edit = [126, 300, 118, 34], exit = [20, 300, 96, 34], copy = [504, 21, 108, 30]
+const action = [426, 298, 194, 38], edit = [126, 300, 118, 34], exit = [20, 300, 96, 34]
+const mute = [426, 21, 72, 30], copy = [504, 21, 108, 30]
 const SEAT_BOUNDS = Array.from({length: 4}, (_, seat) => [20, 88 + seat * 50, 366, 44])
 const LOBBY_RULE_BOUNDS = RULE_PILLS.map((_, i) => [398, 88 + i * 66, 222, 58])
 const RULE_KEYS = RULE_PILLS.map(p => p.key)
@@ -102,6 +104,7 @@ export class LobbyScene {
   rename(value) {
     const name = value.trim()
     if (name && name !== this.lastSent && this.room.phase === 'lobby') {
+      saveNickname(name)
       this.net.setNickname(name)
       this.lastSent = name
     }
@@ -166,7 +169,7 @@ export class LobbyScene {
   }
 
   controls() {
-    const controls = new Map([['exit', exit], ['edit', edit], ['action', action], ['copy', copy]])
+    const controls = new Map([['exit', exit], ['edit', edit], ['action', action], ['mute', mute], ['copy', copy]])
     for (const s of this.room.seats) {
       if (s.seat === this.seat || (this.net.isHost && !s.connected)) controls.set(s.seat, SEAT_BOUNDS[s.seat])
     }
@@ -181,16 +184,17 @@ export class LobbyScene {
     const player = seats.includes(key), footer = FOOTER.indexOf(key)
     if (dx) {
       if (footer >= 0) return FOOTER[clamp(footer + dx, 0, FOOTER.length - 1)]
-      if (key === 'copy') return dx < 0 ? seats[0] : key
+      if (key === 'copy') return dx < 0 ? 'mute' : key
+      if (key === 'mute') return dx > 0 ? 'copy' : seats[0]
       // 두 열의 행 수가 다르므로 반대 열에서 중심 높이가 가장 가까운 행을 찾는다.
       const targets = player && dx > 0 ? rules : !player && dx < 0 ? seats : []
       const distance = k => Math.abs(midY(controls.get(k)) - midY(controls.get(key)))
       return targets.length ? targets.reduce((a, b) => distance(a) <= distance(b) ? a : b) : key
     }
-    if (key === 'copy') return dy > 0 ? column[0] : 'action'
+    if (key === 'copy' || key === 'mute') return dy > 0 ? column[0] : 'action'
     if (footer >= 0) return dy > 0 ? 'copy' : (key === 'action' ? column : seats).at(-1)
     const rows = player ? seats : rules
-    return rows[rows.indexOf(key) + dy] ?? (dy < 0 ? 'copy' : player ? 'edit' : 'action')
+    return rows[rows.indexOf(key) + dy] ?? (dy < 0 ? (player ? 'mute' : 'copy') : player ? 'edit' : 'action')
   }
 
   activate(key, step = 1) {
@@ -198,6 +202,12 @@ export class LobbyScene {
     if (key === 'exit') { this.leaving = true; this.app.leaveRoom(); return }
     if (key === 'action' && net.isHost && !this.canStart) {
       this.app.audio.sfx('menu_back'); this.note('Waiting for guests.'); return
+    }
+    if (key === 'mute') {
+      const muted = this.app.audio.toggleMuted?.() ?? !this.app.audio.muted
+      if (!muted) this.app.audio.sfx('menu_ok')
+      this.note(muted ? 'Sound muted.' : 'Sound on.')
+      return
     }
     this.app.audio.sfx('menu_ok')
     if (key === 'copy') return void this.copy()
@@ -285,8 +295,10 @@ export class LobbyScene {
     text(g, this.room.code, 75, 43, {size: 24, mono: true, color: C.white, shadow: null})
     text(g, `${count}/4 READY`, 161, 39, {size: 12, color: C.green, shadow: null})
     g.fillStyle = C.dim; g.fillRect(248, 24, 1, 22)
-    text(g, this.inviteLink.replace(/^https?:\/\//, ''), 262, 39,
-      {size: 12, mono: true, color: MUTED, weight: 500, shadow: null, maxWidth: 230})
+    text(g, this.inviteLink.replace(/^https?:\/\//, ''), 258, 39,
+      {size: 11, mono: true, color: MUTED, weight: 500, shadow: null, maxWidth: 162})
+    button(g, ...mute, this.app.audio.muted ? 'Muted' : 'Sound',
+      {r: 4, size: 12, color: this.app.audio.muted ? C.dim : C.peri, active: active === 'mute'})
     button(g, ...copy, 'Copy Invite', {r: 4, active: active === 'copy'})
 
     text(g, 'PLAYERS', 20, 79, {size: 14, weight: 900, color: C.white})
@@ -341,10 +353,10 @@ export class LobbyScene {
     }
     const label = s.connected ? s.nickname : s.mode === 'cpu' ? 'Computer' : s.mode === 'open' ? 'Empty seat' : 'Not playing'
     if (!me || !this.field) {
-      text(g, label, 96, cy + 5, {size: 15, color: s.connected ? C.white : MUTED, maxWidth: me ? 124 : 166, shadow: null})
+      text(g, label, 96, cy + 5, {size: 15, color: s.connected ? C.white : MUTED, maxWidth: me ? 114 : 166, shadow: null})
       if (me) {
-        pill(g, 228, cy - 9, 36, 18, {r: 3, fill: '#383D74', border: C.peri})
-        text(g, 'YOU', 246, cy + 4, {size: 10, color: C.white, align: 'center', shadow: null})
+        pill(g, 214, cy - 9, 52, 18, {r: 3, fill: '#383D74', border: focus ? C.white : C.peri})
+        text(g, 'YOU ✎', 240, cy + 4, {size: 10, color: C.white, align: 'center', shadow: null})
       }
     }
     const status = !s.connected ? s.mode.toUpperCase() : host ? 'HOST · READY' : s.ready ? 'READY ✓' : 'WAITING'

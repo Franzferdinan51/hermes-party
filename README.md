@@ -1,18 +1,24 @@
 # Hermes Party
 
 A browser party board game in the Mario Party DS style, made as a gift for the Nous Research / Hermes Agent developers.
-Pick a developer, roll dice around the Olympus Colosseum for 10 turns, play a minigame after every round, and collect coins and Stars. Nous Girl hosts.
+Pick a developer, roll dice around the Olympus Colosseum for **5, 10, 15, or 20 turns**, play a minigame after every round, and collect coins and Stars. Nous Girl hosts.
 
 Vanilla ES modules + Canvas 2D. No build step and no runtime dependencies.
 
 ## Play
 
 ```sh
-python3 -m http.server 8765 --bind 127.0.0.1
-# open http://127.0.0.1:8765/index.html
+node server/index.mjs
+# Default: HOST=0.0.0.0, PORT=8765 (or PORT=4173 node server/index.mjs)
+# open http://127.0.0.1:8765
 ```
 
-The first click or key press unlocks audio. Choose **LOCAL PLAY** for a shared keyboard. A static HTTP server is enough for local play and autoplay; LAN rooms require the Node server below.
+The first click or key press unlocks audio. Choose **LOCAL PLAY** for a solo or shared-keyboard match, **CREATE ROOM** to host a LAN room with your nickname, or **JOIN ROOM** to enter a 5-character room code. A static HTTP server is enough for local play and autoplay; LAN rooms use the built-in Node server above.
+
+### Controls
+
+- **Solo & LAN (Personal PC default):** **Arrows** (or `WASD`) to move · **`C`** (or `Enter` / `Space` / `Z` / click) to confirm/action · **`X`** (or `Esc` / `Backspace`) to cancel/back · **`P`** on the How-to-Play card for 10 s practice.
+- **Local multi-human shared keyboard:**
 
 | seat | move | A | back |
 | --- | --- | --- | --- |
@@ -21,27 +27,29 @@ The first click or key press unlocks audio. Choose **LOCAL PLAY** for a shared k
 | P3 | I J K L | H | U |
 | P4 | numpad 8 4 5 6 | numpad 0 | numpad . |
 
-A mouse click or tap counts as P1's `A`. On character select you can also click a face to move there and click it again to pick it.
+A mouse click or tap counts as the local player's `A`. On character select you can also click a face to move there and click it again to pick it.
 
-Flow: title → seats (each HUMAN / CPU / OFF, 1-4 on, START needs a human, or WATCH CPUS) → character select (35 developers + Random, no duplicates) → order roll → 10 turns on the board → minigame roulette, teams card, How-to-Play card, minigame, [awards ceremony](#after-the-round) after every round → Final 5 Frenzy from turn 6 (friend spaces become duel spaces; a duel is a real 2-player duel minigame) → bonus stars → podium → Play again.
+### Party Rules & Flow
 
-URL options: `?seed=N` gives a reproducible game, `?mute=1` turns audio off, and `?auto=1&speed=8&seed=7` runs autoplay (4 random CPUs, muted, everything sped up). Autoplay keeps `window.__HP = {scene, stage, round, rounds, standings, events, errors, minigamesPlayed, duelsPlayed, transitions, maxCovered, bgmLog}` up to date.
+Flow: title → **Party Room / Seats** (5/10/15/20 turns with estimated playtime `~12m/~22m/~33m/~44m`, Bonus Stars `Classic 3` / `Party 6` / `Off`, Start Coins `10/20/30c`) → character select (**35 developers** × 12 motion poses + Random, no duplicates) → order roll → turns on the board → minigame roulette, teams card, How-to-Play card, minigame, 2.4 s `FINISH!` hold & [awards ceremony](#after-the-round) → **Final Frenzy** (turn 4 on 5T; last 5 turns on 10/15/20T; friend spaces become duel spaces) → direct fade to the **Theater Grand Finale** (Bonus Star roulette → 4→3→2→1 elimination box showdown → crown & fireworks → **Match Stats**) → Play again / return to the same LAN lobby.
 
-How to Play: before every minigame (and duel) an MPDS-style card shows the game's HD-2D background as a preview picture, the rules, a controls row with each human seat's key caps (team colours for 1 vs 3, 2 vs 2 and duels) and **A: Start · B: Practice**. Practice runs the real game for 10 s without scoring, then returns to the card; it can be repeated. With CPUs only the card starts by itself after 4 s.
+URL options: `?join=CODE` (or `?room=CODE`) opens the Join Room dialog with the code pre-filled, `?seed=N` gives a reproducible local game, `?mute=1` starts muted (toggleable in the Party Room), and `?auto=1&speed=8&seed=7` runs autoplay. Autoplay keeps `window.__HP = {scene, stage, round, rounds, standings, events, errors, minigamesPlayed, duelsPlayed, transitions, maxCovered, bgmLog}` up to date.
+
+How to Play: before every minigame (and duel) an MPDS-style card shows the game's HD-2D background as a preview picture, the rules, a controls row with key caps (team colours for 1 vs 3, 2 vs 2 and duels), and **Start / Practice**. Practice runs the real game for 10 s without scoring, then returns to the card; press `X` to exit practice early. With CPUs only the card starts by itself after 4 s.
 
 ## LAN multiplayer
 
-From the repository root, run the built-in HTTP and WebSocket server on **one** computer. No `npm install` is needed.
+From the repository root, run the built-in HTTP and WebSocket server on **one** computer. No `npm install` is needed. It dynamically resolves current LAN URLs on `/api/info`, serves `/health`, and caches static assets with weak `ETag` (`304 Not Modified`).
 
 ```sh
 node server/index.mjs
 # Default: HOST=0.0.0.0, PORT=8765. Stop with Ctrl+C.
 ```
 
-1. Open `http://localhost:8765` on that computer, unlock audio and choose **CREATE ROOM**. Share the five-character room code and the printed `LAN:` URL (also available in the lobby). Other devices need the LAN address, not `localhost`.
-2. On the same network, open that URL on each guest's device, choose **JOIN ROOM**, check the server address, then enter the code and a nickname. Edit your name in the lobby; changes appear on all screens immediately.
-3. The host can cycle empty seats through **OPEN → CPU → OFF**. Open seats become CPUs at start. All guests press **READY**, then the host presses **START**. Wait for **게임 입장 중...** and pick different characters.
-4. Each browser controls one seat using any of the keyboard layouts above. Hit your own opening block; the host confirms turn order and drives the CPUs. Only the active seat chooses board actions or plays a green event. Everyone plays the round minigame together; the host starts it from the rules card or it starts automatically after four seconds.
+1. Open `http://localhost:8765` on the host computer, unlock audio, choose **CREATE ROOM**, enter your nickname (saved in the browser), and click **Copy Invite** in the 2-column Party Room. This copies a one-click invite URL (`http://<LAN-IP>:<PORT>/?join=<CODE>`).
+2. On the same network, guests open that invite link — **JOIN ROOM** opens automatically with the room code pre-filled and their saved nickname ready. Click your own row (`YOU ✎`) or **Edit Name** in the lobby to rename at any time, or toggle **Sound / Muted** in the top bar.
+3. The host cycles empty seats (**OPEN → CPU → OFF**) on the left column and sets **MATCH RULES** (**TURNS**, **BONUS STARS**, **START COINS**) on the right column. Open seats become CPUs at start. All guests press **READY**, then the host presses **START GAME**.
+4. After the **Theater Grand Finale**, the host can press **Lobby** to bring everyone back to the same room with the same code, members, and rules for an instant rematch without reconnecting.
 
 Keep the server running and the game tabs visible. A disconnected player's seat becomes a CPU and another player can inherit hosting. There is no mid-match rejoin. Rooms live in memory; use a trusted LAN, not a public port forward. The server checks seat ownership and relays actions, not game rules. The shared match seed replaces `?seed=` online.
 

@@ -538,6 +538,55 @@ test('타이틀: 방 생성은 로컬 좌석이 아니라 방장 입장을 요�
   assert.equal(app.next, undefined)
 })
 
+test('입장 닉네임: CREATE ROOM 모달과 localStorage 저장이 다음 JOIN ROOM까지 이어진다', t => {
+  const store = new Map()
+  browserGlobal(t, 'localStorage', {
+    getItem: k => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+  })
+  let focused
+  const nickname = {value: '', focus() { focused = this }, select() {}}
+  const form = {elements: {server: {}, code: {}, nickname}}
+  const dialog = {style: {}, setAttribute() {}, showModal() {}, close() {}, remove() {},
+    querySelector: tag => tag === 'form' ? form : {}}
+  browserGlobal(t, 'location', new URL('http://localhost:8765/'))
+  browserGlobal(t, 'document', {createElement: () => dialog, body: {append() {}}})
+  const app = shell(), scene = new TitleScene(app)
+  app.step(scene, {x: 320, y: 300}); app.step(scene, null, 1)
+  app.step(scene, {x: 140, y: 300})
+  assert.equal(scene.dialog, dialog)
+  assert.equal(form.elements.nickname.value, 'Host')
+  assert.equal(focused, nickname)
+  form.elements.nickname.value = 'KamiHost'
+  form.onsubmit({preventDefault() {}})
+  assert.deepEqual(app.request, {nickname: 'KamiHost'})
+  assert.equal(store.get('hermes-party:nickname'), 'KamiHost')
+  scene.leave()
+  const app2 = shell(), scene2 = new TitleScene(app2)
+  scene2.openJoin('ABC12')
+  assert.equal(form.elements.nickname.value, 'KamiHost')
+  scene2.leave()
+})
+
+test('로비: 상단 Sound/Muted 버튼과 YOU ✎ 배지가 동작한다', {timeout: 4000}, async t => {
+  const [app] = await pair(t)
+  app.audio.muted = false
+  app.audio.toggleMuted = () => (app.audio.muted = !app.audio.muted)
+  const lobby = new LobbyScene(app, app.url)
+  lobby.enter(); t.after(() => lobby.leave())
+  const before = labels(lobby)
+  assert.ok(before.has('Sound'))
+  assert.ok(before.has('YOU ✎'))
+  app.step(lobby, {x: 462, y: 36})
+  assert.equal(app.audio.muted, true)
+  const muted = labels(lobby)
+  assert.ok(muted.has('Muted'))
+  assert.ok(muted.has('Sound muted.'))
+  app.step(lobby, {x: 462, y: 36})
+  assert.equal(app.audio.muted, false)
+  assert.ok(labels(lobby).has('Sound'))
+})
+
 test('로비: 연결을 끊어도 페이드가 끝날 때까지 방장과 좌석 표시가 유지된다', {timeout: 4000}, async t => {
   const [app] = await pair(t)
   const lobby = new LobbyScene(app)
@@ -547,7 +596,7 @@ test('로비: 연결을 끊어도 페이드가 끝날 때까지 방장과 좌석
   app.step(lobby, 'back')
   assert.equal(app.net.room, null)
   const fading = labels(lobby)
-  assert.ok(fading.has('START GAME') && fading.has('P1') && fading.has('YOU') && fading.has('HOST · READY'))
+  assert.ok(fading.has('START GAME') && fading.has('P1') && fading.has('YOU ✎') && fading.has('HOST · READY'))
 })
 
 test('로비: 게스트 방향키로 준비 버튼에 돌아와 C로 준비하고 X로 나간다', {timeout: 4000}, async t => {
@@ -741,7 +790,10 @@ if (process.env.LOBBY_SHOTS) test('실서버 두 탭: 입장·준비·로딩·�
   await g.waitForFunction(() => document.querySelector('canvas').getBoundingClientRect().height === 648)
   assert.deepEqual(await g.locator('canvas').boundingBox(), {x: 24, y: 0, width: 1152, height: 648})
   await g.setViewportSize({width: 1280, height: 720})
-  await shot(h, 'title'); await tap(h, 142, 306); await at(h, 'lobby')
+  await shot(h, 'title'); await tap(h, 142, 306)
+  await h.waitForFunction(() => __APP.scene.dialogAnim === 1); await shot(h, 'create')
+  await h.getByLabel('Nickname').fill('Host'); await h.getByRole('button', {name: 'Create', exact: true}).click()
+  await at(h, 'lobby')
   const {code, lan} = await h.evaluate(() => ({code: __APP.net.room.code, lan: __APP.scene.url}))
   assert.equal(code.length, 5); assert.equal(lan, server.lanUrls[0] ?? url)
   await tap(h, 558, 35); await h.waitForFunction(() => __APP.scene.message?.includes('copied'))

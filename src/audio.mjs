@@ -56,6 +56,32 @@ export class AudioDirector {
 
   get unlocked() { return !!this.ctx && this.ctx.state === 'running' }
 
+  setMuted(muted) {
+    const next = !!muted
+    if (this.muted === next) return this.muted
+    this.muted = next
+    this.log('mute', {muted: next})
+    if (next) {
+      if (this.master && this.ctx) {
+        this.master.gain.setValueAtTime(0, this.ctx.currentTime)
+      }
+      if (this.ctx?.state === 'running') this.ctx.suspend?.().catch?.(() => {})
+    } else {
+      if (this.master && this.ctx) {
+        this.master.gain.setValueAtTime(0.9, this.ctx.currentTime)
+      }
+      this.unlock()
+      if (!this.current && this.wanted) {
+        const slot = this.wanted
+        this.wanted = null
+        this.bgm(slot)
+      }
+    }
+    return this.muted
+  }
+
+  toggleMuted() { return this.setMuted(!this.muted) }
+
   /** Call from a user gesture. Creates/resumes the context. */
   unlock() {
     if (this.muted) return false

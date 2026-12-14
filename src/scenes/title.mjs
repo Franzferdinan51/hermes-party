@@ -5,10 +5,24 @@ import {easeInOut, clamp} from '../ui/util.mjs'
 
 const MODES = ['CREATE ROOM', 'LOCAL PLAY', 'JOIN ROOM']
 const left = i => 62 + i * 178
+const NICK_KEY = 'hermes-party:nickname'
 const ERRORS = {
   ROOM_NOT_FOUND: 'Room not found. Check the code and server.', ROOM_FULL: 'Room full. Ask the host to open a seat.',
   ALREADY_STARTED: 'This match has already started.', INVALID_NICKNAME: 'Enter a name (1–16 characters).',
   BAD_URL: 'Enter a server URL such as http://192.168.1.5:8765.',
+}
+
+export function savedNickname(fallback = 'Guest') {
+  try {
+    const value = globalThis.localStorage?.getItem?.(NICK_KEY)?.trim()
+    return value ? value.slice(0, 16) : fallback
+  } catch { return fallback }
+}
+
+export function saveNickname(name) {
+  const value = String(name ?? '').trim().slice(0, 16)
+  if (!value) return
+  try { globalThis.localStorage?.setItem?.(NICK_KEY, value) } catch { /* ignore storage restrictions */ }
 }
 
 function serverURL(value) {
@@ -97,6 +111,58 @@ export class TitleScene {
     }
   }
 
+  openCreate() {
+    if (!globalThis.document?.createElement) return void this.connect({nickname: savedNickname('Host')})
+    this.closing = false
+    const d = this.dialog = document.createElement('dialog')
+    d.setAttribute('aria-labelledby', 'create-title')
+    d.style.cssText = `border:2px solid ${C.lilac};border-radius:6px;background:#121434;
+      color:${C.white};font:600 16px ${FONT};width:min(350px,78vw);padding:22px;max-height:80vh;opacity:0`
+    d.innerHTML = `<style>
+      dialog::backdrop{background:transparent}
+      #create-title{font-size:24px;margin:0 0 16px;border-left:4px solid ${C.green};padding-left:10px}
+      #create-room label{display:block;color:#C9CDF7;font-size:14px}
+      #create-room input,#create-room button{box-sizing:border-box;font:600 16px ${FONT};color:${C.white};
+        background:#202450;padding:10px 12px;border:2px solid ${C.dim};border-radius:4px}
+      #create-room input{width:100%;display:block;margin:6px 0 16px}
+      #create-room input::placeholder{color:#A9AED6;font:500 15px ${FONT}}
+      #create-room input:focus,#create-room button:focus-visible{outline:2px solid ${C.white};outline-offset:2px}
+      #create-room button{cursor:pointer;width:48%;font-weight:800;border-color:${C.green};background:${C.green};color:${C.deep}}
+      #create-room button[type=button]{background:#202450;border-color:${C.peri};color:${C.white};margin-right:4%}
+      #create-room button:hover{border-color:${C.white}}
+      #create-room output{display:block;color:${C.marble};font-size:14px;padding:2px 0 6px}
+      #create-room output:not(:empty){padding-bottom:14px}
+    </style><form id="create-room"><h2 id="create-title">CREATE ROOM</h2>
+      <label>Nickname<input name="nickname" autofocus autocomplete="nickname" maxlength="16" placeholder="Your display name" required></label>
+      <output role="status"></output><button type="button">Cancel</button><button type="submit">Create</button></form>`
+    const form = d.querySelector('form')
+    form.elements.nickname.value = savedNickname('Host')
+    form.onsubmit = e => {
+      e.preventDefault()
+      if (this.leaving) return
+      const nickname = form.elements.nickname.value.trim()
+      if (!nickname) {
+        d.querySelector('output').textContent = ERRORS.INVALID_NICKNAME
+        form.elements.nickname.focus(); return
+      }
+      saveNickname(nickname)
+      this.connect({nickname})
+    }
+    d.onpointerdown = e => e.stopPropagation()
+    d.onkeydown = e => {
+      e.stopPropagation()
+      if (e.target.tagName === 'INPUT' || this.leaving || e.isComposing || e.keyCode === 229 || e.repeat) return
+      if (e.code === 'KeyX') this.closeDialog()
+      else if (e.code === 'KeyC' && e.target.tagName === 'BUTTON') e.target.click()
+    }
+    d.oncancel = e => { e.preventDefault(); if (!this.leaving) this.closeDialog() }
+    d.querySelector('button').onclick = () => { if (!this.leaving) this.closeDialog() }
+    document.body.append(d)
+    d.showModal()
+    form.elements.nickname.focus()
+    form.elements.nickname.select()
+  }
+
   openJoin(invite = '') {
     this.closing = false
     const d = this.dialog = document.createElement('dialog')
@@ -126,6 +192,7 @@ export class TitleScene {
     const form = d.querySelector('form')
     form.elements.server.value = location.origin
     form.elements.code.value = invite
+    form.elements.nickname.value = savedNickname('Guest')
     form.onsubmit = e => {
       e.preventDefault()
       if (this.leaving) return
@@ -135,7 +202,9 @@ export class TitleScene {
         d.querySelector('output').textContent = ERRORS.BAD_URL
         server.focus(); return
       }
-      this.connect({url, code: code.value.toUpperCase(), nickname: nickname.value.trim()})
+      const cleanName = nickname.value.trim()
+      saveNickname(cleanName)
+      this.connect({url, code: code.value.toUpperCase(), nickname: cleanName})
     }
     // 초대 링크로 들어오면 타이틀 대신 대화창에서 첫 입력을 받는다.
     const interact = e => {
@@ -203,7 +272,7 @@ export class TitleScene {
       if (!inp.anyPressed('a')) return
     }
     this.app.audio.sfx('menu_ok')
-    if (this.cursor === 0) return void this.connect({nickname: 'Host'})
+    if (this.cursor === 0) return this.openCreate()
     if (this.cursor === 2) return this.openJoin()
     this.leaving = true
     this.app.startSelect()
