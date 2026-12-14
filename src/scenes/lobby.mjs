@@ -3,6 +3,7 @@ import {PC_KEY_HELP} from '../ui/input.mjs'
 import {clamp, easeInOut, rngFrom} from '../ui/util.mjs'
 import {PLAY_MINUTES, RULE_PILLS, cycleRule} from './select.mjs'
 import {saveNickname} from './title.mjs'
+import {isLoopbackOrigin} from '../net/p2p.mjs'
 
 const HOLD = 1.5
 const MODES = ['open', 'cpu', 'off']
@@ -65,8 +66,9 @@ export class LobbyScene {
   }
 
   async lanURL() {
-    // 다른 서버로 참가했다면 해당 주소가 이미 접속 가능한 주소다. 교차 출처 조회는 필요 없다.
-    if (!this.origin || (globalThis.location && this.origin !== location.origin)) return
+    // P2P 모드이거나 이미 외부 도메인/터널 주소로 접속했다면 현재 공개 초대 주소를 그대로 유지한다.
+    if (this.net?.mode === 'p2p' || !this.origin || !isLoopbackOrigin(this.origin)) return
+    if (globalThis.location && this.origin !== location.origin) return
     try {
       const res = await fetch(`${this.origin}/api/info`)
       if (!res.ok) return
@@ -82,7 +84,7 @@ export class LobbyScene {
 
   note(msg) { this.message = msg; this.until = this.t + 2 }
 
-  get inviteLink() { return `${this.url}/?join=${this.room.code}` }
+  get inviteLink() { return `${(this.url ?? '').replace(/\/$/, '')}/?join=${this.room.code}` }
 
   async copy() {
     const link = this.inviteLink

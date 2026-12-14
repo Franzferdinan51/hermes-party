@@ -10,6 +10,7 @@ import {DEFAULT_RULES} from './engine/engine.mjs'
 import {TitleScene} from './scenes/title.mjs'
 import {LobbyScene} from './scenes/lobby.mjs'
 import {NetClient} from './net/client.mjs'
+import {P2PGuestSocket, P2PHostSocket, hasRelayServer, isLoopbackOrigin, shareBaseURL} from './net/p2p.mjs'
 import {SelectScene} from './scenes/select.mjs'
 import {BoardScene} from './scenes/board.mjs'
 import {MinigameScene} from './scenes/minigame.mjs'
@@ -25,7 +26,7 @@ function readParams() {
   const speed = Math.max(0.25, Math.min(32, Number(q.get('speed')) || 1))
   const seedRaw = q.get('seed')
   const seed = seedRaw !== null && Number.isFinite(Number(seedRaw)) ? Math.trunc(Number(seedRaw)) : (Date.now() % 1e9)
-  return {auto, speed: auto || q.get('speed') ? speed : 1, seed, mute: auto || q.get('mute') === '1'}
+  return {auto, speed: auto || q.get('speed') ? speed : 1, seed, mute: auto || q.get('mute') === '1', p2p: q.get('p2p') === '1'}
 }
 
 class RoomClient extends NetClient {
@@ -51,9 +52,12 @@ class RoomClient extends NetClient {
 class App {
   constructor(canvas) {
     this.net = null
+    this.hasServer = null
     this.canvas = canvas
     this.g = canvas.getContext('2d')
     this.params = readParams()
+    if (!this.params.p2p) hasRelayServer().then(ok => { this.hasServer = ok })
+    else this.hasServer = false
     this.rng = rngFrom(this.params.seed)
     this.rules = DEFAULT_RULES
     this.hp = {
@@ -145,8 +149,15 @@ class App {
     if (missing.length) await this.assets.loadAll(missing)
   }
 
-  async startLobby({url = location.origin, code, nickname}) {
-    const net = new RoomClient(`${url.replace(/^http/, 'ws')}/ws`)
+  async startLobby({url, code, nickname}) {
+    const customServer = Boolean(url && url !== location.origin)
+    const relay = !this.params.p2p && (customServer || await hasRelayServer(location.origin))
+    this.hasServer = customServer ? this.hasServer : relay
+    const useP2P = !relay
+    const net = useP2P
+      ? new RoomClient(null, {socketFactory: () => code ? new P2PGuestSocket(code) : new P2PHostSocket()})
+      : new RoomClient(`${(url ?? location.origin).replace(/^http/, 'ws')}/ws`)
+    net.mode = useP2P ? 'p2p' : 'lan'
     try {
       if (code) await net.joinRoom(code, nickname)
       else await net.createRoom(nickname)
@@ -163,12 +174,15 @@ class App {
       const info = this.hp.players.find(p => p.seat === seat)
       if (info) info.cpu = true
     })
+    const lobbyBase = useP2P ? shareBaseURL()
+      : customServer ? url
+      : isLoopbackOrigin(location.origin) ? location.origin : shareBaseURL()
     const showLobby = () => {
       if (this.net !== net) return
       this.board?.offTakeover?.()
       this.board = null
       net.early.length = 0
-      this.go(new LobbyScene(this, url), 'fade')
+      this.go(new LobbyScene(this, lobbyBase), 'fade')
     }
     net.on('return_to_lobby', showLobby)
     showLobby()

@@ -37,7 +37,16 @@ URL options: `?join=CODE` (or `?room=CODE`) opens the Join Room dialog with the 
 
 How to Play: before every minigame (and duel) an MPDS-style card shows the game's HD-2D background as a preview picture, the rules, a controls row with key caps (team colours for 1 vs 3, 2 vs 2 and duels), and **Start / Practice**. Practice runs the real game for 10 s without scoring, then returns to the card; press `X` to exit practice early. With CPUs only the card starts by itself after 4 s.
 
-## LAN multiplayer
+## Online & LAN multiplayer
+
+### Option 1 — Browser P2P (zero server setup)
+
+When served from any static web host (such as GitHub Pages, or `python3 -m http.server` / `?p2p=1`), Hermes Party automatically runs in **browser P2P mode** using native WebRTC DataChannels (zero external dependencies):
+
+1. Player 1 opens the game URL, clicks **CREATE ROOM**, enters a nickname, and clicks **Copy Invite** in the Party Room (`https://<site>/?join=<CODE>`).
+2. Players 2–4 open that invite link (or click **JOIN ROOM** and enter the 5-character code + nickname) to connect directly to Player 1's browser room. No terminal, install, or server hosting is needed.
+
+### Option 2 — Built-in LAN server
 
 From the repository root, run the built-in HTTP and WebSocket server on **one** computer. No `npm install` is needed. It dynamically resolves current LAN URLs on `/api/info`, serves `/health`, and caches static assets with weak `ETag` (`304 Not Modified`).
 

@@ -6,8 +6,9 @@ function endpoint() {
 function failure(code) { return Object.assign(new Error(code), {code}) }
 
 export class NetClient {
-  constructor(url) {
+  constructor(url, {socketFactory} = {}) {
     this.url = url
+    this.socketFactory = socketFactory ?? null
     this.socket = null
     this.room = null
     this.seat = null
@@ -100,7 +101,7 @@ export class NetClient {
     if (this.pending) return Promise.reject(failure('BUSY'))
     return new Promise((resolve, reject) => {
       if (!this.connected) {
-        const socket = this.socket = new WebSocket(this.url ?? endpoint())
+        const socket = this.socket = this.socketFactory ? this.socketFactory() : new WebSocket(this.url ?? endpoint())
         socket.onopen = () => { if (this.socket === socket) this.send(request) }
         socket.onmessage = event => { if (this.socket === socket) this.receive(event.data) }
         socket.onclose = event => { if (this.socket === socket) this.reset('DISCONNECTED', event) }

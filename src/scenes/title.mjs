@@ -105,7 +105,10 @@ export class TitleScene {
       this.closeDialog()
     } catch (err) {
       this.leaving = false
-      this.error = ERRORS[err.code] ?? 'Cannot connect. Check the LAN address and run node server/index.mjs.'
+      const p2p = this.app.params?.p2p || this.app.hasServer === false
+      this.error = ERRORS[err.code] ?? (p2p
+        ? 'Cannot reach the host. Check the 5-character code or ask the host to recreate the room.'
+        : 'Cannot connect. Check the LAN address and run node server/index.mjs.')
       if (status) status.textContent = this.error
       this.app.audio.sfx('menu_back')
     }
@@ -165,14 +168,20 @@ export class TitleScene {
 
   openJoin(invite = '') {
     this.closing = false
+    const p2p = Boolean(this.app.params?.p2p || this.app.hasServer === false)
     const d = this.dialog = document.createElement('dialog')
     d.setAttribute('aria-labelledby', 'join-title')
     d.style.cssText = `border:2px solid ${C.lilac};border-radius:6px;background:#121434;
       color:${C.white};font:600 16px ${FONT};width:min(370px,78vw);padding:22px;max-height:80vh;opacity:0`
+    const serverField = p2p
+      ? `<details class="adv"><summary>Advanced: LAN Server (optional)</summary><label>Server URL<input name="server" inputmode="url" autocomplete="url"></label></details>`
+      : `<label>Server URL<input name="server" inputmode="url" autocomplete="url" required></label>`
     d.innerHTML = `<style>
       dialog::backdrop{background:transparent}
       #join-title{font-size:24px;margin:0 0 18px;border-left:4px solid ${C.peri};padding-left:10px}
       #join-room label{display:block;color:#C9CDF7;font-size:14px}
+      #join-room details.adv{margin:0 0 12px;color:#A9AED6;font-size:13px}
+      #join-room details.adv summary{cursor:pointer;margin-bottom:8px;user-select:none}
       #join-room input,#join-room button{box-sizing:border-box;font:600 16px ${FONT};color:${C.white};
         background:#202450;padding:10px 12px;border:2px solid ${C.dim};border-radius:4px}
       #join-room input{width:100%;display:block;margin:5px 0 14px}
@@ -185,9 +194,10 @@ export class TitleScene {
       #join-room output{display:block;color:${C.marble};font-size:14px;padding:2px 0 6px}
       #join-room output:not(:empty){padding-bottom:14px}
     </style><form id="join-room"><h2 id="join-title">JOIN ROOM</h2>
-      <label>Server URL<input name="server" inputmode="url" autocomplete="url" required></label>
+      ${p2p ? '' : serverField}
       <label>Room Code<input name="code" autofocus maxlength="5" pattern="[A-Za-z0-9]{5}" placeholder="5 characters" autocapitalize="characters" style="text-transform:uppercase" required></label>
       <label>Nickname<input name="nickname" autocomplete="nickname" maxlength="16" value="Guest" required></label>
+      ${p2p ? serverField : ''}
       <output role="status"></output><button type="button">Cancel</button><button type="submit">Join</button></form>`
     const form = d.querySelector('form')
     form.elements.server.value = location.origin
@@ -197,7 +207,8 @@ export class TitleScene {
       e.preventDefault()
       if (this.leaving) return
       const {server, code, nickname} = form.elements
-      const url = serverURL(server.value.trim())
+      const rawServer = server.value.trim()
+      const url = rawServer ? serverURL(rawServer) : location.origin
       if (!url) {
         d.querySelector('output').textContent = ERRORS.BAD_URL
         server.focus(); return
