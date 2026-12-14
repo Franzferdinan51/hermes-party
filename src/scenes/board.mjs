@@ -1874,10 +1874,10 @@ export class BoardScene {
         g = layer?.getContext('2d') ?? screen
       }
       g.save(); g.translate(g === screen ? x : 4, g === screen ? y : 4)
-      card(g, 0, 0, CARD_W, CARD_H, {r: 12, border: active ? C.white : accent,
+      card(g, 0, 0, CARD_W, CARD_H, {r: 5, border: active ? C.white : accent,
         top: active ? C.peri2 : C.indigo, glow: active ? 0.6 + 0.4 * pulse : 0, lineWidth: active ? 2 : 1.5})
       if (active && g.clip) {
-        g.save(); roundRectPath(g, 0, 0, CARD_W, CARD_H, 12); g.clip()
+        g.save(); roundRectPath(g, 0, 0, CARD_W, CARD_H, 5); g.clip()
         sweep(g, 0, 0, CARD_W, CARD_H, t, 2.8); g.restore()
       }
       // 코인과 별은 즉시 갱신한다. 얼굴만 보드 말과 같은 프레임을 사용한다.

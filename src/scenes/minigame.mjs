@@ -745,9 +745,9 @@ export class MinigameScene {
 
   drawPreview(g) {
     const t = this.t, x = 15, y = 43, w = 320, h = 180, cx = x + w / 2
-    card(g, x - 5, y - 5, w + 10, h + 10, {r: 18, border: C.marble, glow: 0.38, lineWidth: 2, top: C.peri2})
+    card(g, x - 5, y - 5, w + 10, h + 10, {r: 6, border: C.marble, glow: 0.38, lineWidth: 2, top: C.peri2})
     g.save()
-    roundRectPath(g, x, y, w, h, 16); g.clip?.()
+    roundRectPath(g, x, y, w, h, 4); g.clip?.()
     const bg = this.app.assets?.img(bgPath(this.mg.id))
     if (bg) {
       g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'
@@ -771,7 +771,7 @@ export class MinigameScene {
 
   drawRules(g) {
     const x = 355, w = 256
-    card(g, 345, 38, 281, 190, {r: 17, border: C.lilac, top: C.indigo, lineWidth: 2, rivets: true})
+    card(g, 345, 38, 281, 190, {r: 6, border: C.lilac, top: C.indigo, lineWidth: 2})
     // 조작 설명부터 공간을 확보하고, 가장 긴 팀전 규칙도 한 줄씩 모두 그린다.
     g.font = `bold 12px ${FONT}`
     const instructions = this.viewerSeat == null ? this.mg.controls :
@@ -802,7 +802,7 @@ export class MinigameScene {
 
   drawPCControls(g) {
     const seat = this.viewerSeat, pl = this.players.find(p => p.seat === seat), accent = SEAT[seat]
-    card(g, 18, 237, 604, 56, {r: 14, border: accent, top: C.indigo})
+    card(g, 18, 237, 604, 56, {r: 5, border: accent, top: C.indigo})
     pill(g, 77, 242, 35, 19, {fill: accent, border: accent})
     text(g, `P${seat + 1}`, 94, 256, {size: 12, align: 'center', color: C.deep, shadow: null})
     if (!pl) { // LAN에서 다른 두 사람의 결투를 관전 중이다.
@@ -832,7 +832,7 @@ export class MinigameScene {
     const team = this.teamOf(pl.id), accent = SEAT[pl.seat]
     const role = team ? TEAM_NAME[this.kind]?.[team === 'A' ? 0 : 1] : ''
     const tag = `P${pl.seat + 1}`
-    card(g, x, y, w, 66, {r: 14, border: team ? TEAM_COL[team] : accent,
+    card(g, x, y, w, 66, {r: 5, border: team ? TEAM_COL[team] : accent,
       top: team ? (team === 'A' ? '#2941A2' : '#882F51') : C.indigo})
     pill(g, x + 7, y + 6, 28, 16, {fill: accent, border: accent})
     text(g, tag, x + 21, y + 18, {size: 10, color: C.deep, shadow: null, align: 'center'})
@@ -996,7 +996,7 @@ export class MinigameScene {
       coins += to.id === c.id ? value : -value
       pulse = Math.max(pulse, 1 - age / 0.15)
     }
-    card(g, x - 72, y, 144, 50, {r: 12, border: badge ? C.gold : accent, lineWidth: 2, top: C.indigo, reward: badge})
+    card(g, x - 72, y, 144, 50, {r: 5, border: badge ? C.gold : accent, lineWidth: 2, top: C.indigo, reward: badge})
     app.sprites.head?.(g, c.id, x - 67, y + 5, 29)
     text(g, `P${pl.seat + 1}`, x - 53, y + 45, {color: accent, size: 11, align: 'center'})
     text(g, pl.name, x - 32, y + 17, {size: 12, color: C.white, maxWidth: 68})

@@ -134,7 +134,7 @@ export function card(g, x, y, w, h, opts = {}) {
 }
 
 export function pill(g, x, y, w, h, opts = {}) {
-  const {pulse = false, t = 0, gloss = false, r = Math.min(5, h / 2)} = opts
+  const {pulse = false, t = 0, gloss = false, r = Math.min(5, Math.max(2, Math.floor(h / 4)))} = opts
   // olympus.countdown이 넘기는 굵은 투톤 배지. 원래 박자·위치를 그대로 두고
   // 높이 안쪽에서만 리본을 펼친다. GO 때 배지가 넓어지면 날개도 따라 열린다.
   if (opts.lineWidth === 2 && opts.top === C.peri2 && opts.bottom === C.navy && h >= 24 && w <= h * 1.6) {
@@ -229,7 +229,7 @@ export function keyCap(g, label, x, y, color = C.lilac,
 export function rankMedal(g, rank, x, y, w = 28) {
   const metal = ['#FFD258', '#B8E5FF', '#FFAB77', '#C1B4FA'][rank - 1] ?? C.lilac
   const h = Math.round(w * 0.64)
-  card(g, x - w / 2, y - h / 2, w, h, {r: h / 2, top: C.white, bottom: metal,
+  card(g, x - w / 2, y - h / 2, w, h, {r: 3, top: C.white, bottom: metal,
     border: metal, lineWidth: 1, shadow: false})
   text(g, ordinal(rank), x, y + 1, {size: Math.round(w * 0.4), color: C.deep, weight: 900,
     align: 'center', base: 'middle', shadow: null, maxWidth: w - 4})
