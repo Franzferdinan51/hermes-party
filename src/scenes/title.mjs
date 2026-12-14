@@ -105,7 +105,7 @@ export class TitleScene {
       this.closeDialog()
     } catch (err) {
       this.leaving = false
-      const p2p = this.app.params?.p2p || this.app.hasServer === false
+      const p2p = options?.mode === 'p2p' || this.app.params?.p2p || this.app.hasServer === false
       this.error = ERRORS[err.code] ?? (p2p
         ? 'Cannot reach the host. Check the 5-character code or ask the host to recreate the room.'
         : 'Cannot connect. Check the LAN address and run node server/index.mjs.')
@@ -117,28 +117,51 @@ export class TitleScene {
   openCreate() {
     if (!globalThis.document?.createElement) return void this.connect({nickname: savedNickname('Host')})
     this.closing = false
+    const canLan = Boolean(!this.app.params?.p2p && this.app.hasServer)
+    let mode = 'p2p'
     const d = this.dialog = document.createElement('dialog')
     d.setAttribute('aria-labelledby', 'create-title')
     d.style.cssText = `border:2px solid ${C.lilac};border-radius:6px;background:#121434;
-      color:${C.white};font:600 16px ${FONT};width:min(350px,78vw);padding:22px;max-height:80vh;opacity:0`
+      color:${C.white};font:600 16px ${FONT};width:min(380px,82vw);padding:22px;max-height:80vh;opacity:0`
     d.innerHTML = `<style>
       dialog::backdrop{background:transparent}
-      #create-title{font-size:24px;margin:0 0 16px;border-left:4px solid ${C.green};padding-left:10px}
+      #create-title{font-size:24px;margin:0 0 14px;border-left:4px solid ${C.green};padding-left:10px}
+      #create-room .tabs{display:flex;gap:6px;margin:0 0 10px}
+      #create-room .tab{flex:1;padding:8px 10px;border:2px solid ${C.dim};border-radius:4px;background:#1A1E44;
+        color:#C0C6E8;font:700 13px ${FONT};cursor:pointer;width:auto}
+      #create-room .tab.on{border-color:${C.white};background:#2E326A;color:${C.white}}
+      #create-room .hint{margin:0 0 14px;color:#C0C6E8;font-size:12px;line-height:1.4}
       #create-room label{display:block;color:#C9CDF7;font-size:14px}
-      #create-room input,#create-room button{box-sizing:border-box;font:600 16px ${FONT};color:${C.white};
+      #create-room input,#create-room .act button{box-sizing:border-box;font:600 16px ${FONT};color:${C.white};
         background:#202450;padding:10px 12px;border:2px solid ${C.dim};border-radius:4px}
-      #create-room input{width:100%;display:block;margin:6px 0 16px}
+      #create-room input{width:100%;display:block;margin:6px 0 14px}
       #create-room input::placeholder{color:#A9AED6;font:500 15px ${FONT}}
       #create-room input:focus,#create-room button:focus-visible{outline:2px solid ${C.white};outline-offset:2px}
-      #create-room button{cursor:pointer;width:48%;font-weight:800;border-color:${C.green};background:${C.green};color:${C.deep}}
-      #create-room button[type=button]{background:#202450;border-color:${C.peri};color:${C.white};margin-right:4%}
+      #create-room .act{display:flex;gap:4%}
+      #create-room .act button{cursor:pointer;width:48%;font-weight:800;border-color:${C.green};background:${C.green};color:${C.deep}}
+      #create-room .act button[type=button]{background:#202450;border-color:${C.peri};color:${C.white}}
       #create-room button:hover{border-color:${C.white}}
       #create-room output{display:block;color:${C.marble};font-size:14px;padding:2px 0 6px}
-      #create-room output:not(:empty){padding-bottom:14px}
+      #create-room output:not(:empty){padding-bottom:12px}
     </style><form id="create-room"><h2 id="create-title">CREATE ROOM</h2>
+      ${canLan ? `<div class="tabs"><button type="button" class="tab on" data-mode="p2p">Online (Code)</button><button type="button" class="tab" data-mode="lan">LAN (Same Wi-Fi)</button></div>` : ''}
+      <p class="hint">Share the 5-character code — friends join from their own game anywhere.</p>
       <label>Nickname<input name="nickname" autofocus autocomplete="nickname" maxlength="16" placeholder="Your display name" required></label>
-      <output role="status"></output><button type="button">Cancel</button><button type="submit">Create</button></form>`
+      <output role="status"></output><div class="act"><button type="button" data-cancel>Cancel</button><button type="submit">Create</button></div></form>`
     const form = d.querySelector('form')
+    const hint = d.querySelector('.hint')
+    if (canLan) {
+      const tabs = [...d.querySelectorAll('.tab')]
+      for (const tab of tabs) {
+        tab.onclick = () => {
+          mode = tab.dataset.mode
+          for (const t of tabs) t.classList.toggle('on', t === tab)
+          hint.textContent = mode === 'p2p'
+            ? 'Share the 5-character code — friends join from their own game anywhere.'
+            : 'Share the LAN invite link — friends on the same Wi-Fi join in browser.'
+        }
+      }
+    }
     form.elements.nickname.value = savedNickname('Host')
     form.onsubmit = e => {
       e.preventDefault()
@@ -149,7 +172,7 @@ export class TitleScene {
         form.elements.nickname.focus(); return
       }
       saveNickname(nickname)
-      this.connect({nickname})
+      this.connect({nickname, mode})
     }
     d.onpointerdown = e => e.stopPropagation()
     d.onkeydown = e => {
@@ -159,7 +182,7 @@ export class TitleScene {
       else if (e.code === 'KeyC' && e.target.tagName === 'BUTTON') e.target.click()
     }
     d.oncancel = e => { e.preventDefault(); if (!this.leaving) this.closeDialog() }
-    d.querySelector('button').onclick = () => { if (!this.leaving) this.closeDialog() }
+    d.querySelector('[data-cancel]').onclick = () => { if (!this.leaving) this.closeDialog() }
     document.body.append(d)
     d.showModal()
     form.elements.nickname.focus()
@@ -168,38 +191,50 @@ export class TitleScene {
 
   openJoin(invite = '') {
     this.closing = false
-    const p2p = Boolean(this.app.params?.p2p || this.app.hasServer === false)
+    const hasServer = Boolean(!this.app.params?.p2p && this.app.hasServer)
+    const defaultLan = Boolean(invite && hasServer)
+    let mode = defaultLan ? 'lan' : 'p2p'
     const d = this.dialog = document.createElement('dialog')
     d.setAttribute('aria-labelledby', 'join-title')
     d.style.cssText = `border:2px solid ${C.lilac};border-radius:6px;background:#121434;
-      color:${C.white};font:600 16px ${FONT};width:min(370px,78vw);padding:22px;max-height:80vh;opacity:0`
-    const serverField = p2p
-      ? `<details class="adv"><summary>Advanced: LAN Server (optional)</summary><label>Server URL<input name="server" inputmode="url" autocomplete="url"></label></details>`
-      : `<label>Server URL<input name="server" inputmode="url" autocomplete="url" required></label>`
+      color:${C.white};font:600 16px ${FONT};width:min(380px,82vw);padding:22px;max-height:80vh;opacity:0`
     d.innerHTML = `<style>
       dialog::backdrop{background:transparent}
-      #join-title{font-size:24px;margin:0 0 18px;border-left:4px solid ${C.peri};padding-left:10px}
+      #join-title{font-size:24px;margin:0 0 14px;border-left:4px solid ${C.peri};padding-left:10px}
+      #join-room .tabs{display:flex;gap:6px;margin:0 0 12px}
+      #join-room .tab{flex:1;padding:8px 10px;border:2px solid ${C.dim};border-radius:4px;background:#1A1E44;
+        color:#C0C6E8;font:700 13px ${FONT};cursor:pointer;width:auto}
+      #join-room .tab.on{border-color:${C.white};background:#2E326A;color:${C.white}}
       #join-room label{display:block;color:#C9CDF7;font-size:14px}
-      #join-room details.adv{margin:0 0 12px;color:#A9AED6;font-size:13px}
-      #join-room details.adv summary{cursor:pointer;margin-bottom:8px;user-select:none}
-      #join-room input,#join-room button{box-sizing:border-box;font:600 16px ${FONT};color:${C.white};
+      #join-room .server-wrap[hidden]{display:none}
+      #join-room input,#join-room .act button{box-sizing:border-box;font:600 16px ${FONT};color:${C.white};
         background:#202450;padding:10px 12px;border:2px solid ${C.dim};border-radius:4px}
       #join-room input{width:100%;display:block;margin:5px 0 14px}
       #join-room input[name=code]{font:700 20px ui-monospace,monospace;letter-spacing:.12em}
       #join-room input::placeholder{color:#A9AED6;font:500 15px ${FONT};letter-spacing:normal;text-transform:none}
       #join-room input:focus,#join-room button:focus-visible{outline:2px solid ${C.white};outline-offset:2px}
-      #join-room button{cursor:pointer;width:48%;font-weight:800;border-color:${C.green};background:${C.green};color:${C.deep}}
-      #join-room button[type=button]{background:#202450;border-color:${C.peri};color:${C.white};margin-right:4%}
+      #join-room .act{display:flex;gap:4%}
+      #join-room .act button{cursor:pointer;width:48%;font-weight:800;border-color:${C.green};background:${C.green};color:${C.deep}}
+      #join-room .act button[type=button]{background:#202450;border-color:${C.peri};color:${C.white}}
       #join-room button:hover{border-color:${C.white}}
       #join-room output{display:block;color:${C.marble};font-size:14px;padding:2px 0 6px}
-      #join-room output:not(:empty){padding-bottom:14px}
+      #join-room output:not(:empty){padding-bottom:12px}
     </style><form id="join-room"><h2 id="join-title">JOIN ROOM</h2>
-      ${p2p ? '' : serverField}
+      <div class="tabs"><button type="button" class="tab${mode === 'p2p' ? ' on' : ''}" data-mode="p2p">Online (Code)</button><button type="button" class="tab${mode === 'lan' ? ' on' : ''}" data-mode="lan">LAN (Same Wi-Fi)</button></div>
+      <div class="server-wrap"${mode === 'p2p' ? ' hidden' : ''}><label>Server URL<input name="server" inputmode="url" autocomplete="url"></label></div>
       <label>Room Code<input name="code" autofocus maxlength="5" pattern="[A-Za-z0-9]{5}" placeholder="5 characters" autocapitalize="characters" style="text-transform:uppercase" required></label>
       <label>Nickname<input name="nickname" autocomplete="nickname" maxlength="16" value="Guest" required></label>
-      ${p2p ? serverField : ''}
-      <output role="status"></output><button type="button">Cancel</button><button type="submit">Join</button></form>`
+      <output role="status"></output><div class="act"><button type="button" data-cancel>Cancel</button><button type="submit">Join</button></div></form>`
     const form = d.querySelector('form')
+    const serverWrap = d.querySelector?.('.server-wrap')
+    const tabs = [...(d.querySelectorAll?.('.tab') ?? [])]
+    for (const tab of tabs) {
+      tab.onclick = () => {
+        mode = tab.dataset.mode
+        for (const t of tabs) t.classList.toggle('on', t === tab)
+        if (serverWrap) serverWrap.hidden = mode === 'p2p'
+      }
+    }
     form.elements.server.value = location.origin
     form.elements.code.value = invite
     form.elements.nickname.value = savedNickname('Guest')
@@ -207,15 +242,23 @@ export class TitleScene {
       e.preventDefault()
       if (this.leaving) return
       const {server, code, nickname} = form.elements
-      const rawServer = server.value.trim()
-      const url = rawServer ? serverURL(rawServer) : location.origin
-      if (!url) {
-        d.querySelector('output').textContent = ERRORS.BAD_URL
-        server.focus(); return
-      }
       const cleanName = nickname.value.trim()
+      const cleanCode = code.value.toUpperCase()
+      if (mode === 'lan') {
+        const rawServer = server.value.trim()
+        const url = rawServer ? serverURL(rawServer) : location.origin
+        if (!url) {
+          d.querySelector('output').textContent = ERRORS.BAD_URL
+          server.focus(); return
+        }
+        saveNickname(cleanName)
+        this.connect({url, code: cleanCode, nickname: cleanName, mode: 'lan'})
+        return
+      }
       saveNickname(cleanName)
-      this.connect({url, code: code.value.toUpperCase(), nickname: cleanName})
+      const payload = {url: location.origin, code: cleanCode, nickname: cleanName}
+      if (this.app.hasServer) payload.mode = 'p2p'
+      this.connect(payload)
     }
     // 초대 링크로 들어오면 타이틀 대신 대화창에서 첫 입력을 받는다.
     const interact = e => {
@@ -230,7 +273,8 @@ export class TitleScene {
       else if (e.code === 'KeyC' && e.target.tagName === 'BUTTON') e.target.click()
     }
     d.oncancel = e => { e.preventDefault(); if (!this.leaving) this.closeDialog() }
-    d.querySelector('button').onclick = () => { if (!this.leaving) this.closeDialog() }
+    const cancelBtn = d.querySelector('[data-cancel]') ?? d.querySelector('button')
+    if (cancelBtn) cancelBtn.onclick = () => { if (!this.leaving) this.closeDialog() }
     document.body.append(d)
     d.showModal()
     if (invite) {

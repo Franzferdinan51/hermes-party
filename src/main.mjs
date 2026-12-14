@@ -149,10 +149,14 @@ class App {
     if (missing.length) await this.assets.loadAll(missing)
   }
 
-  async startLobby({url, code, nickname}) {
+  async startLobby({url, code, nickname, mode}) {
     const customServer = Boolean(url && url !== location.origin)
-    const relay = !this.params.p2p && (customServer || await hasRelayServer(location.origin))
-    this.hasServer = customServer ? this.hasServer : relay
+    const wantLan = mode === 'lan' || customServer
+    const wantP2P = mode === 'p2p' || this.params.p2p
+    const relay = !wantP2P && (wantLan ? (customServer || await hasRelayServer(location.origin)) : false)
+    if (wantLan && !relay) {
+      const err = new Error('CONNECTION_FAILED'); err.code = 'CONNECTION_FAILED'; throw err
+    }
     const useP2P = !relay
     const net = useP2P
       ? new RoomClient(null, {socketFactory: () => code ? new P2PGuestSocket(code) : new P2PHostSocket()})

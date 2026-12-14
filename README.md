@@ -39,26 +39,30 @@ How to Play: before every minigame (and duel) an MPDS-style card shows the game'
 
 ## Online & LAN multiplayer
 
-### Option 1 — Browser P2P (zero server setup)
-
-When served from any static web host (such as GitHub Pages, or `python3 -m http.server` / `?p2p=1`), Hermes Party automatically runs in **browser P2P mode** using native WebRTC DataChannels (zero external dependencies):
-
-1. Player 1 opens the game URL, clicks **CREATE ROOM**, enters a nickname, and clicks **Copy Invite** in the Party Room (`https://<site>/?join=<CODE>`).
-2. Players 2–4 open that invite link (or click **JOIN ROOM** and enter the 5-character code + nickname) to connect directly to Player 1's browser room. No terminal, install, or server hosting is needed.
-
-### Option 2 — Built-in LAN server
-
-From the repository root, run the built-in HTTP and WebSocket server on **one** computer. No `npm install` is needed. It dynamically resolves current LAN URLs on `/api/info`, serves `/health`, and caches static assets with weak `ETag` (`304 Not Modified`).
+Run the game locally on your computer (`npm install` is not required):
 
 ```sh
+git clone https://github.com/rlaope/hermes-party.git
+cd hermes-party
 node server/index.mjs
-# Default: HOST=0.0.0.0, PORT=8765. Stop with Ctrl+C.
+# open http://localhost:8765
 ```
 
-1. Open `http://localhost:8765` on the host computer, unlock audio, choose **CREATE ROOM**, enter your nickname (saved in the browser), and click **Copy Invite** in the 2-column Party Room. This copies a one-click invite URL (`http://<LAN-IP>:<PORT>/?join=<CODE>`).
-2. On the same network, guests open that invite link — **JOIN ROOM** opens automatically with the room code pre-filled and their saved nickname ready. Click your own row (`YOU ✎`) or **Edit Name** in the lobby to rename at any time, or toggle **Sound / Muted** in the top bar.
-3. The host cycles empty seats (**OPEN → CPU → OFF**) on the left column and sets **MATCH RULES** (**TURNS**, **BONUS STARS**, **START COINS**) on the right column. Open seats become CPUs at start. All guests press **READY**, then the host presses **START GAME**.
-4. After the **Theater Grand Finale**, the host can press **Lobby** to bring everyone back to the same room with the same code, members, and rules for an instant rematch without reconnecting.
+### Option 1 — Online (Code) · Default (different computers anywhere)
+
+Each player runs the game locally on their own computer and connects directly over WebRTC P2P using just the 5-character room code (no port forwarding, IP sharing, or server setup needed):
+
+1. Player 1 opens `http://localhost:8765`, clicks **CREATE ROOM** (**Online (Code)** is selected by default), enters a nickname, and clicks **Copy Code** in the Party Room (`ABCDE`).
+2. Players 2–4 open `http://localhost:8765` on their own computers, click **JOIN ROOM**, enter the 5-character code + nickname, and click **Join**.
+
+### Option 2 — LAN (Same Wi-Fi) · One host, browser link for guests
+
+Only Player 1 installs and runs `node server/index.mjs`. Other players on the same Wi-Fi join in their browser without installing anything:
+
+1. Player 1 opens `http://localhost:8765`, clicks **CREATE ROOM**, switches to **LAN (Same Wi-Fi)**, and clicks **Copy Invite** (`http://<LAN-IP>:8765/?join=<CODE>`).
+2. Players 2–4 on the same network open that invite link — **JOIN ROOM** opens in LAN mode with the room code pre-filled.
+
+The built-in Node server dynamically resolves current LAN URLs on `/api/info`, serves `/health`, and caches static assets with weak `ETag` (`304 Not Modified`).
 
 Keep the server running and the game tabs visible. A disconnected player's seat becomes a CPU and another player can inherit hosting. There is no mid-match rejoin. Rooms live in memory; use a trusted LAN, not a public port forward. The server checks seat ownership and relays actions, not game rules. The shared match seed replaces `?seed=` online.
 

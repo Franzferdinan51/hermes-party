@@ -84,23 +84,24 @@ export class LobbyScene {
 
   note(msg) { this.message = msg; this.until = this.t + 2 }
 
+  get isLocalP2P() { return this.net?.mode === 'p2p' && isLoopbackOrigin(this.url) }
   get inviteLink() { return `${(this.url ?? '').replace(/\/$/, '')}/?join=${this.room.code}` }
 
   async copy() {
-    const link = this.inviteLink
+    const textToCopy = this.isLocalP2P ? this.room.code : this.inviteLink
     try {
-      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(link)
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(textToCopy)
       else {
         // LAN의 일반 HTTP 페이지는 Clipboard API가 없을 수 있다.
         const field = document.createElement('textarea')
-        field.value = link
+        field.value = textToCopy
         field.style.cssText = 'position:fixed;left:-1000px'
         document.body.append(field)
         field.select()
         try { if (!document.execCommand('copy')) throw new Error('copy') } finally { field.remove() }
       }
-      this.note('Invite link copied!')
-    } catch { this.note(`Copy this link: ${link}`) }
+      this.note(this.isLocalP2P ? 'Room code copied!' : 'Invite link copied!')
+    } catch { this.note(this.isLocalP2P ? `Room code: ${textToCopy}` : `Copy this link: ${textToCopy}`) }
   }
 
   rename(value) {
@@ -297,11 +298,11 @@ export class LobbyScene {
     text(g, this.room.code, 75, 43, {size: 24, mono: true, color: C.white, shadow: null})
     text(g, `${count}/4 READY`, 161, 39, {size: 12, color: C.green, shadow: null})
     g.fillStyle = C.dim; g.fillRect(248, 24, 1, 22)
-    text(g, this.inviteLink.replace(/^https?:\/\//, ''), 258, 39,
-      {size: 11, mono: true, color: MUTED, weight: 500, shadow: null, maxWidth: 162})
+    text(g, this.isLocalP2P ? 'ONLINE P2P · Share code' : this.inviteLink.replace(/^https?:\/\//, ''), 258, 39,
+      {size: 11, mono: !this.isLocalP2P, color: this.isLocalP2P ? C.lilac : MUTED, weight: 500, shadow: null, maxWidth: 162})
     button(g, ...mute, this.app.audio.muted ? 'Muted' : 'Sound',
       {r: 4, size: 12, color: this.app.audio.muted ? C.dim : C.peri, active: active === 'mute'})
-    button(g, ...copy, 'Copy Invite', {r: 4, active: active === 'copy'})
+    button(g, ...copy, this.isLocalP2P ? 'Copy Code' : 'Copy Invite', {r: 4, active: active === 'copy'})
 
     text(g, 'PLAYERS', 20, 79, {size: 14, weight: 900, color: C.white})
     text(g, isHost ? 'Click empty seat: OPEN / CPU / OFF' : 'Click your name to edit', 386, 79,
