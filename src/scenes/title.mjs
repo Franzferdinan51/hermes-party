@@ -1,5 +1,5 @@
 // 첫 입력은 소리만 켠다. 기존 가운데 시작 버튼과 키보드 기본값은 로컬 플레이.
-import {C, FONT, SEAT, POSE, MC_POSE, drawHost, text, button, drawRays, drawSparkles, gradient, halo, polygon, sweep, wings} from '../ui/draw.mjs'
+import {C, FONT, SEAT, POSE, MC_POSE, drawHost, text, button, drawRays, drawSparkles, gradient, halo, polygon, sweep} from '../ui/draw.mjs'
 import {PC_KEY_HELP} from '../ui/input.mjs'
 import {easeInOut, clamp} from '../ui/util.mjs'
 
@@ -101,16 +101,23 @@ export class TitleScene {
     this.closing = false
     const d = this.dialog = document.createElement('dialog')
     d.setAttribute('aria-labelledby', 'join-title')
-    d.style.cssText = `border:2px solid ${C.lilac};border-radius:22px;background:linear-gradient(${C.indigo},${C.deep});
-      color:${C.marble};font:600 16px ${FONT};width:min(370px,78vw);padding:20px;max-height:80vh;opacity:0`
+    d.style.cssText = `border:2px solid ${C.lilac};border-radius:6px;background:#121434;
+      color:${C.white};font:600 16px ${FONT};width:min(370px,78vw);padding:22px;max-height:80vh;opacity:0`
     d.innerHTML = `<style>
-      dialog::backdrop{background:transparent} #join-title{text-align:center;font-size:22px;margin:0 0 14px}
-      #join-room input,#join-room button{font:inherit;color:${C.navy};background:${C.marble};padding:9px;border:2px solid ${C.lilac};border-radius:10px}
-      #join-room input{box-sizing:border-box;width:100%;display:block;margin:4px 0 10px}
-      #join-room input:focus,#join-room button:focus-visible{outline:3px solid ${C.peri}}
-      #join-room button{cursor:pointer;width:48%;border-radius:24px;background:${C.lilac}}
-      #join-room button[type=button]{background:${C.navy};color:${C.white};margin-right:4%}
-      #join-room output{display:block;color:${C.marble};min-height:1.4em;font-size:14px;margin-bottom:8px}
+      dialog::backdrop{background:transparent}
+      #join-title{font-size:24px;margin:0 0 18px;border-left:4px solid ${C.peri};padding-left:10px}
+      #join-room label{display:block;color:#C9CDF7;font-size:14px}
+      #join-room input,#join-room button{box-sizing:border-box;font:600 16px ${FONT};color:${C.white};
+        background:#202450;padding:10px 12px;border:2px solid ${C.dim};border-radius:4px}
+      #join-room input{width:100%;display:block;margin:5px 0 14px}
+      #join-room input[name=code]{font:700 20px ui-monospace,monospace;letter-spacing:.12em}
+      #join-room input::placeholder{color:#A9AED6;font:500 15px ${FONT};letter-spacing:normal;text-transform:none}
+      #join-room input:focus,#join-room button:focus-visible{outline:2px solid ${C.white};outline-offset:2px}
+      #join-room button{cursor:pointer;width:48%;font-weight:800;border-color:${C.green};background:${C.green};color:${C.deep}}
+      #join-room button[type=button]{background:#202450;border-color:${C.peri};color:${C.white};margin-right:4%}
+      #join-room button:hover{border-color:${C.white}}
+      #join-room output{display:block;color:${C.marble};font-size:14px;padding:2px 0 6px}
+      #join-room output:not(:empty){padding-bottom:14px}
     </style><form id="join-room"><h2 id="join-title">JOIN ROOM</h2>
       <label>Server URL<input name="server" inputmode="url" autocomplete="url" required></label>
       <label>Room Code<input name="code" autofocus maxlength="5" pattern="[A-Za-z0-9]{5}" placeholder="5 characters" autocapitalize="characters" style="text-transform:uppercase" required></label>
@@ -225,7 +232,6 @@ export class TitleScene {
     if (prompt > 0) {
       g.save(); g.globalAlpha *= prompt; g.translate(0, -16 * (1 - prompt))
       halo(g, 320, 306, 137, C.peri, 0.6 + 0.15 * Math.sin(4 * t), 44)
-      wings(g, 320, 307, 104, 31)
       button(g, 222, 288, 196, 37, 'Click or press any key', {t, active: true, size: 14})
       text(g, 'Play with sound', 320, 342, {size: 11, align: 'center', color: C.marble, outline: C.deep})
       g.restore()
@@ -263,8 +269,7 @@ export class TitleScene {
     g.translate(320, cy)
     g.scale(0.85 + 0.15 * k, 0.85 + 0.15 * k)
     halo(g, 0, 0, 283, C.peri, 0.68, 78)
-    wings(g, 0, 4, 193, 85)
-    // Tapered tablet with a double marble edge and two inset keystones.
+    // 테두리를 두 겹으로 그려 로고와 배경을 분리한다.
     const edge = [[-210, 0], [-179, -30], [-48, -35], [0, -48], [48, -35], [179, -30],
       [210, 0], [179, 30], [48, 35], [0, 48], [-48, 35], [-179, 30]]
     polygon(g, edge, gradient(g, 0, -41, 0, 46, C.indigo, C.deep, C.navy))
@@ -274,12 +279,6 @@ export class TitleScene {
     else text(g, 'HERMES PARTY', 0, 11, {size: 34, color: C.white, align: 'center'})
     if (g.clip) {
       g.save(); g.clip(); sweep(g, -210, -48, 420, 96, t, 4.2); g.restore()
-    }
-    for (const side of [-1, 1]) {
-      const x = side * 187
-      polygon(g, [[x, -9], [x + 6, 0], [x, 9], [x - 6, 0]], C.lilac)
-      const y = side * 39
-      polygon(g, [[-15, y], [0, y - 6], [15, y], [0, y + 6]], C.marble)
     }
     g.restore()
   }

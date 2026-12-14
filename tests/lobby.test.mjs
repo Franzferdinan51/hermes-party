@@ -81,14 +81,15 @@ test('로비: 이름·좌석·준비 상태가 양쪽에 반영되고 전원 로
   assert.ok(labels(guest).has('하늘'))
   assert.deepEqual(errors, [])
   const changed = next(b.net, 'room_state')
-  a.step(host, {x: 546, y: 206}); await changed
+  a.step(host, {x: 330, y: 260}); await changed
   assert.equal(b.net.room.seats[3].mode, 'cpu')
   const ready = next(a.net, 'room_state'); b.step(guest, 'a'); await ready
-  assert.ok(labels(host).has('READY'))
+  assert.ok(labels(host).has('READY ✓'))
+  assert.ok(labels(host).has('2/4 READY'))
   let finishAssets
   b.preloadMatch = () => new Promise(resolve => { finishAssets = resolve })
   const loading = Promise.all([a, b].map(app => next(app.net, 'match_loading')))
-  a.step(host, 'a'); await loading
+  a.step(host, {x: 520, y: 317}); await loading
   assert.ok(labels(host).has('게임 입장 중...'))
   a.step(host, null, 0.12)
   assert.ok(host.loadAnim > 0 && host.loadAnim < 1)
@@ -526,7 +527,7 @@ test('초대: 로비에 보인 전체 초대 링크를 클립보드에 복사한
   await lobby.copy()
   assert.equal(copied, `${app.url}/?join=${app.net.room.code}`)
   const shown = labels(lobby)
-  for (const label of [copied, 'Copy Invite', 'Invite link copied!']) assert.ok(shown.has(label), label)
+  for (const label of [copied.replace('http://', ''), 'Copy Invite', 'Invite link copied!']) assert.ok(shown.has(label), label)
 })
 
 test('타이틀: 방 생성은 로컬 좌석이 아니라 방장 입장을 요청한다', () => {
@@ -546,7 +547,7 @@ test('로비: 연결을 끊어도 페이드가 끝날 때까지 방장과 좌석
   app.step(lobby, 'back')
   assert.equal(app.net.room, null)
   const fading = labels(lobby)
-  assert.ok(fading.has('START GAME') && fading.has('P1  ·  YOU'))
+  assert.ok(fading.has('START GAME') && fading.has('P1') && fading.has('YOU') && fading.has('HOST · READY'))
 })
 
 test('로비: 게스트 방향키로 준비 버튼에 돌아와 C로 준비하고 X로 나간다', {timeout: 4000}, async t => {
@@ -565,6 +566,41 @@ test('로비: 게스트 방향키로 준비 버튼에 돌아와 C로 준비하�
   assert.equal(host.net.room.seats[1].connected, false)
 })
 
+test('로비: 포인터로 강조한 복사 버튼에서 C를 눌러도 준비 상태는 바뀌지 않는다', async t => {
+  const [, guest] = await pair(t), lobby = new LobbyScene(guest, guest.url)
+  let copied
+  browserGlobal(t, 'navigator', {clipboard: {writeText(value) { copied = value }}})
+  lobby.enter(); t.after(() => lobby.leave())
+  const target = new EventTarget()
+  guest.input.attach(target)
+  target.dispatchEvent(Object.assign(new Event('pointermove'), {clientX: 551, clientY: 34}))
+  guest.step(lobby); guest.step(lobby, 'a')
+  assert.equal(copied, lobby.inviteLink)
+  assert.equal(guest.net.room.seats[1].ready, false)
+})
+
+test('로비: 두 열 사이로 이동하고 빈 자리와 규칙을 양방향으로 순환한다', {timeout: 4000}, async t => {
+  const [a, b] = await pair(t), lobby = new LobbyScene(a, a.url), press = keyboard(a, lobby)
+  let copied
+  browserGlobal(t, 'navigator', {clipboard: {writeText(value) { copied = value }}})
+  lobby.enter(); t.after(() => lobby.leave())
+  const change = async (fn, check) => {
+    const updates = [a, b].map(app => next(app.net, 'room_state'))
+    fn(); await Promise.all(updates); check(b.net.room)
+  }
+  press('ArrowDown'); press('KeyC'); assert.equal(copied, lobby.inviteLink)
+  press('ArrowDown'); press('ArrowLeft'); assert.equal(lobby.focus, 0)
+  press('ArrowDown'); assert.equal(lobby.focus, 2) // 접속 중인 P2는 건너뛴다.
+  for (const mode of ['cpu', 'off', 'open']) {
+    await change(() => press('KeyC'), room => assert.equal(room.seats[2].mode, mode))
+  }
+  press('ArrowDown'); press('ArrowRight'); assert.equal(lobby.focus, 'startCoins')
+  await change(() => a.step(lobby, {x: 414, y: 248}), room => assert.equal(room.rules.startCoins, 30))
+  await change(() => a.step(lobby, {x: 604, y: 248}), room => assert.equal(room.rules.startCoins, 10))
+  press('ArrowDown'); assert.equal(lobby.focus, 'action')
+  press('ArrowLeft'); press('ArrowLeft'); assert.equal(lobby.focus, 'exit')
+})
+
 test('예상 시간: 로컬과 LAN 로비가 10→15→20→5→10턴을 같은 시간으로 표시한다', () => {
   const app = shell(), select = new SelectScene(app)
   const room = {code: 'AB123', seats: [], hostSeat: 0}
@@ -573,7 +609,7 @@ test('예상 시간: 로컬과 LAN 로비가 10→15→20→5→10턴을 같은 
   for (const label of ['10T ~22m', '15T ~33m', '20T ~44m', '5T ~12m', '10T ~22m']) {
     room.rules = app.rules
     assert.ok(labels(select).has(label), `로컬 ${label}`)
-    assert.ok(labels(lobby).has(label), `LAN ${label}`)
+    assert.ok(labels(lobby).has(label.replace(' ~', ' · ~')), `LAN ${label}`)
     app.step(select, {x: 200, y: 260})
   }
   select.leave()
@@ -602,24 +638,28 @@ test('파티 규칙: 로비에서 방장 키·클릭 입력은 즉시 공유하�
   host.enter(); guest.enter()
   t.after(() => { host.leave(); guest.leave() })
   const changed = () => Promise.all([next(a.net, 'room_state'), next(b.net, 'room_state')])
-  assert.ok(labels(guest).has('PARTY RULES'))
+  assert.ok(labels(guest).has('MATCH RULES'))
+  assert.ok(labels(host).has('1/4 READY'))
   const errors = []
   b.net.on('error', e => errors.push(e.code))
-  b.step(guest, {x: 200, y: 260})
+  b.step(guest, {x: 506, y: 115})
+  b.step(guest, {x: 330, y: 260})
+  assert.equal(b.net.room.seats[3].mode, 'open')
   assert.equal(b.net.room.seats[1].ready, false)
-  const turns = changed(); press('ArrowUp'); press('KeyC'); await turns
-  const bonus = changed(); press('ArrowRight'); press('KeyC'); await bonus
+  press('ArrowUp'); press('ArrowUp'); press('ArrowUp')
+  const turns = changed(); press('KeyC'); await turns
+  const bonus = changed(); press('ArrowDown'); press('KeyC'); await bonus
   const coins = changed(); a.step(host, {x: 540, y: 260}); await coins
   assert.deepEqual(errors, [])
   for (const scene of [host, guest]) {
     const shown = labels(scene)
-    for (const label of ['15T ~33m', 'BONUS: PARTY 6', 'START: 20c']) assert.ok(shown.has(label), label)
+    for (const label of ['15T · ~33m', 'Party 6', '20 Coins']) assert.ok(shown.has(label), label)
   }
   assert.equal(b.net.room.seats[1].ready, false)
   // 이전 요청의 에코를 받기 전에 다른 항목을 바꿔도 앞선 선택을 잃지 않는다.
   const settled = next(b.net, 'match_loading')
   const ready = changed(); b.step(guest, 'a'); await ready
-  a.step(host, {x: 200, y: 260}); a.step(host, {x: 370, y: 260}); a.step(host, {x: 540, y: 260})
+  a.step(host, {x: 510, y: 116}); a.step(host, {x: 510, y: 182}); a.step(host, {x: 510, y: 250})
   a.step(host, {x: 500, y: 306})
   assert.deepEqual((await settled).room.rules, {rounds: 20, bonusStars: 'off', startCoins: 30})
 })
@@ -704,7 +744,7 @@ if (process.env.LOBBY_SHOTS) test('실서버 두 탭: 입장·준비·로딩·�
   await shot(h, 'title'); await tap(h, 142, 306); await at(h, 'lobby')
   const {code, lan} = await h.evaluate(() => ({code: __APP.net.room.code, lan: __APP.scene.url}))
   assert.equal(code.length, 5); assert.equal(lan, server.lanUrls[0] ?? url)
-  await tap(h, 552, 52); await h.waitForFunction(() => __APP.scene.message?.includes('copied'))
+  await tap(h, 558, 35); await h.waitForFunction(() => __APP.scene.message?.includes('copied'))
   assert.equal(await h.evaluate(() => navigator.clipboard.readText()), `${lan}/?join=${code}`)
   await g.keyboard.press('ArrowRight'); await g.waitForFunction(() => __APP.scene.cursor === 2)
   await g.keyboard.press('c')
@@ -712,16 +752,20 @@ if (process.env.LOBBY_SHOTS) test('실서버 두 탭: 입장·준비·로딩·�
   await roomCode.pressSequentially('cx'); await roomCode.press('ArrowLeft'); await roomCode.press('Backspace')
   assert.equal(await roomCode.inputValue(), 'x')
   await roomCode.fill(code.toLowerCase())
-  await g.getByLabel('Nickname').fill('Min'); await shot(g, 'join')
+  await g.getByLabel('Nickname').fill('Min')
+  await g.waitForFunction(() => __APP.scene.dialogAnim === 1); await shot(g, 'join')
   await g.getByRole('button', {name: 'Join', exact: true}).click(); await at(g, 'lobby')
   await tap(h, 502, 309); await h.waitForFunction(() => __APP.scene.message?.includes('Waiting'))
-  await tap(g, 237, 165); const nick = g.getByLabel('Nickname')
+  await tap(g, 139, 160); const nick = g.getByLabel('Nickname')
+  const box = await nick.boundingBox()
+  assert.ok(box.y >= 138 * 2 && box.y + box.height <= 182 * 2 && box.x + box.width <= 270 * 2)
+  await shot(g, 'inline')
   await nick.fill(''); await nick.pressSequentially('c x'); assert.equal(await nick.inputValue(), 'c x')
   await nick.fill('하늘 파티'); await h.waitForFunction(() => __APP.net.room.seats[1].nickname === '하늘 파티')
-  await nick.press('Enter'); await tap(h, 228, 307)
+  await nick.press('Enter'); await tap(h, 184, 317)
   await h.getByLabel('Nickname').fill('Olympus'); await h.getByLabel('Nickname').press('Enter')
   for (const mode of ['cpu', 'off', 'open']) {
-    await tap(h, 547, 210); await g.waitForFunction(m => __APP.net.room.seats[3].mode === m, mode)
+    await tap(h, 325, 260); await g.waitForFunction(m => __APP.net.room.seats[3].mode === m, mode)
   }
   await tap(g, 498, 309); await h.waitForFunction(() => __APP.scene.canStart && __APP.scene.t > __APP.scene.until)
   await shot(h, 'lobby'); await shot(g, 'guest')

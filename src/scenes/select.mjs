@@ -2,7 +2,7 @@
 // Stage 'seats': any keys or the mouse edit seats; START (needs ≥1 human) or WATCH CPUS (all CPU), 1–4 seats on.
 // Stage 'pick': humans move their own colour cursor with their own keys, A locks (cheer frame + menu_ok),
 // Back key or holding Down while locked cancels (menu_back). CPU seats roll a short "thinking" animation.
-import {C, SEAT, POSE, MC_POSE, drawHost, text, card, pill, button, keyCap, drawRays, drawSparkles, gradient, halo, polygon, wings, roundRectPath} from '../ui/draw.mjs'
+import {C, SEAT, POSE, MC_POSE, drawHost, text, card, pill, button, keyCap, drawRays, drawSparkles, gradient, halo, polygon, roundRectPath} from '../ui/draw.mjs'
 import {KEY_HELP, KEYCAPS, PC_KEY_HELP, PC_KEYCAPS} from '../ui/input.mjs'
 import {Banner} from '../ui/widgets.mjs'
 import {BONUS_MODES, DEFAULT_RULES, ROUND_OPTIONS, START_COIN_OPTIONS} from '../engine/engine.mjs'
@@ -13,9 +13,9 @@ const GX = 140, GY = 76
 const RANDOM = -1                       // the Random tile id
 const RX = GX + COLS * STEP + 10, RY = GY + 2 * STEP
 const MODES = ['human', 'cpu', 'off']
-const PLAY_MINUTES = {5: 12, 10: 22, 15: 33, 20: 44}
+export const PLAY_MINUTES = {5: 12, 10: 22, 15: 33, 20: 44}
 
-// 로컬과 LAN에서 같은 화면 좌표로 그리면서 같은 영역을 클릭 판정에 사용한다.
+// 규칙 순서와 선택지는 LAN과 공유한다. bounds는 로컬 선택 화면 전용이다.
 export const RULE_PILLS = [
   {key: 'rounds', options: ROUND_OPTIONS, bounds: [140, 246, 128, 28], label: value => `${value}T ~${PLAY_MINUTES[value]}m`},
   {key: 'bonusStars', options: BONUS_MODES, bounds: [276, 246, 186, 28],
@@ -25,18 +25,18 @@ export const RULE_PILLS = [
 const SEAT_ROWS = [[0, 1, 2, 3], RULE_PILLS.map(p => p.key), [4, 5]]
 const SEAT_ORDER = SEAT_ROWS.flat()
 
-export function cycleRule(rules, key) {
+export function cycleRule(rules, key, step = 1) {
   const {options} = RULE_PILLS.find(p => p.key === key)
-  return {...rules, [key]: options[(options.indexOf(rules[key]) + 1) % options.length]}
+  return {...rules, [key]: options[(options.indexOf(rules[key]) + step + options.length) % options.length]}
 }
 
 export function drawPartyRules(g, rules = DEFAULT_RULES, focus, t, editable = true) {
-  card(g, 20, 240, 600, 40, {r: 16, border: C.peri, top: C.indigo, bottom: C.navy})
+  card(g, 20, 240, 600, 40, {r: 5, border: C.dim, fill: '#121434'})
   text(g, 'PARTY RULES', 80, 264, {size: 13, weight: 900, align: 'center', color: C.marble})
   for (const {key, bounds, label} of RULE_PILLS) {
     const [x, y, w, h] = bounds, active = editable && key === focus
-    pill(g, x, y, w, h, {t, pulse: active, border: active ? C.white : editable ? C.lilac : C.dim,
-      top: active ? C.white : C.indigo, bottom: active ? C.lilac : C.deep})
+    card(g, x, y, w, h, {r: 4, shadow: false, border: active ? C.white : editable ? C.peri : C.dim,
+      fill: active ? C.lilac : '#222653'})
     text(g, label(rules[key]), x + w / 2 - (editable ? 5 : 0), y + 19,
       {size: 13, weight: 900, align: 'center', maxWidth: w - (editable ? 36 : 16),
         color: active ? C.deep : C.white, shadow: active ? null : C.deep})
@@ -446,9 +446,9 @@ export class SelectScene {
       const color = SEAT[i], tint = off ? C.dim : color
       const dev = picking && !off ? this.roster[s.cell] : null
       const label = this.localSeat === i ? 'YOU' : s.mode.toUpperCase()
-      card(g, x, y, 150, 56, {r: 15, border: sel ? C.marble : tint, glow: sel ? 0.55 + 0.3 * Math.sin(5 * this.t) : 0,
-        top: off ? C.navy : C.indigo, bottom: C.deep, lineWidth: sel ? 2 : 1})
-      halo(g, x + 24, y + 22, 42, tint, sel ? 0.42 : 0.18, 25)
+      card(g, x, y, 150, 56, {r: 5, border: sel ? C.white : C.dim,
+        fill: sel ? '#292D64' : '#121434', lineWidth: sel ? 2 : 1.5})
+      g.fillStyle = tint; g.fillRect(x + 3, y + 4, 4, 48)
       if (dev) {
         this.app.sprites.draw(g, dev.login, s.locked && s.lockT < 0.45 ? POSE.CHEER : POSE.IDLE, x + 25, y + 49, 0.43,
           {outline: tint, outlineW: 1})
@@ -457,7 +457,7 @@ export class SelectScene {
       }
       const badge = dev ? `P${i + 1}  ${s.locked ? 'READY' : label}` : label
       const w = dev ? 80 : 70
-      pill(g, x + 49, y + 7, w, 16, {color: tint, fill: tint, gloss: false})
+      pill(g, x + 49, y + 7, w, 16, {color: tint, fill: tint, r: 3})
       text(g, badge, x + 49 + w / 2, y + 19, {size: 10, color: off ? C.white : C.deep, shadow: null, align: 'center', maxWidth: w - 4})
       const keys = shared ? KEY_HELP[i] : PC_KEY_HELP
       const line = off ? (picking ? 'Not playing' : 'Tap to join') : !picking ? (s.mode === 'human' ? keys : 'Computer') : dev?.name ?? 'Random'
@@ -470,7 +470,6 @@ export class SelectScene {
     const t = this.t
     const active = this.hover ?? this.cursor
     halo(g, 320, 88, 196, C.deep, 0.85, 46)
-    wings(g, 320, 90, 102, 44)
     text(g, 'Choose players', 320, 96, {size: 23, weight: 900, color: C.white, align: 'center', outline: C.navy})
     const preview = ['teknium1', 'kshitijk4poor', 'BearHuddleston', 'helix4u']
     this.seats.forEach((s, i) => {
@@ -497,7 +496,7 @@ export class SelectScene {
 
   drawGrid(g) {
     const cells = [RANDOM, ...this.roster.keys()]
-    // Curved portrait niches; paint magnified cursors last so their rims stay legible.
+    // Portrait tiles; paint magnified cursors last so their rims stay legible.
     cells.sort((a, b) => (this.zoom.get(a) ?? 0) - (this.zoom.get(b) ?? 0))
     for (const n of cells) {
       const random = n === RANDOM
@@ -509,7 +508,7 @@ export class SelectScene {
       const z = easeOut(this.zoom.get(n) ?? 0)
       const d = 19 + 3 * z
       if (z) halo(g, x, y, 36, color, 0.85 * z)
-      roundRectPath(g, x - d, y - d, 2 * d, 2 * d, random ? d : 13)
+      roundRectPath(g, x - d, y - d, 2 * d, 2 * d, 5)
       g.fillStyle = gradient(g, x, y - d, x, y + d, random ? C.peri2 : C.indigo, C.deep)
       g.fill?.(); g.lineWidth = seats.length || this.hover === n ? 2 : 1
       g.strokeStyle = seats.length || this.hover === n || random ? color : '#B2B2FF99'; g.stroke?.()
@@ -540,7 +539,7 @@ export class SelectScene {
     if (dev) {
       this.app.sprites.draw(g, dev.login, seat.locked === dev.login ? POSE.CHEER : POSE.IDLE, x, 224 + Math.sin(t * 3) * 2, 1.04, {outline: tint})
     } else text(g, '?', x, 197, {size: 65, align: 'center', color: C.marble, outline: C.deep})
-    card(g, 7, 235, 122, 43, {r: 16, color: tint})
+    card(g, 7, 235, 122, 43, {r: 5, color: tint})
     text(g, dev?.name ?? 'Random', x, 252, {size: 12, color: C.white, align: 'center', maxWidth: 110})
     text(g, dev ? `@${dev.login}` : 'Surprise me!', x, 268, {size: 10, mono: true, color: C.lilac, align: 'center', maxWidth: 110})
     const ready = this.on.filter(s => s.locked).length
@@ -560,8 +559,8 @@ export class SelectScene {
       drawPartyRules(g, this.app.rules, cursor, this.t)
       const help = this.canStart ? 'Arrows to move  ·  C or click to change seats and rules' : 'Add a human to start, or watch the CPUs play.'
       text(g, help, 320, 300, {size: 12, align: 'center', color: C.white, outline: C.deep})
-      button(g, 190, 318, 120, 26, 'START', {active: typeof cursor === 'number' && cursor <= 4 && this.canStart, disabled: !this.canStart, t: this.t})
-      button(g, 330, 318, 120, 26, 'WATCH CPUS', {active: cursor === 5, disabled: !this.canWatch, t: this.t, pulse: true})
+      button(g, 190, 318, 120, 26, 'START', {r: 5, primary: true, color: C.green, active: typeof cursor === 'number' && cursor <= 4 && this.canStart, disabled: !this.canStart, t: this.t})
+      button(g, 330, 318, 120, 26, 'WATCH CPUS', {r: 5, active: cursor === 5, disabled: !this.canWatch})
       if (cursor === 4 || cursor === 5) {
         const x = cursor === 4 ? 250 : 390
         polygon(g, [[x - 5, 307], [x + 5, 307], [x, 313]], C.marble)

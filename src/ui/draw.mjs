@@ -102,7 +102,7 @@ export function sweep(g, x, y, w, h, t, period = 3.6) {
 
 /** 대리석 광택과 모서리 보석. 그림자는 아래로 옮긴 실루엣 한 번으로 그린다. */
 export function card(g, x, y, w, h, opts = {}) {
-  const {r = 12, reward = false, color = C.peri, border = color,
+  const {r = 6, reward = false, color = C.peri, border = color,
     top = C.indigo, bottom = C.deep, glow = reward ? 0.5 : 0, shadow = true, rivets = false, lineWidth = 1.5} = opts
   g.save()
   if (glow) {
@@ -124,7 +124,7 @@ export function card(g, x, y, w, h, opts = {}) {
   g.stroke?.()
   if (w > 6 && h > 6 && g.createLinearGradient) {
     roundRectPath(g, x + 2, y + 2, w - 4, h - 4, r - 2)
-    g.strokeStyle = gradient(g, x, y, x, y + h, '#FFFFFF66', 'transparent', '#09092255')
+    g.strokeStyle = gradient(g, x, y, x, y + h, '#FFFFFF24', 'transparent', '#09092233')
     g.lineWidth = 1; g.stroke?.()
   }
   if (rivets) for (const a of [x + 10, x + w - 10]) for (const b of [y + 10, y + h - 10]) {
@@ -134,7 +134,7 @@ export function card(g, x, y, w, h, opts = {}) {
 }
 
 export function pill(g, x, y, w, h, opts = {}) {
-  const {pulse = false, t = 0, gloss = true} = opts
+  const {pulse = false, t = 0, gloss = false, r = Math.min(5, h / 2)} = opts
   // olympus.countdown이 넘기는 굵은 투톤 배지. 원래 박자·위치를 그대로 두고
   // 높이 안쪽에서만 리본을 펼친다. GO 때 배지가 넓어지면 날개도 따라 열린다.
   if (opts.lineWidth === 2 && opts.top === C.peri2 && opts.bottom === C.navy && h >= 24 && w <= h * 1.6) {
@@ -148,7 +148,7 @@ export function pill(g, x, y, w, h, opts = {}) {
     wings(g, cx, cy - 2, w / 2 - 5, half - w / 2 + 5, rim)
   }
   const glow = pulse ? 0.5 + 0.35 * Math.sin(t * 4) : 0
-  card(g, x, y, w, h, {glow, shadow: false, lineWidth: 1, ...opts, r: h / 2})
+  card(g, x, y, w, h, {glow, shadow: false, lineWidth: 1, ...opts, r})
   if (!gloss || h < 10) return
   g.save()
   roundRectPath(g, x + 3, y + 2, w - 6, h * 0.36, h / 4)
@@ -237,24 +237,23 @@ export function rankMedal(g, rank, x, y, w = 28) {
 
 export function button(g, x, y, w, h, label, opts = {}) {
   const {t = 0, color = C.lilac, active = false, hover = false, disabled = false,
-    pressed = false, key, size = 12, pulse = false} = opts
+    pressed = false, key, size = 12, pulse = false, r = 5, primary = false} = opts
   const lit = (active || hover) && !disabled
-  const lip = pressed ? 1 : 3
+  const bright = !disabled && (lit || primary)
   const face = h - 3
   g.save()
-  if (disabled) g.globalAlpha *= 0.62
-  pill(g, x, y + 3, w, face, {border: C.deep, fill: lit ? C.peri2 : C.deep, gloss: false})
-  y += 3 - lip
-  pill(g, x, y, w, face, {border: lit ? C.white : disabled ? C.dim : color, lineWidth: lit ? 1.5 : 1,
-    pulse: !disabled && (lit || pulse), t, top: lit ? C.white : C.indigo, bottom: lit ? color : C.deep})
-  if (!disabled && g.clip) {
-    g.save(); roundRectPath(g, x, y, w, face, face / 2); g.clip()
-    sweep(g, x, y, w, face, t); g.restore()
-  }
+  roundRectPath(g, x, y + 3, w, face, r)
+  g.fillStyle = bright ? (color === C.green ? '#238365' : C.peri2) : C.deep
+  g.fill?.()
+  if (pressed && !disabled) y += 2
+  const rim = lit ? C.white : disabled ? (active ? C.lilac : C.dim) : color
+  card(g, x, y, w, face, {r, shadow: false, border: rim, lineWidth: 2,
+    fill: disabled ? '#303454' : bright ? color : '#202450',
+    glow: pulse && !disabled ? 0.5 + 0.35 * Math.sin(t * 4) : 0})
   const cap = Math.min(20, face - 4), reserve = key ? cap + 6 : 0
   if (key) keyCap(g, key, x + 6, y + (face - cap) / 2, color, {w: cap, h: cap})
   text(g, label, x + (w + reserve) / 2, y + face / 2 + 0.5, {size, weight: 900, base: 'middle',
-    align: 'center', color: lit ? C.deep : C.white, shadow: lit ? null : C.deep, maxWidth: w - reserve - 14})
+    align: 'center', color: disabled ? '#C0C4DC' : bright ? C.deep : C.white, shadow: null, maxWidth: w - reserve - 14})
   g.restore()
 }
 

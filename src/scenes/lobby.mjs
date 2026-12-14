@@ -1,12 +1,22 @@
-import {C, FONT, SEAT, MC_POSE, drawHost, button, card, drawRays, drawSparkles, gradient, halo, pill, polygon, text, wings} from '../ui/draw.mjs'
+import {C, FONT, SEAT, MC_POSE, drawHost, button, card, drawRays, drawSparkles, gradient, halo, pill, polygon, text} from '../ui/draw.mjs'
 import {PC_KEY_HELP} from '../ui/input.mjs'
 import {clamp, easeInOut, rngFrom} from '../ui/util.mjs'
-import {RULE_PILLS, cycleRule, drawPartyRules} from './select.mjs'
+import {PLAY_MINUTES, RULE_PILLS, cycleRule} from './select.mjs'
 
 const HOLD = 1.5
 const MODES = ['open', 'cpu', 'off']
-const center = seat => 92 + 152 * seat
-const action = [399, 289, 215, 40], edit = [166, 292, 139, 34], exit = [26, 292, 116, 34], copy = [500, 42, 104, 31]
+const action = [426, 298, 194, 38], edit = [126, 300, 118, 34], exit = [20, 300, 96, 34], copy = [504, 21, 108, 30]
+const SEAT_BOUNDS = Array.from({length: 4}, (_, seat) => [20, 88 + seat * 50, 366, 44])
+const LOBBY_RULE_BOUNDS = RULE_PILLS.map((_, i) => [398, 88 + i * 66, 222, 58])
+const RULE_KEYS = RULE_PILLS.map(p => p.key)
+const RULE_LABELS = {
+  rounds: ['TURNS', n => `${n}T · ~${PLAY_MINUTES[n]}m`],
+  bonusStars: ['BONUS STARS', mode => ({classic: 'Classic 3', party: 'Party 6', off: 'Off'})[mode]],
+  startCoins: ['START COINS', n => `${n} Coins`],
+}
+const FOOTER = ['exit', 'edit', 'action']
+const SURFACE = '#121434', MUTED = '#C0C6E8'
+const midY = ([, y, , h]) => y + h / 2
 const contains = (p, [x, y, w, h]) => p.x >= x && p.x < x + w && p.y >= y && p.y < y + h
 
 export class LobbyScene {
@@ -26,6 +36,7 @@ export class LobbyScene {
   enter() {
     this.app.input.setHumanSeats([])
     this.app.input.setLocalSeat(this.net.seat)
+    this.pointer = this.app.input.pointerPos
     this.app.hp.stage = 'lobby'
     this.app.audio.bgm('select')
     this.off = [
@@ -103,13 +114,12 @@ export class LobbyScene {
     field.name = 'nickname'; field.autocomplete = 'nickname'; field.maxLength = 16
     field.value = this.lastSent = this.room.seats[this.net.seat].nickname
     field.style.cssText = `position:fixed;box-sizing:border-box;color:${C.navy};background:${C.marble};
-      border:2px solid ${C.peri};border-radius:9px;outline:2px solid ${C.white};text-align:center;font-family:${FONT};font-weight:bold`
+      border:2px solid ${C.peri};border-radius:4px;outline:1px solid ${C.white};font-family:${FONT};font-weight:bold`
     this.position = () => {
       const r = this.app.canvas.getBoundingClientRect(), k = r.width / 640
-      const w = Math.max(126, 126 * k)
-      const x = Math.max(2, Math.min(innerWidth - w - 2, r.left + center(this.net.seat) * k - w / 2))
-      Object.assign(field.style, {left: `${x}px`, top: `${r.top + 151 * k}px`, width: `${w}px`,
-        fontSize: `${Math.max(14, 13 * k)}px`, height: `${Math.max(26, 27 * k)}px`})
+      const row = SEAT_BOUNDS[this.seat], height = Math.max(20, 29 * k)
+      Object.assign(field.style, {left: `${r.left + 89 * k}px`, top: `${r.top + midY(row) * k - height / 2}px`,
+        width: `${176 * k}px`, fontSize: `${Math.max(12, 15 * k)}px`, height: `${height}px`, padding: `0 ${6 * k}px`})
     }
     this.position(); addEventListener('resize', this.position)
     field.oninput = e => { if (!e.isComposing) this.rename(field.value) }
@@ -158,34 +168,52 @@ export class LobbyScene {
   controls() {
     const controls = new Map([['exit', exit], ['edit', edit], ['action', action], ['copy', copy]])
     for (const s of this.room.seats) {
-      if (this.net.isHost && !s.connected) controls.set(s.seat, [center(s.seat) - 68, 111, 136, 120])
+      if (s.seat === this.seat || (this.net.isHost && !s.connected)) controls.set(s.seat, SEAT_BOUNDS[s.seat])
     }
-    if (this.net.isHost) for (const {key, bounds} of RULE_PILLS) controls.set(key, bounds)
+    if (this.net.isHost) RULE_KEYS.forEach((key, i) => controls.set(key, LOBBY_RULE_BOUNDS[i]))
     return controls
   }
 
-  activate(key) {
+  moveFocus(controls, dx, dy) {
+    const key = this.focus, seats = [...controls.keys()].filter(Number.isInteger)
+    const rules = this.net.isHost ? RULE_KEYS : []
+    const column = rules.length ? rules : seats
+    const player = seats.includes(key), footer = FOOTER.indexOf(key)
+    if (dx) {
+      if (footer >= 0) return FOOTER[clamp(footer + dx, 0, FOOTER.length - 1)]
+      if (key === 'copy') return dx < 0 ? seats[0] : key
+      // 두 열의 행 수가 다르므로 반대 열에서 중심 높이가 가장 가까운 행을 찾는다.
+      const targets = player && dx > 0 ? rules : !player && dx < 0 ? seats : []
+      const distance = k => Math.abs(midY(controls.get(k)) - midY(controls.get(key)))
+      return targets.length ? targets.reduce((a, b) => distance(a) <= distance(b) ? a : b) : key
+    }
+    if (key === 'copy') return dy > 0 ? column[0] : 'action'
+    if (footer >= 0) return dy > 0 ? 'copy' : (key === 'action' ? column : seats).at(-1)
+    const rows = player ? seats : rules
+    return rows[rows.indexOf(key) + dy] ?? (dy < 0 ? 'copy' : player ? 'edit' : 'action')
+  }
+
+  activate(key, step = 1) {
     const net = this.net
     if (key === 'exit') { this.leaving = true; this.app.leaveRoom(); return }
     if (key === 'action' && net.isHost && !this.canStart) {
-      this.app.audio.sfx('menu_back'); this.note('Waiting for all guests to get ready.'); return
+      this.app.audio.sfx('menu_back'); this.note('Waiting for guests.'); return
     }
     this.app.audio.sfx('menu_ok')
     if (key === 'copy') return void this.copy()
-    if (key === 'edit') return this.editName()
-    if (RULE_PILLS.some(p => p.key === key)) {
+    if (key === 'edit' || key === this.seat) return this.editName()
+    if (RULE_KEYS.includes(key)) {
       if (!net.isHost) return
       // 에코 전 연속 입력은 마지막 요청에 누적하되, 화면은 서버 스냅샷만 표시한다.
-      const rules = cycleRule(this.pendingRules ?? this.room.rules, key)
+      const rules = cycleRule(this.pendingRules ?? this.room.rules, key, step)
       if (net.setRules(rules)) this.pendingRules = rules
-      this.focus = key
       return
     }
     if (key === 'action') {
       if (net.isHost) { this.starting = true; net.startMatch() }
       else net.toggleReady()
     } else if (net.isHost && !this.room.seats[key].connected) {
-      net.setSeatMode(key, MODES[(MODES.indexOf(this.room.seats[key].mode) + 1) % MODES.length])
+      net.setSeatMode(key, MODES[(MODES.indexOf(this.room.seats[key].mode) + step + MODES.length) % MODES.length])
     }
   }
 
@@ -201,21 +229,29 @@ export class LobbyScene {
     if (this.field || this.starting || this.room.phase !== 'lobby') return
     const input = this.app.input, controls = this.controls(), keys = [...controls.keys()]
     if (!controls.has(this.focus)) this.focus = 'action'
+    const hit = p => keys.find(k => contains(p, controls.get(k)))
+    if (this.pointer !== input.pointerPos) {
+      this.pointer = input.pointerPos
+      if (this.pointer) this.focus = hit(this.pointer) ?? this.focus
+    }
     const taps = input.takeTaps()
     for (const tap of taps) {
-      if (contains(tap, [center(this.net.seat) - 66, 140, 132, 44])) return this.activate('edit')
-      const hit = keys.find(k => contains(tap, controls.get(k)))
-      if (hit !== undefined) this.activate(hit)
-      if (!RULE_PILLS.some(p => p.key === hit)) return
+      const key = hit(tap)
+      if (key === undefined) continue
+      this.focus = key
+      const previous = RULE_KEYS.includes(key) ? tap.x < controls.get(key)[0] + 34
+        : Number.isInteger(key) && tap.x >= 270 && tap.x < 298
+      this.activate(key, previous ? -1 : 1)
+      if (!RULE_KEYS.includes(key)) return
     }
     if (taps.length) return
     if (input.anyPressed('back')) return this.activate('exit')
-    const dir = input.anyPressed('left') || input.anyPressed('up') ? -1 : input.anyPressed('right') || input.anyPressed('down') ? 1 : 0
-    if (dir) {
-      if (this.net.isHost && this.focus === 'action' && input.anyPressed('up')) this.focus = RULE_PILLS[0].key
-      else if (RULE_PILLS.some(p => p.key === this.focus) && input.anyPressed('down')) this.focus = 'action'
-      else this.focus = keys[(keys.indexOf(this.focus) + dir + keys.length) % keys.length]
-      this.app.audio.sfx('menu_move')
+    const dx = input.anyPressed('left') ? -1 : input.anyPressed('right') ? 1 : 0
+    const dy = input.anyPressed('up') ? -1 : input.anyPressed('down') ? 1 : 0
+    if (dx || dy) {
+      const next = this.moveFocus(controls, dx, dy)
+      if (next !== this.focus) this.app.audio.sfx('menu_move')
+      this.focus = next
     }
     if (input.anyPressed('a')) this.activate(this.focus)
   }
@@ -223,9 +259,9 @@ export class LobbyScene {
   draw(g) {
     const bg = this.app.assets.img('assets/bg/select.png')
     if (bg) g.drawImage(bg, 0, 0)
-    g.fillStyle = gradient(g, 0, 0, 0, 360, '#1717408A', '#17174044', '#0D0D24F0')
+    g.fillStyle = gradient(g, 0, 0, 0, 360, '#10112FBC', '#10112FB8', '#0D0D24F7')
     g.fillRect(0, 0, 640, 360)
-    drawRays(g, 320, 0, 520, this.t, {alpha: 0.18}); drawSparkles(g, this.t)
+    drawSparkles(g, this.t, {}, {count: 18})
     if (this.stage !== 'loading') return this.drawRoom(g)
     const k = easeInOut(this.loadAnim)
     if (!this.leaving && this.loadAnim < 0.6) {
@@ -241,45 +277,88 @@ export class LobbyScene {
 
   drawRoom(g) {
     const isHost = this.room.hostSeat === this.seat, t = this.t
-    card(g, 20, 15, 600, 78, {border: C.marble, r: 21, rivets: true})
-    text(g, 'ROOM CODE', 114, 38, {size: 11, align: 'center', color: C.lilac})
-    text(g, this.room.code, 114, 75, {size: 35, mono: true, align: 'center', color: C.marble})
-    wings(g, 114, 63, 59, 24)
-    text(g, 'LAN INVITE LINK', 210, 40, {size: 11, color: C.lilac})
-    text(g, this.inviteLink, 210, 66, {size: 13, mono: true, color: C.white, maxWidth: 278})
-    button(g, ...copy, 'Copy Invite', {active: this.focus === 'copy', t})
-    for (const s of this.room.seats) this.drawSeat(g, s, isHost)
     const ready = this.room.seats[this.seat]?.ready
-    const hint = isHost ? this.canStart ? 'Open seats become CPUs at launch.' : 'Waiting for all guests to get ready.'
-      : ready ? 'Ready! Waiting for the host.' : 'Choose Ready when you’re set.'
-    drawPartyRules(g, this.room.rules, this.focus, t, isHost)
-    text(g, t < this.until ? this.message : hint, 26, 349, {size: 12, color: C.white, outline: C.deep, maxWidth: 430})
-    button(g, ...exit, 'Leave', {t, active: this.focus === 'exit'})
-    button(g, ...edit, 'Edit Name', {t, active: this.focus === 'edit'})
+    const count = this.room.seats.filter(s => s.connected && (s.ready || s.seat === this.room.hostSeat)).length
+    const active = this.focus
+    card(g, 20, 14, 600, 42, {r: 4, fill: SURFACE, border: C.dim})
+    text(g, 'ROOM', 32, 39, {size: 11, color: C.lilac, shadow: null})
+    text(g, this.room.code, 75, 43, {size: 24, mono: true, color: C.white, shadow: null})
+    text(g, `${count}/4 READY`, 161, 39, {size: 12, color: C.green, shadow: null})
+    g.fillStyle = C.dim; g.fillRect(248, 24, 1, 22)
+    text(g, this.inviteLink.replace(/^https?:\/\//, ''), 262, 39,
+      {size: 12, mono: true, color: MUTED, weight: 500, shadow: null, maxWidth: 230})
+    button(g, ...copy, 'Copy Invite', {r: 4, active: active === 'copy'})
+
+    text(g, 'PLAYERS', 20, 79, {size: 14, weight: 900, color: C.white})
+    text(g, isHost ? 'Click empty seat: OPEN / CPU / OFF' : 'Click your name to edit', 386, 79,
+      {size: 11, align: 'right', color: MUTED})
+    text(g, 'MATCH RULES', 398, 79, {size: 14, weight: 900, color: C.white})
+    text(g, isHost ? 'Click or C to change' : 'Host controls', 620, 79, {size: 11, align: 'right', color: MUTED})
+    for (const s of this.room.seats) this.drawSeat(g, s, isHost, active === s.seat)
+    RULE_KEYS.forEach((key, i) => {
+      const [x, y, w, h] = LOBBY_RULE_BOUNDS[i], selected = active === key && isHost
+      const [name, value] = RULE_LABELS[key]
+      card(g, x, y, w, h, {r: 4, fill: selected ? '#2E326A' : SURFACE,
+        border: selected ? C.white : C.dim, lineWidth: selected ? 2 : 1.5})
+      const center = x + w / 2
+      text(g, name, center, y + 19, {size: 11, align: 'center', color: C.lilac, shadow: null})
+      text(g, value(this.room.rules[key]), center, y + 43, {size: 19, weight: 900, align: 'center', color: C.white, shadow: null})
+      if (isHost) {
+        const arrow = {size: 25, color: selected ? C.white : C.lilac, align: 'center', shadow: null}
+        text(g, '‹', x + 19, y + 37, arrow); text(g, '›', x + w - 19, y + 37, arrow)
+      }
+    })
+
+    const hint = isHost ? this.canStart ? 'Open seats become CPUs.' : 'Waiting for guests.'
+      : ready ? 'Waiting for host.' : 'Ready when you are.'
+    const toast = t < this.until
+    text(g, toast ? this.message : hint, 254, 321, {size: 12, color: toast ? C.white : MUTED, maxWidth: 162})
+    button(g, ...exit, 'Leave', {active: active === 'exit', size: 13})
+    button(g, ...edit, 'Edit Name', {active: active === 'edit', size: 13})
     button(g, ...action, isHost ? 'START GAME' : ready ? 'UNREADY' : 'READY',
-      {t, size: 16, color: C.green, active: this.focus === 'action', disabled: isHost && !this.canStart})
-    text(g, this.field ? 'Enter / Esc · Done' : PC_KEY_HELP, 614, 349, {size: 11, color: C.marble, align: 'right', outline: C.deep})
+      {size: 17, primary: true, color: !isHost && ready ? C.lilac : C.green,
+        active: active === 'action', disabled: isHost && !this.canStart})
+    text(g, this.field ? 'Enter / Esc · Done' : PC_KEY_HELP, 620, 352, {size: 11, color: MUTED, align: 'right'})
   }
 
-  drawSeat(g, s, isHost) {
-    const x = center(s.seat), me = this.seat === s.seat, host = this.room.hostSeat === s.seat
-    const tint = s.mode === 'off' ? C.dim : SEAT[s.seat]
-    card(g, x - 68, 111, 136, 120, {border: me ? C.marble : tint, r: 18, glow: me ? 0.8 : 0, lineWidth: 2})
-    halo(g, x, 134, 65, tint, 0.4, 44)
-    text(g, `P${s.seat + 1}${me ? '  ·  YOU' : ''}`, x, 138, {size: 13, align: 'center', color: C.white})
+  drawSeat(g, s, isHost, selected) {
+    const [x, y, w, h] = SEAT_BOUNDS[s.seat], cy = y + h / 2
+    const me = this.seat === s.seat, host = this.room.hostSeat === s.seat
+    const tint = SEAT[s.seat], editable = !s.connected && isHost
+    const focus = selected && (editable || me)
+    card(g, x, y, w, h, {r: 4, border: focus ? C.white : me ? tint : C.dim, lineWidth: focus ? 2 : 1.5,
+      fill: focus ? '#2E326A' : me ? '#222655' : s.connected ? '#1A1E44' : SURFACE})
+    g.fillStyle = tint; g.fillRect(x + 3, y + 4, 4, h - 8)
+    pill(g, 34, cy - 11, 31, 22, {r: 3, fill: tint, border: tint})
+    text(g, `P${s.seat + 1}`, 50, cy + 4, {size: 12, weight: 900, color: C.deep, shadow: null, align: 'center'})
     if (host) {
-      const y = 111 + Math.sin(this.t * 3) * 2
-      polygon(g, [[x - 14,y - 10],[x - 6,y - 4],[x,y - 14],[x + 6,y - 4],[x + 14,y - 10],[x + 10,y + 5],[x - 10,y + 5]], C.gold)
-      g.strokeStyle = C.deep; g.lineWidth = 1.5; g.stroke?.()
-    }
-    const label = s.connected ? s.nickname : s.cpu ? 'Computer' : s.mode === 'open' ? 'Empty seat' : 'Not playing'
-    text(g, label, x, 170, {size: 16, align: 'center', color: s.connected ? C.marble : C.lilac, maxWidth: 120})
-    if (!s.connected && isHost) {
-      button(g, x - 51, 192, 102, 30, `‹   ${s.mode.toUpperCase()}   ›`, {t: this.t, active: this.focus === s.seat, color: tint})
+      const top = cy - 6 + Math.round(Math.sin(this.t * 3))
+      polygon(g, [[72, top + 2], [77, top + 5], [80, top - 1], [83, top + 5], [88, top + 2], [86, top + 10], [74, top + 10]], C.gold)
+      g.fillStyle = C.gold; g.fillRect(74, top + 11, 12, 2)
     } else {
-      const state = host ? 'HOST' : !s.connected ? s.mode.toUpperCase() : s.ready ? 'READY' : 'WAITING'
-      pill(g, x - 49, 193, 98, 25, {border: tint, t: this.t, pulse: s.ready})
-      text(g, state, x, 210, {size: 12, align: 'center', color: host ? C.gold : s.ready ? C.green : C.white})
+      const icon = s.connected ? '◆' : s.mode === 'open' ? '+' : s.mode === 'cpu' ? '▣' : '–'
+      text(g, icon, 80, cy + 5, {size: 16, align: 'center', color: s.connected ? tint : MUTED, shadow: null})
+    }
+    const label = s.connected ? s.nickname : s.mode === 'cpu' ? 'Computer' : s.mode === 'open' ? 'Empty seat' : 'Not playing'
+    if (!me || !this.field) {
+      text(g, label, 96, cy + 5, {size: 15, color: s.connected ? C.white : MUTED, maxWidth: me ? 124 : 166, shadow: null})
+      if (me) {
+        pill(g, 228, cy - 9, 36, 18, {r: 3, fill: '#383D74', border: C.peri})
+        text(g, 'YOU', 246, cy + 4, {size: 10, color: C.white, align: 'center', shadow: null})
+      }
+    }
+    const status = !s.connected ? s.mode.toUpperCase() : host ? 'HOST · READY' : s.ready ? 'READY ✓' : 'WAITING'
+    const color = s.connected ? (host || s.ready ? C.green : '#FFD281')
+      : s.mode === 'cpu' ? C.lilac : s.mode === 'off' ? '#9DA2C5' : MUTED
+    g.save()
+    if (s.mode === 'open' && !s.connected && !focus) g.setLineDash?.([4, 3])
+    if (status === 'WAITING') g.globalAlpha *= 0.8 + 0.2 * Math.sin(this.t * 4)
+    pill(g, 274, cy - 12, 102, 24, {r: 3, fill: color + '15', border: focus ? C.white : color + '99'})
+    g.restore()
+    text(g, status, 325, cy + 4, {size: 12, align: 'center', color, shadow: null})
+    if (editable && focus) {
+      const arrow = {size: 17, align: 'center', color: C.white, shadow: null}
+      text(g, '‹', 286, cy + 5, arrow); text(g, '›', 364, cy + 5, arrow)
     }
   }
 
@@ -288,7 +367,6 @@ export class LobbyScene {
     halo(g, 320, 180, 310, C.deep, 1, 215)
     drawRays(g, 320, y, 270, t, {alpha: 0.22, speed: 0.15})
     halo(g, 320, y, 115, C.peri, 0.88)
-    wings(g, 320, y, 46, 106 + 16 * Math.sin(t * 6), C.marble)
     drawHost(this.app.sprites, g, this.reported ? MC_POSE.CLAP : MC_POSE.ANNOUNCE, 320, y + 43, 0.98, {outline: C.marble})
     text(g, '게임 입장 중...', 320, 209, {size: 23, color: C.marble, align: 'center', outline: C.deep})
     text(g, this.reported ? 'Waiting for players…' : 'Entering Olympus Colosseum…', 320, 233,

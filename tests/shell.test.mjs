@@ -149,6 +149,19 @@ test('포즈: 중간 누락은 번호를 밀지 않고 환호와 MC만 점프 �
   assert.deepEqual(drawn, [idle, jump, fall, jump, idle, host])
 })
 
+test('공통 프레임: 카드·태그·버튼의 각진 모서리와 눌림 깊이를 유지한다', () => {
+  const g = canvasRig(), paths = []
+  g.roundRect = (...args) => paths.push(args)
+  ui.card(g, 0, 0, 120, 60, {shadow: false})
+  ui.pill(g, 10, 4, 60, 20)
+  ui.pill(g, 10, 4, 60, 6)
+  assert.deepEqual(paths.splice(0).map(p => p[4]), [6, 5, 3])
+  ui.button(g, 20, 40, 96, 34, 'Leave')
+  assert.deepEqual(paths.splice(0), [[20, 43, 96, 31, 5], [20, 40, 96, 31, 5]])
+  ui.button(g, 20, 40, 96, 34, 'Leave', {pressed: true, r: 4})
+  assert.deepEqual(paths, [[20, 43, 96, 31, 4], [20, 42, 96, 31, 4]])
+})
+
 test('Olympus: cards, controls and deterministic light render without extended Canvas APIs', () => {
   const draw = t => {
     const g = canvasRig()
