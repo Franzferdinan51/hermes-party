@@ -1,101 +1,149 @@
 # Hermes Party
 
-A browser party board game in the Mario Party DS style, made as a gift for the Nous Research / Hermes Agent developers.
-Pick a developer, roll dice around the Olympus Colosseum for **5, 10, 15, or 20 turns**, play a minigame after every round, and collect coins and Stars. Nous Girl hosts.
+A Mario Party DS–style browser board game made as a gift for the Nous Research / Hermes Agent developers.
+Pick from **35 developers**, roll dice around the **Olympus Colosseum**, play a minigame after every round, and collect coins and Stars. **Nous Girl** hosts.
 
-Vanilla ES modules + Canvas 2D. No build step and no runtime dependencies.
+Vanilla ES modules + Canvas 2D. **No `npm install`, no build step, and no runtime dependencies** — only Node.js is needed.
 
-## Play
+---
 
-```sh
-node server/index.mjs
-# Default: HOST=0.0.0.0, PORT=8765 (or PORT=4173 node server/index.mjs)
-# open http://127.0.0.1:8765
-```
-
-The first click or key press unlocks audio. Choose **LOCAL PLAY** for a solo or shared-keyboard match, **CREATE ROOM** to host a LAN room with your nickname, or **JOIN ROOM** to enter a 5-character room code. A static HTTP server is enough for local play and autoplay; LAN rooms use the built-in Node server above.
-
-### Controls
-
-- **Solo & LAN (Personal PC default):** **Arrows** (or `WASD`) to move · **`C`** (or `Enter` / `Space` / `Z` / click) to confirm/action · **`X`** (or `Esc` / `Backspace`) to cancel/back · **`P`** on the How-to-Play card for 10 s practice.
-- **Local multi-human shared keyboard:**
-
-| seat | move | A | back |
-| --- | --- | --- | --- |
-| P1 | W A S D | F | Q / Esc |
-| P2 | arrows | Enter | Backspace |
-| P3 | I J K L | H | U |
-| P4 | numpad 8 4 5 6 | numpad 0 | numpad . |
-
-A mouse click or tap counts as the local player's `A`. On character select you can also click a face to move there and click it again to pick it.
-
-### Party Rules & Flow
-
-Flow: title → **Party Room / Seats** (5/10/15/20 turns with estimated playtime `~12m/~22m/~33m/~44m`, Bonus Stars `Classic 3` / `Party 6` / `Off`, Start Coins `10/20/30c`) → character select (**35 developers** × 12 motion poses + Random, no duplicates) → order roll → turns on the board → minigame roulette, teams card, How-to-Play card, minigame, 2.4 s `FINISH!` hold & [awards ceremony](#after-the-round) → **Final Frenzy** (turn 4 on 5T; last 5 turns on 10/15/20T; friend spaces become duel spaces) → direct fade to the **Theater Grand Finale** (Bonus Star roulette → 4→3→2→1 elimination box showdown → crown & fireworks → **Match Stats**) → Play again / return to the same LAN lobby.
-
-URL options: `?join=CODE` (or `?room=CODE`) opens the Join Room dialog with the code pre-filled, `?seed=N` gives a reproducible local game, `?mute=1` starts muted (toggleable in the Party Room), and `?auto=1&speed=8&seed=7` runs autoplay. Autoplay keeps `window.__HP = {scene, stage, round, rounds, standings, events, errors, minigamesPlayed, duelsPlayed, transitions, maxCovered, bgmLog}` up to date.
-
-How to Play: before every minigame (and duel) an MPDS-style card shows the game's HD-2D background as a preview picture, the rules, a controls row with key caps (team colours for 1 vs 3, 2 vs 2 and duels), and **Start / Practice**. Practice runs the real game for 10 s without scoring, then returns to the card; press `X` to exit practice early. With CPUs only the card starts by itself after 4 s.
-
-## Online & LAN multiplayer
-
-Run the game locally on your computer (`npm install` is not required):
+## Quick Start
 
 ```sh
 git clone https://github.com/rlaope/hermes-party.git
 cd hermes-party
 node server/index.mjs
-# open http://localhost:8765
 ```
 
-### Option 1 — Online (Code) · Default (different computers anywhere)
+Open **`http://localhost:8765`** in your browser, then click or press any key once to turn on sound.
 
-Each player runs the game locally on their own computer and connects directly over WebRTC P2P using just the 5-character room code (no port forwarding, IP sharing, or server setup needed):
+> Want a different port? Run `PORT=4173 node server/index.mjs`.
 
-1. Player 1 opens `http://localhost:8765`, clicks **CREATE ROOM** (**Online (Code)** is selected by default), enters a nickname, and clicks **Copy Code** in the Party Room (`ABCDE`).
-2. Players 2–4 open `http://localhost:8765` on their own computers, click **JOIN ROOM**, enter the 5-character code + nickname, and click **Join**.
+---
 
-### Option 2 — LAN (Same Wi-Fi) · One host, browser link for guests
+## How to Play with Friends
 
-Only Player 1 installs and runs `node server/index.mjs`. Other players on the same Wi-Fi join in their browser without installing anything:
+### 1. Online with Friends (Different Computers · 5-Letter Code)
 
-1. Player 1 opens `http://localhost:8765`, clicks **CREATE ROOM**, switches to **LAN (Same Wi-Fi)**, and clicks **Copy Invite** (`http://<LAN-IP>:8765/?join=<CODE>`).
-2. Players 2–4 on the same network open that invite link — **JOIN ROOM** opens in LAN mode with the room code pre-filled.
+Works across different homes/networks with **no port forwarding or IP setup** (WebRTC P2P).
 
-The built-in Node server dynamically resolves current LAN URLs on `/api/info`, serves `/health`, and caches static assets with weak `ETag` (`304 Not Modified`).
+1. **Everyone** runs `node server/index.mjs` and opens **`http://localhost:8765`**.
+2. **Host (P1):**
+   - Click **CREATE ROOM** (**Online (Code)** is selected by default).
+   - Enter your nickname and click **Create**.
+   - In the Party Room, click **Copy Code** (e.g. `W97ZN`) and send it to your friends.
+3. **Friends (P2–P4):**
+   - Click **JOIN ROOM** (**Online (Code)** is selected by default).
+   - Enter the 5-letter **Room Code** and your **Nickname**, then click **Join**.
+   - Click **READY** in the bottom-right corner.
+4. **Start & Play:**
+   - The host can adjust **MATCH RULES** on the right (Turns, Bonus Stars, Start Coins) and empty seats on the left (`OPEN` seats automatically become CPUs when starting).
+   - Once all guests are `READY`, the host clicks **START GAME**.
+   - After the Grand Finale, the host can click **Lobby** to bring everyone back to the same room for a rematch.
 
-Keep the server running and the game tabs visible. A disconnected player's seat becomes a CPU and another player can inherit hosting. There is no mid-match rejoin. Rooms live in memory; use a trusted LAN, not a public port forward. The server checks seat ownership and relays actions, not game rules. The shared match seed replaces `?seed=` online.
+### 2. Same Wi-Fi / Office (Only Host Installs · Invite Link)
 
-## Olympus board
+Only **one computer** installs and runs the game. Everyone else joins straight from their browser.
 
-The **2560×1440** board has four times the original area. Its **56 spaces** connect the southern Start Plaza, West Temple, northern Cloud Garden, East Market and central sanctuary. Leave the outer ring via either temple or market path, or cross the central bridge. Choose **View Board** before rolling: toggle between the whole map and regional zoom with A or Z, pan with WASD or arrows and press Back to return. In local play with only P1 human, Space and Enter also confirm. Hold Shift or Space to speed up CPU turns locally.
+1. **Host (P1)** runs `node server/index.mjs` and opens **`http://localhost:8765`**.
+2. Click **CREATE ROOM**, switch to **LAN (Same Wi-Fi)**, enter your nickname, and click **Create**.
+3. Click **Copy Invite** (`http://192.168.x.x:8765/?join=ABCDE`) and send the link to friends on the same Wi-Fi.
+4. **Friends (P2–P4)** open the link — **JOIN ROOM** pops up with the room code already filled in. Type a nickname → **Join** → **READY**.
+
+> If macOS or Windows shows a firewall prompt when starting `node server/index.mjs`, click **Allow** so other devices on the Wi-Fi can connect.
+
+### 3. Solo or Same-Keyboard Play
+
+Click **LOCAL PLAY** on the title screen, set each seat to **HUMAN**, **CPU**, or **OFF**, adjust rules, and click **START** (or **WATCH CPUS** for an all-CPU match).
+
+---
+
+## Controls
+
+### Personal PC (Solo & Online/LAN Default)
+
+| Action | Keys |
+| --- | --- |
+| Move / Navigate | **Arrow keys** or `W A S D` |
+| Confirm / Dice / Minigame Action | **`C`**, `Enter`, `Space`, `Z`, or **Mouse Click** |
+| Back / Cancel | **`X`**, `Esc`, or `Backspace` |
+| Minigame 10 s Practice (on Rules card) | **`P`** (press `X` to exit practice early) |
+| Speed up CPU turns (local only) | Hold `Shift` or `Space` |
+
+### Shared Keyboard (Local Multi-Human)
+
+| Seat | Move | Action (`A`) | Back |
+| --- | --- | --- | --- |
+| P1 | `W A S D` | `F` | `Q` / `Esc` |
+| P2 | Arrow keys | `Enter` | `Backspace` |
+| P3 | `I J K L` | `H` | `U` |
+| P4 | Numpad `8 4 5 6` | Numpad `0` | Numpad `.` |
+
+Mouse clicks also work across menus, character select, shops, board choices, and aiming/sliding minigames.
+
+---
+
+## Match Flow & Party Rules
+
+### Match Length (4-Player Estimate)
+
+| Turns | Estimated Playtime | Final Frenzy Starts |
+| ---: | --- | --- |
+| **5T (Quick)** | ~12 min | Turn 4 |
+| **10T (Default)** | ~22 min | Turn 6 |
+| **15T** | ~33 min | Turn 11 |
+| **20T** | ~44 min | Turn 16 |
+
+- **Bonus Stars:** `Classic 3` (Minigame / Coin / Happening), `Party 6` (+ Running / Item / Unlucky), or `Off`.
+- **Start Coins:** `10`, `20`, or `30` coins per player.
+- **Party Room Shortcuts:**
+  - Click your own row (`YOU ✎`) or **Edit Name** to rename live (your nickname is saved in the browser).
+  - Click **Sound / Muted** in the top bar to toggle audio anytime.
+  - If a player disconnects mid-match, a CPU takes over automatically so the game never stalls.
+- **Match Flow:** Party Room → Character Select (35 developers + Random) → Order Roll → Board Turns (Items, Shops, Traps, Green `?` events, Stars) → Round Minigame (Teams → How-to-Play & Practice → Match → 2.4 s `FINISH!` → Podium) → Final Frenzy (Friend spaces become 2-player Duels) → **Theater Grand Finale** (Bonus Star Roulette → 4→3→2→1 Elimination Box Showdown → Crown & Fireworks → Match Stats).
+
+### URL Options
+
+- `?join=CODE` (or `?room=CODE`) — opens **JOIN ROOM** with the 5-letter code pre-filled.
+- `?mute=1` — starts muted (can be unmuted in the Party Room).
+- `?p2p=1` — forces Online P2P mode.
+- `?seed=N` — reproducible local match seed.
+- `?auto=1&speed=8&seed=7` — muted 4-CPU autoplay (exposes `window.__HP`).
+
+---
+
+## Olympus Board
+
+The **2560×1440** board has **56 spaces** connecting the southern Start Plaza, West Temple, northern Cloud Garden, East Market, and central sanctuary. Before rolling, choose **View Board** to toggle full-map / zoom view, pan with arrows or `WASD`, and press Back to return.
 
 ### Item Shop
 
-Passing either **Shop Shrine** costs no step. With at least 5 coins and room in your three-item bag, choose one of three offers or **Leave**. Use at most one item before rolling each turn.
+Passing either **Shop Shrine** costs no step. With at least 5 coins and space in your 3-item bag, buy one of three offers or **Leave**. Use at most one item before rolling each turn.
 
 | Item | Coins | Effect |
 | --- | ---: | --- |
 | Double Dice | 5 | Roll two blocks and move their sum. |
 | Triple Dice | 10 | Roll three blocks. |
 | Hermes Glove | 7 | Pick a rival and steal one random item from their bag. |
-| Lightning Trap | 6 | Mark an eligible space here or up to three steps ahead. The first rival to **land** there pays you up to 5 coins and consumes the trap. Passing over it is safe. |
-| Golden Pipe | 15 | Warp to the step before the current Star. The Star still costs 20 coins. |
+| Lightning Trap | 6 | Place a trap up to 3 steps ahead; the first rival to **land** there pays you up to 5 coins. |
+| Golden Pipe | 15 | Warp to the space before the current Star (Star still costs 20 coins). |
 
-### Green `?` spaces
+### Green `?` Spaces
 
-The landing player gets a short challenge. Use directions and A, or tap the choices. These events do not replace the round minigame: **everyone** must finish rolling, moving and resolving their space before the team reveal and roulette.
+Landing on a green `?` space starts a quick solo challenge (does not replace the round minigame):
 
-- **Three Chests** — follow a shuffled chest for +12, +5 or −5 coins.
-- **Clock Strike** — hit the gold arc three times in a row for +15; one miss costs 3.
-- **Oracle Doors** — remember the glowing door for +10; a wrong choice costs 4.
-- **Zeus’ Coin Wheel** — brake the wheel for a coin gain, a loss or a random item.
-- **Scales of Fate** — pass or risk 5 coins. Stop the needle in gold for +10.
-- **Hermes Slots** — stop three reels. A triple pays 15, a pair pays 6 and a miss costs 3.
+- **Three Chests** — follow the shuffled chest for +12, +5, or −5 coins.
+- **Clock Strike** — hit the gold arc 3 times in a row for +15; a miss costs 3.
+- **Oracle Doors** — remember the glowing door for +10; wrong door costs 4.
+- **Zeus’ Coin Wheel** — brake the wheel for coins, a loss, or a random item.
+- **Scales of Fate** — pass or risk 5 coins; stop the needle in gold for +10.
+- **Hermes Slots** — stop three reels (triple +15, pair +6, miss −3).
+
+---
 
 ## Minigames
 
-The roulette draws from **22 minigames**. Each kind has its own shuffled bag. You play every game in that bag before it refills, and the first game after a refill is never the one you just played. Even back-to-back battles stay in the battle pool.
+The roulette draws from **22 minigames** using shuffled per-kind bags so games do not repeat back-to-back. Solo and online players get an individual camera that follows their own seat/role while sharing one deterministic arena.
 
 | Kind | Games |
 | --- | --- |
@@ -105,38 +153,34 @@ The roulette draws from **22 minigames**. Each kind has its own shuffled bag. Yo
 | Battle (2) | Laser Spin Arena, Hades Roulette |
 | Duel (2) | Quick-Draw Duel, Tug of Titans |
 
-In **Round 9**, the eight new games share one arena across screens. A shared keyboard gets an overview; solo and LAN players get a camera that follows their seat or role. Everyone still plays the same match.
+### After Each Round & Next Star
 
-### After the round
+1. Winners celebrate on the podium while coins fly to each player's card and board standings animate (**RANK UP!** / **NEW 1ST!**).
+2. Buying a Star (20 coins) launches a meteor across the board to mark the next Star landmark before returning to the active player.
 
-1. The winners jump on a four-tier podium as confetti falls.
-2. Coins fly to each player's card and the balances count up. Battles split the pot by finishing order.
-3. The cards slide into the new **board standings**. Watch for **RANK UP!** or **NEW 1ST!** when a payout changes the order.
+---
 
-### Finding the next Star
+## Project Layout
 
-Buy a Star for 20 coins and watch it reach your counter. The camera then follows a meteor across the board. A pillar of light marks the new Star, and a banner names the nearest landmark before the camera returns to your player.
-
-## Code
-
-- `src/main.mjs`: app, asset loading, scene manager (every change goes through a wipe), fixed sub-stepped loop, `__HP` autoplay hook, error capture.
-- `src/audio.mjs`: audio director. BGM loops seamlessly using the manifest `loopStart/loopEnd`. Every BGM change is a 0.7 s equal-power crossfade. Jingles (turn, star, podium and minigame/duel results) duck the BGM by 9 dB with 0.15 s ramps; after a result the board BGM crossfades back in over 0.7 s. A limiter on the master keeps mashed sfx under 0 dBFS. Missing manifest entries play nothing and never throw.
-- `server/index.mjs` and `src/net/client.mjs`: static hosting, room lifecycle and WebSocket relay. Board choices use a decision number, seat and phase. Each client applies the server echo once, even when it arrives during an animation. Green-event previews are separate from the scoring action.
-- `src/scenes/`: `title`, `lobby`, `select`, `board` (engine events played back as animations, camera lerp, reward/speech holds), `minigame` (teams → How-to-Play card with practice → play → awards ceremony; passes `ctx.bg`, the game's `assets/bg/mg/<id>.png`; a minigame that throws is replaced by a random result and logged), `results`.
-- `src/ui/`: drawing helpers and sprites, input, transitions (iris and diagonal stripe; screen fully covered ≤ 0.06 s), widgets (speech typewriter, menus, banners, floating coins), roulette, roster.
-- `src/minigames/registry.mjs`: [minigame pools](#minigames), seeded shuffled bags and roulette rows. Board duels draw only from the duel pool; exactly one winner takes the stake, anything else is a tie.
-- Engine rules: `src/engine/README.md`.
+- `server/index.mjs` & `server/ws.mjs` — zero-dependency HTTP/WebSocket LAN server (`/api/info`, `/health`, weak `ETag` `304` caching).
+- `src/net/room-core.mjs`, `src/net/p2p.mjs`, `src/net/client.mjs` — shared room state machine (Node + browser) and zero-dependency WebRTC P2P transport.
+- `src/scenes/` — `title`, `lobby`, `select`, `board`, `minigame`, `results`.
+- `src/engine/` — deterministic board rules, CPU AI, and Olympus map (`src/engine/README.md`).
+- `src/minigames/` — 22 minigames and bag-based registry.
+- `src/ui/` — Canvas 2D primitives, 36×12 motion sprites + MC poses, input map, transitions, widgets, roulette.
+- `src/audio.mjs` — Web Audio BGM seamless loops, 0.7 s equal-power crossfades, 9 dB jingle ducking, master limiter.
 
 ## Tests
 
 ```sh
-node --test 'tests/*.test.mjs'
-# end to end (Playwright lives outside the repo):
+node --test --test-concurrency=4 'tests/*.test.mjs'
+python3 tools/audio/check_manifest.py
+
+# Browser E2E (Playwright installed outside the repo):
 mkdir -p ~/.hermes/profiles/kami/cache/scratch/hp-e2e && (cd ~/.hermes/profiles/kami/cache/scratch/hp-e2e && npm i playwright@1.66.0)
 export PW_DIR="$HOME/.hermes/profiles/kami/cache/scratch/hp-e2e"
-# With Chromium installed for Playwright (or CHROME_PATH set to its executable):
-PARTY_BROWSER=1 node --test tests/multiplayer-e2e.test.mjs  # two tabs on a temporary loopback port
-node tools/e2e/autoplay.mjs 1 2 3     # serves on :8774, screenshots into qa/shell/
+PARTY_BROWSER=1 node --test tests/multiplayer-e2e.test.mjs
+node tools/e2e/autoplay.mjs 1 2 3
 ```
 
 ## Credits
