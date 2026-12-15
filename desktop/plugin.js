@@ -135,7 +135,7 @@ function PartyStatusChip() {
         host.navigate(ROUTE)
       },
       children: [
-        jsx(StatusDot, { status: 'online' }),
+        jsx(StatusDot, { tone: 'good' }),
         jsx('span', { children: `Party :${data.port}` })
       ]
     })
@@ -226,10 +226,10 @@ function HermesPartyPage() {
       jsxs('div', {
         className: 'flex items-center gap-2',
         children: [
-          jsx(StatusDot, { status: runningUrl ? 'online' : 'offline' }),
+          jsx(StatusDot, { tone: runningUrl ? 'good' : 'muted' }),
           jsx('span', { className: 'font-medium text-foreground', children: t('title') }),
           jsx(Badge, {
-            variant: runningUrl ? 'default' : 'secondary',
+            variant: runningUrl ? 'default' : 'muted',
             children: st?.running
               ? t('hosting', st.port)
               : connectedManual
@@ -271,8 +271,11 @@ function HermesPartyPage() {
             : null,
           lanUrl
             ? jsx(CopyButton, {
-                value: lanUrl,
-                label: t('copyLan')
+                text: lanUrl,
+                label: t('copyLan'),
+                showLabel: true,
+                buttonSize: 'sm',
+                buttonVariant: 'ghost'
               })
             : null,
           runningUrl
@@ -346,18 +349,20 @@ function HermesPartyPage() {
           jsx(EmptyState, {
             title: t('emptyTitle'),
             description: backendError ? t('backendHint') : t('emptyDesc'),
-            action: !backendError
-              ? jsx(Button, {
-                  type: 'button',
-                  disabled: startMut.isPending,
-                  onClick: () => {
-                    haptic('tap')
-                    startMut.mutate()
-                  },
-                  children: t('startHeroBtn')
-                })
-              : null
+            className: 'min-h-0'
           }),
+          !backendError
+            ? jsx(Button, {
+                type: 'button',
+                size: 'lg',
+                disabled: startMut.isPending,
+                onClick: () => {
+                  haptic('tap')
+                  startMut.mutate()
+                },
+                children: t('startHeroBtn')
+              })
+            : null,
           st?.error
             ? jsx('div', {
                 className: 'max-w-md text-center text-xs text-(--ui-text-tertiary)',

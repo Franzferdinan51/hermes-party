@@ -22,6 +22,7 @@ test('Hermes Desktop plugin manifest, imports and SDK contract', () => {
   assert.ok(src.includes('ROUTES_AREA') && src.includes('SIDEBAR_NAV_AREA') && src.includes('PALETTE_AREA'))
   assert.ok(src.includes('/hermes-party'))
   assert.ok(src.includes("jsx('iframe'"))
+  assert.ok(src.includes("tone: 'good'") && src.includes('text: lanUrl') && !src.includes("variant: runningUrl ? 'default' : 'secondary'"))
 })
 
 test('Python host manager, FastAPI router, and /party command start and stop a live server', () => {
