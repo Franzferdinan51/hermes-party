@@ -65,36 +65,6 @@ const LOCALES = {
     startedToast: url => `Hermes Party hosting started at ${url}`,
     stoppedToast: 'Hermes Party hosting stopped.',
     statusTip: (port, peers) => `Hermes Party hosting on :${port} (${peers} online)`
-  },
-  ko: {
-    title: 'Hermes Party',
-    openCmd: 'Hermes Party: 열기 및 호스팅',
-    hosting: port => `호스팅 중 :${port}`,
-    joinedBadge: hostLabel => `참가 중 · ${hostLabel}`,
-    stopped: '미연결',
-    startBtn: '호스팅 열기',
-    startHeroBtn: '내 컴퓨터에 서버 열고 방 파기',
-    stopBtn: '서버 중지',
-    leaveBtn: '나가기',
-    reloadBtn: '새로고침',
-    browserBtn: '브라우저',
-    copyLan: 'LAN 주소 복사',
-    copyInvite: code => `초대 URL 복사 (${code})`,
-    copyCode: code => `방 코드 복사 (${code})`,
-    joinPlaceholder: '초대 URL (http://.../?join=ABCDE) 또는 5자리 코드',
-    joinBtn: '방 입장',
-    joinSectionTitle: '또는 친구 서버 초대 URL로 바로 입장',
-    joinSectionHint: '방장이 공유한 초대 URL(예: http://192.168.x.x:8765/?join=ABCDE)이나 5자리 방 코드를 붙여넣으세요.',
-    invalidTarget: '올바른 http(s):// 초대 URL 또는 5자리 방 코드를 입력하세요.',
-    roomsMeta: (rooms, peers) => `방 ${rooms}개 · 접속 ${peers}명`,
-    emptyTitle: 'Hermes Desktop에서 바로 호스팅하거나 초대 URL로 입장',
-    emptyDesc:
-      '방장은 내 컴퓨터에 서버를 열어 방을 파고, 참가자는 방장이 준 초대 URL을 아래에 입력해 바로 로비로 입장할 수 있습니다.',
-    backendHint:
-      '원클릭 호스팅은 Capabilities → Plugins에서 Hermes Party를 켜면 사용할 수 있습니다. 친구의 초대 URL 입장은 지금 바로 가능합니다.',
-    startedToast: url => `Hermes Party 호스팅 시작: ${url}`,
-    stoppedToast: 'Hermes Party 호스팅을 중지했습니다.',
-    statusTip: (port, peers) => `Hermes Party 호스팅 중 :${port} (접속 ${peers}명)`
   }
 }
 

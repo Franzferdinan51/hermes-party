@@ -47,13 +47,16 @@ function playerPose(v) {
   return POSE.IDLE
 }
 
-function bagSlots(g, items, x, y, h = 18) {
+// bump: 막 들어온 슬롯 {slot, k(0..1)}. 슬롯이 살짝 튀고 테두리가 밝아진다.
+function bagSlots(g, items, x, y, h = 18, bump = null) {
   for (let i = 0; i < 3; i++) {
     const left = x + i * SLOT_STEP
-    roundRectPath(g, left, y, 21, h, 4)
+    const hit = bump?.slot === i ? Math.sin(Math.PI * clamp(bump.k, 0, 1)) : 0
+    const top = y - Math.round(3 * hit)
+    roundRectPath(g, left, top, 21, h, 4)
     g.fillStyle = C.deep; g.fill?.()
-    g.strokeStyle = items[i] ? C.lilac : '#7074A6'; g.lineWidth = 1; g.stroke?.()
-    if (items[i]) itemIcon(g, items[i], left + (21 - h) / 2 + 1, y + 1, h - 2)
+    g.strokeStyle = hit > 0.2 ? C.white : items[i] ? C.lilac : '#7074A6'; g.lineWidth = hit > 0.2 ? 2 : 1; g.stroke?.()
+    if (items[i]) itemIcon(g, items[i], left + (21 - h) / 2 + 1, top + 1, h - 2)
     else { g.fillStyle = C.dim; g.fillRect(left + 9, y + h / 2 - 1, 3, 2) }
   }
 }
@@ -185,6 +188,15 @@ const CARD_POS = [7, 140, 374, 507]
 const HUD_Y = 5
 const STAR_X = 50, COUNT_Y = 22
 const SLOT_X = 46, SLOT_Y = 30, SLOT_STEP = 25
+// 아이템 연출 박자(장면 시간). 배속 > 1이면 압축한 박자를 쓴다: 획득 전체 0.68 s로 예전 0.7 s 이하.
+export const ITEM_BEAT = {pop: 0.28, hold: 0.8, gold: 0.15, fly: 0.5, settle: 0.2,
+  fullHold: 0.3, knock: 0.4, useHold: 0.2, fade: 0.26, useGap: 0.1}
+export const ITEM_FAST = {pop: 0.16, hold: 0.22, gold: 0, fly: 0.26, settle: 0.04,
+  fullHold: 0.12, knock: 0.2, useHold: 0.08, fade: 0.16, useGap: 0.06}
+export const ITEM_JINGLE_DELAY = 0.2      // + DUCK_RAMP 0.15 = 0.35 s: 팝 차임(0.36 s) 꼬리에서 징글 시작
+// sfx() gain 배수(매니페스트 sfxGain에 곱한다).
+export const ITEM_SFX = {pop: 0.45, popGold: 0.62, bag: 0.55, fullPop: 0.5, fullKnock: 0.6, use: 0.42}
+const BAG_BUMP = 0.35
 const STANDS = [-84, -28, 28, 84]
 
 // 원화의 아테나상, 번개 신전, 원형 경기장, 서쪽 구름섬, 동쪽 대리석 테라스 중심점.
@@ -356,7 +368,7 @@ export class BoardScene {
     app.input.setHumanSeats?.(this.net ? [] : this.humanSeats())
     this.view = new Map(players.map(p => [p.id, {
       ...p, ...this.layoutSpace(start.id, p.seat), space: start.id, coins: rules.startCoins, stars: 0, items: [],
-      walk: 0, flip: false, alpha: 1, hop: 0, jumpT: 0, dice: null, counter: null,
+      walk: 0, flip: false, alpha: 1, hop: 0, jumpT: 0, dice: null, counter: null, bagT: -9, bagSlot: -1,
     }]))
     this.input = this.net ? roomInput(app.input) : app.input
     if (this.net) {
@@ -379,6 +391,7 @@ export class BoardScene {
     this.widgets = []
     this.floats = []
     this.flyers = []
+    this.itemPops = []                // 아이템 획득·가득 아이콘 연출 (화면 공간 HUD 레이어)
     this.t = 0
     this.dt = 0
     this.lastReward = -9
@@ -822,6 +835,11 @@ export class BoardScene {
     }, a => a.type === 'event-result' && Number.isInteger(a.coinsDelta) &&
       (a.item == null || a.item === 'random') && (a.warpTo == null || this.spaces.has(a.warpTo)) &&
       (a.swapCoins == null || typeof a.swapCoins === 'boolean') && typeof a.label === 'string')
+    // 관전자는 늦게 따라오면 마지막 프레임과 결과를 한꺼번에 받는다. 결과 화면을 잠깐 보여 주고 닫는다.
+    if (!this.net.controls(v.seat)) {
+      if (!game.result) game.finish(result.item ?? result.coinsDelta, result.label)
+      yield (this.app.params?.speed ?? 1) > 1 ? 0.15 : 0.6
+    }
     game.done = true
     return result
   }
@@ -1181,22 +1199,46 @@ export class BoardScene {
         return
       }
       case 'item': {
+        // 아이콘이 머리 위로 튀어나와 읽을 만큼 머문 뒤 HUD 가방 빈칸으로 날아간다. 화면 공간에서 그린다.
         const v = this.v(e.player)
-        const label = e.action === 'get' ? `Got ${ITEM_NAME[e.item]}!` : e.action === 'use' ? `${ITEM_NAME[e.item]}!` : 'Items full!'
-        this.floats.push(new Float(label, v.x, v.y - app.sprites.height(v.id, SCALE, playerPose(v)), {color: C.peri, dur: 1.4}))
-        if (e.action === 'get') {
-          app.audio.jingle?.('item_get')
-          v.items.push(e.item)
-        } else {
-          app.audio.sfx('item')
-          if (e.action === 'use') v.items.splice(v.items.indexOf(e.item), 1)
-        }
+        const T = (app.params?.speed ?? 1) > 1 ? ITEM_FAST : ITEM_BEAT
+        const golden = e.item === 'golden-pipe'
+        // 배지(아이콘 아래 +36, 높이 22)까지 머리 위에 오도록 띄운다.
+        const head = app.sprites.height(v.id, SCALE, playerPose(v)) + 62
+        const pop = {kind: e.action, item: e.item, player: e.player, head, golden, slot: clamp(v.items.length, 0, 2), t: 0, pop: T.pop}
         this.lastReward = this.t
-        yield 0.7
+        if (e.action === 'get') {
+          pop.hold = T.hold + (golden ? T.gold : 0); pop.fly = T.fly
+          this.itemPops.push(pop)
+          // 짧은 팝 차임이 먼저 울리고, 징글은 차임이 잦아든 뒤(지연 + 덕 램프) 시작해 겹쳐 뭉개지지 않는다.
+          app.audio.sfx('bonus', {gain: golden ? ITEM_SFX.popGold : ITEM_SFX.pop, rate: golden ? 1 : 1.12})
+          app.audio.jingle?.('item_get', {delay: ITEM_JINGLE_DELAY})
+          yield pop.pop + pop.hold + pop.fly
+          v.items.push(e.item); v.bagT = this.t; v.bagSlot = pop.slot
+          app.audio.sfx('item', {gain: ITEM_SFX.bag})
+          yield T.settle
+        } else if (e.action === 'full') {
+          pop.hold = T.fullHold; pop.fly = T.knock
+          this.itemPops.push(pop)
+          app.audio.sfx('jump', {gain: ITEM_SFX.fullPop})
+          yield pop.pop + pop.hold
+          app.audio.sfx('wrong', {gain: ITEM_SFX.fullKnock})
+          yield pop.fly
+        } else {
+          pop.hold = T.useHold; pop.fly = T.fade
+          this.itemPops.push(pop)
+          if (e.action === 'use') v.items.splice(v.items.indexOf(e.item), 1)
+          app.audio.sfx('item')
+          yield T.useGap
+          // Golden Pipe는 이어지는 워프가 도착 차임을 낸다. 같은 차임을 두 번 겹치지 않는다.
+          if (!golden) app.audio.sfx('bonus', {gain: ITEM_SFX.use, rate: 1.2})
+          yield pop.pop + pop.hold + pop.fly - T.useGap
+        }
         return
       }
       case 'warp': {
         const v = this.v(e.player)
+        app.audio.sfx('whoosh', {gain: 0.8})
         for (let k = 0; k < 1; k += this.dt / 0.3) { v.alpha = 1 - k; yield 0 }
         v.alpha = 0
         const to = this.layoutSpace(e.to, v.seat)
@@ -1437,6 +1479,8 @@ export class BoardScene {
     this.floats = this.floats.filter(f => !f.done)
     for (const f of this.flyers) f.t += dt
     this.flyers = this.flyers.filter(f => f.t < f.dur)
+    for (const p of this.itemPops) p.t += dt
+    this.itemPops = this.itemPops.filter(p => p.t < p.pop + p.hold + p.fly)
     for (const v of this.view.values()) {
       if (v.backT > 0) v.backT -= dt
       if (v.jumpT > 0) v.jumpT -= dt
@@ -1507,6 +1551,7 @@ export class BoardScene {
         starIcon(g, app.assets, x - 8 * s, y - 8 * s, s)
       }
     }
+    if (this.itemPops.length) this.drawItemPops(g)
     const menu = this.widgets.find(w => w instanceof Menu)
     const shop = menu instanceof ShopMenu
     const dim = menu ? easeInOut(menu.anim.v) : 0
@@ -1532,6 +1577,85 @@ export class BoardScene {
       w.draw(g)
       g.restore()
     }
+  }
+
+  // 머리 위 화면 좌표(steal-item과 같은 화면 레이어). 카메라가 그 플레이어를 보고 있지 않으면
+  // 엉뚱한 칸 위에 뜨지 않도록 그 플레이어의 HUD 카드 바로 아래에서 튀어나온다.
+  itemPopAnchor(p) {
+    const v = this.v(p.player), s = this.cam.toScreen(v.x, v.y - p.head), feet = this.cam.toScreen(v.x, v.y)
+    if (feet.x < 0 || feet.x > 640 || feet.y < 40 || feet.y > 380) {
+      const cx = CARD_POS[this.order.indexOf(p.player)] + CARD_W / 2
+      return {x: clamp(cx, 48, 592), y: this.hudY() + CARD_H + 44}
+    }
+    return {x: clamp(s.x, 48, 592), y: clamp(s.y, 104, 280)}
+  }
+
+  // 읽기 전용: 상태와 게임 rng를 건드리지 않는다.
+  drawItemPops(g) {
+    for (const p of this.itemPops) {
+      const a = this.itemPopAnchor(p), t = p.t
+      const u = clamp(t / p.pop, 0, 1), flyK = clamp((t - p.pop - p.hold) / p.fly, 0, 1)
+      // 0 → 1.3 → 1 오버슈트, 기울어 나와 바로 서고, 머무는 동안 살짝 흔들린다.
+      let s = u < 0.6 ? 1.3 * easeOut(u / 0.6) : 1.3 - 0.3 * easeInOut((u - 0.6) / 0.4)
+      let x = a.x, y = a.y + (u >= 1 ? Math.sin((t - p.pop) * 4) * 2 : 0)
+      let rot = -0.5 * (1 - u) + (u >= 1 ? 0.06 * Math.sin(t * 5) : 0), alpha = 1
+      if (flyK > 0) {
+        const k = easeInOut(flyK)
+        if (p.kind === 'get') {
+          const tx = CARD_POS[this.order.indexOf(p.player)] + SLOT_X + 10 + SLOT_STEP * p.slot
+          const ty = this.hudY() + SLOT_Y + 7
+          x = lerp(a.x, tx, k); y = lerp(a.y, ty, k) - Math.sin(k * Math.PI) * 46
+          s = lerp(1, 0.36, k); rot = 0.35 * Math.sin(k * Math.PI)
+        } else if (p.kind === 'full') {
+          const side = a.x < 320 ? -1 : 1
+          x = a.x + side * 90 * flyK; y = a.y - Math.sin(flyK * Math.PI) * 34 + 70 * flyK * flyK
+          rot = side * 2.6 * flyK; alpha = 1 - k
+        } else { y = a.y - 22 * k; s = 1 + 0.3 * k; alpha = 1 - k }
+      }
+      if (s < 0.02 || alpha <= 0) continue
+      g.save(); g.globalAlpha *= alpha
+      const glow = (1 - flyK) * Math.min(1, u * 1.5) * (p.kind === 'full' ? 0.5 : 1)
+      if (glow > 0) {
+        // 밝은 대리석 위에서도 빛이 읽히도록 남색 받침을 먼저 깐다.
+        halo(g, x, y, (p.golden ? 70 : 54) * s, C.deep, 0.42 * glow)
+        drawRays(g, x, y, (p.golden ? 118 : 62) * s, t, {color: p.golden ? C.gold : C.lilac,
+          count: p.golden ? 16 : 10, speed: 1.1, alpha: (p.golden ? 0.95 : 0.5) * glow})
+        if (p.golden) {
+          // 금 아이템만: 가산 합성 후광 두 겹. 합성 모드가 없는 호스트는 일반 그리기로 남는다.
+          g.save(); g.globalCompositeOperation = 'lighter'
+          halo(g, x, y, 60 * s, C.gold, 0.8 * glow)
+          halo(g, x, y, 30 * s, '#FFF6AC', 0.9 * glow)
+          g.restore()
+        } else halo(g, x, y, 44 * s, C.lilac, 0.6 * glow)
+        drawSparkles(g, t, {x: x - 52, y: y - 52, w: 104, h: 104}, {color: p.golden ? C.gold : C.white,
+          count: p.golden ? 20 : 10, size: 2, speed: 30, alpha: glow})
+      }
+      g.save(); g.translate(x, y); g.rotate?.(rot); g.scale(s, s)
+      pill(g, -22, -22, 44, 44, {top: C.peri2, bottom: C.deep, border: p.kind === 'full' ? C.red : p.golden ? C.gold : C.lilac, lineWidth: 2})
+      itemIcon(g, p.item, -16, -16, 32)
+      g.restore()
+      const labelA = clamp(Math.min(u * 2, 1 - flyK * 2.5), 0, 1)
+      if (labelA > 0) this.drawItemBadge(g, p, a.x, a.y + 36, labelA)
+      g.restore()
+    }
+  }
+
+  // 각진(모서리 깎은) 배지. Golden Pipe만 금 테두리·금 글자(금 아이템 규칙).
+  drawItemBadge(g, p, x, y, alpha) {
+    const name = ITEM_NAME[p.item] ?? p.item
+    const label = p.kind === 'get' ? `Got ${name}!` : p.kind === 'full' ? 'Items full!' : `${name}!`
+    const size = 14, h = 22, w = Math.round(measure(g, label, size) + 26)
+    const cx = clamp(x, w / 2 + 4, 636 - w / 2), left = Math.round(cx - w / 2), top = Math.round(y - h / 2)
+    const shape = (l, t, W, H, c) => [[l + c, t], [l + W - c, t], [l + W, t + c], [l + W, t + H - c],
+      [l + W - c, t + H], [l + c, t + H], [l, t + H - c], [l, t + c]]
+    const full = p.kind === 'full', gold = p.golden && !full
+    const border = full ? C.red : gold ? C.gold : C.lilac
+    g.save(); g.globalAlpha *= alpha
+    polygon(g, shape(left + 1, top + 3, w, h, 5), '#07071BA8')
+    polygon(g, shape(left, top, w, h, 5), border)
+    polygon(g, shape(left + 2, top + 2, w - 4, h - 4, 4), gold ? '#3A2A14' : C.indigo)
+    text(g, label, cx, top + 16, {size, align: 'center', color: gold ? C.gold : C.white, outline: C.deep})
+    g.restore()
   }
 
   drawStaticBoard(g) {
@@ -1987,7 +2111,8 @@ export class BoardScene {
       const x = CARD_POS[i]
       const rank = app.hp.standings?.find(r => r.id === id)?.rank ?? 1
       // 정지한 상대 카드만 캐시한다. 좌석당 한 장, 보상·도약·이동 중에는 즉시 그린다.
-      const live = active || playerPose(v) || t - v.starT < 0.42 || t - v.coinT < 0.42 || t - v.rankUpT < 1.15
+      const bump = t - v.bagT < BAG_BUMP ? {slot: v.bagSlot, k: (t - v.bagT) / BAG_BUMP} : null
+      const live = active || playerPose(v) || t - v.starT < 0.42 || t - v.coinT < 0.42 || t - v.rankUpT < 1.15 || bump
       let g = screen, layer, key
       if (!live && this.game && screen.drawImage) {
         key = `${rank}:${v.stars}:${v.coins}:${v.items.join(',')}`
@@ -2026,7 +2151,7 @@ export class BoardScene {
       coinIcon(g, app.assets, 79 - coin, COUNT_Y - 6 - coin, 1 + coin * 0.12)
       text(g, String(v.coins), 94, 27 - coin, {size: 13 + coin, weight: 900, maxWidth: 26,
         color: coin ? v.coinColor : C.white})
-      bagSlots(g, v.items, SLOT_X, SLOT_Y, 14)
+      bagSlots(g, v.items, SLOT_X, SLOT_Y, 14, bump)
       g.restore()
       if (g !== screen) {
         this.hudCards.set(id, {key, layer})

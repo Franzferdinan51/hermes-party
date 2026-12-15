@@ -242,26 +242,58 @@ export function rankMedal(g, rank, x, y, w = 28) {
     align: 'center', base: 'middle', shadow: null, maxWidth: w - 4})
 }
 
+/** '#RRGGBB' 두 색을 k(0..1) 비율로 섞는다. 형식이 다르면 a를 그대로 돌려준다. */
+function mixHex(a, b, k) {
+  const rgb = s => /^#[0-9a-f]{6}$/i.test(s) ? [1, 3, 5].map(i => parseInt(s.slice(i, i + 2), 16)) : null
+  const p = rgb(a), q = rgb(b)
+  if (!p || !q) return a
+  return '#' + p.map((v, i) => Math.round(v + (q[i] - v) * k).toString(16).padStart(2, '0')).join('')
+}
+
+/** 모든 포커스 대상이 같은 표시를 쓴다: 바깥 오프셋 흰 링 + 남색 분리선, 알파만 은은히 맥동. */
+export function focusRing(g, x, y, w, h, {t = 0, r = 4, gap = 3, color = C.white} = {}) {
+  const rr = Math.min(6, r + 2)
+  g.save()
+  roundRectPath(g, x - gap, y - gap, w + gap * 2, h + gap * 2, rr)
+  g.strokeStyle = C.deep; g.lineWidth = 4; g.stroke?.()
+  roundRectPath(g, x - gap, y - gap, w + gap * 2, h + gap * 2, rr)
+  g.globalAlpha *= 0.72 + 0.28 * Math.sin(t * 5)
+  g.strokeStyle = color; g.lineWidth = 2; g.stroke?.()
+  g.restore()
+}
+
+/**
+ * primary: 채운 주 CTA(포커스 때 더 밝은 채움 + 흰 테두리). 그 외: 낮은 톤의 보조 버튼.
+ * 포커스(active/hover)는 비활성 버튼까지 포함해 focusRing으로 통일한다.
+ */
 export function button(g, x, y, w, h, label, opts = {}) {
   const {t = 0, color = C.lilac, active = false, hover = false, disabled = false,
     pressed = false, key, size = 12, pulse = false, r = 5, primary = false} = opts
-  const lit = (active || hover) && !disabled
-  const bright = !disabled && (lit || primary)
-  const face = h - 3
+  const focused = active || hover, lit = focused && !disabled
+  const face = h - 3, y0 = y
+  let fill, rim, ink, base
+  if (disabled) {
+    fill = '#262A4C'; rim = focused ? C.lilac : '#3A3E66'; ink = '#A3A8CC'; base = C.deep
+  } else if (primary) {
+    fill = lit ? mixHex(color, C.white, 0.3) : color
+    rim = lit ? C.white : mixHex(color, C.deep, 0.35); ink = C.deep; base = mixHex(color, C.deep, 0.5)
+  } else {
+    fill = lit ? mixHex(color, C.navy, 0.68) : '#181B42'
+    rim = lit ? color : '#454A86'; ink = lit ? C.white : '#C9CCF0'; base = C.deep
+  }
   g.save()
   roundRectPath(g, x, y + 3, w, face, r)
-  g.fillStyle = bright ? (color === C.green ? '#238365' : C.peri2) : C.deep
+  g.fillStyle = base
   g.fill?.()
   if (pressed && !disabled) y += 2
-  const rim = lit ? C.white : disabled ? (active ? C.lilac : C.dim) : color
-  card(g, x, y, w, face, {r, shadow: false, border: rim, lineWidth: 2,
-    fill: disabled ? '#303454' : bright ? color : '#202450',
+  card(g, x, y, w, face, {r, shadow: false, border: rim, lineWidth: 2, fill,
     glow: pulse && !disabled ? 0.5 + 0.35 * Math.sin(t * 4) : 0})
   const cap = Math.min(20, face - 4), reserve = key ? cap + 6 : 0
   if (key) keyCap(g, key, x + 6, y + (face - cap) / 2, color, {w: cap, h: cap})
   text(g, label, x + (w + reserve) / 2, y + face / 2 + 0.5, {size, weight: 900, base: 'middle',
-    align: 'center', color: disabled ? '#C0C4DC' : bright ? C.deep : C.white, shadow: null, maxWidth: w - reserve - 14})
+    align: 'center', color: ink, shadow: null, maxWidth: w - reserve - 14})
   g.restore()
+  if (focused) focusRing(g, x, y0, w, h, {t, r})
 }
 
 /** Paired, tapered Hermes feathers, pointing away from the title or crest. */

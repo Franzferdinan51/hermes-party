@@ -161,7 +161,7 @@ Passing either **Shop Shrine** costs no step. With at least 6 coins and space in
 
 Landing on a green `?` space starts a quick solo challenge (does not replace the round minigame):
 
-- **Three Chests** — follow the shuffled chest for +12, +5, or −6 coins.
+- **Three Chests** — watch 7–9 accelerating shuffles (swaps, end-to-end swaps, rotations and fake double-swaps), then pick the chest for +12, +5, or −6 coins.
 - **Clock Strike** — hit the gold arc 3 times in a row for +12; a miss costs 5.
 - **Oracle Doors** — remember the glowing door for +10; wrong door costs 6.
 - **Zeus’ Coin Wheel** — brake the wheel for +12, a random item, **Top Warp**, **Coin Swap**, or a loss (−5 / −8).

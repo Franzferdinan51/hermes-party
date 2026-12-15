@@ -1,4 +1,4 @@
-import {C, FONT, SEAT, MC_POSE, drawHost, button, card, drawRays, drawSparkles, gradient, halo, pill, polygon, text} from '../ui/draw.mjs'
+import {C, FONT, SEAT, MC_POSE, drawHost, button, drawRays, drawSparkles, focusRing, gradient, halo, pill, polygon, roundRectPath, text} from '../ui/draw.mjs'
 import {PC_KEY_HELP} from '../ui/input.mjs'
 import {clamp, easeInOut, rngFrom} from '../ui/util.mjs'
 import {PLAY_MINUTES, RULE_PILLS, cycleRule} from './select.mjs'
@@ -7,7 +7,7 @@ import {isLoopbackOrigin} from '../net/p2p.mjs'
 
 const HOLD = 1.5
 const MODES = ['open', 'cpu', 'off']
-const action = [426, 298, 194, 38], edit = [126, 300, 118, 34], exit = [20, 300, 96, 34]
+const action = [420, 294, 200, 44], edit = [126, 300, 118, 34], exit = [20, 300, 96, 34]
 const mute = [426, 21, 72, 30], copy = [504, 21, 108, 30]
 const SEAT_BOUNDS = Array.from({length: 4}, (_, seat) => [20, 88 + seat * 50, 366, 44])
 const LOBBY_RULE_BOUNDS = RULE_PILLS.map((_, i) => [398, 88 + i * 66, 222, 58])
@@ -18,7 +18,14 @@ const RULE_LABELS = {
   startCoins: ['START COINS', n => `${n} Coins`],
 }
 const FOOTER = ['exit', 'edit', 'action']
-const SURFACE = '#121434', MUTED = '#C0C6E8'
+const MUTED = '#C0C6E8'
+// 정보 패널은 테두리 없는 평면. PLAYERS는 깊은 남색, MATCH RULES는 periwinkle 기운의 남색으로 구분한다.
+const TOPBAR = '#14173A', PLAYERS_BG = '#0F1230E6', RULES_BG = '#262B68E6'
+const ROW = {me: '#262B62', on: '#1B1F4A', empty: '#15183C'}, RULE_CARD = '#181B48'
+function flat(g, x, y, w, h, fill, r = 3) {
+  roundRectPath(g, x, y, w, h, r)
+  g.fillStyle = fill; g.fill?.()
+}
 const midY = ([, y, , h]) => y + h / 2
 const contains = (p, [x, y, w, h]) => p.x >= x && p.x < x + w && p.y >= y && p.y < y + h
 
@@ -313,7 +320,7 @@ export class LobbyScene {
     const ready = this.room.seats[this.seat]?.ready
     const count = this.room.seats.filter(s => s.connected && (s.ready || s.seat === this.room.hostSeat)).length
     const active = this.focus
-    card(g, 20, 14, 600, 42, {r: 4, fill: SURFACE, border: C.dim})
+    flat(g, 12, 12, 616, 46, TOPBAR, 4)
     text(g, 'ROOM', 32, 39, {size: 11, color: C.lilac, shadow: null})
     text(g, this.room.code, 75, 43, {size: 24, mono: true, color: C.white, shadow: null})
     text(g, `${count}/4 READY`, 161, 39, {size: 12, color: C.green, shadow: null})
@@ -321,9 +328,11 @@ export class LobbyScene {
     text(g, this.isLocalP2P ? 'ONLINE P2P · Share code' : this.inviteLink.replace(/^https?:\/\//, ''), 258, 39,
       {size: 11, mono: !this.isLocalP2P, color: this.isLocalP2P ? C.lilac : MUTED, weight: 500, shadow: null, maxWidth: 162})
     button(g, ...mute, this.app.audio.muted ? 'Muted' : 'Sound',
-      {r: 4, size: 12, color: this.app.audio.muted ? C.dim : C.peri, active: active === 'mute'})
-    button(g, ...copy, this.isLocalP2P ? 'Copy Code' : 'Copy Invite', {r: 4, active: active === 'copy'})
+      {r: 4, size: 12, color: this.app.audio.muted ? C.dim : C.peri, active: active === 'mute', t})
+    button(g, ...copy, this.isLocalP2P ? 'Copy Code' : 'Copy Invite', {r: 4, active: active === 'copy', t})
 
+    flat(g, 12, 64, 378, 226, PLAYERS_BG, 4)
+    flat(g, 392, 64, 236, 226, RULES_BG, 4)
     text(g, 'PLAYERS', 20, 79, {size: 14, weight: 900, color: C.white})
     text(g, isHost ? 'Click empty seat: OPEN / CPU / OFF' : 'Click your name to edit', 386, 79,
       {size: 11, align: 'right', color: MUTED})
@@ -333,8 +342,7 @@ export class LobbyScene {
     RULE_KEYS.forEach((key, i) => {
       const [x, y, w, h] = LOBBY_RULE_BOUNDS[i], selected = active === key && isHost
       const [name, value] = RULE_LABELS[key]
-      card(g, x, y, w, h, {r: 4, fill: selected ? '#2E326A' : SURFACE,
-        border: selected ? C.white : C.dim, lineWidth: selected ? 2 : 1.5})
+      flat(g, x, y, w, h, RULE_CARD)
       const center = x + w / 2
       text(g, name, center, y + 19, {size: 11, align: 'center', color: C.lilac, shadow: null})
       text(g, value(this.room.rules[key]), center, y + 43, {size: 19, weight: 900, align: 'center', color: C.white, shadow: null})
@@ -342,16 +350,17 @@ export class LobbyScene {
         const arrow = {size: 25, color: selected ? C.white : C.lilac, align: 'center', shadow: null}
         text(g, '‹', x + 19, y + 37, arrow); text(g, '›', x + w - 19, y + 37, arrow)
       }
+      if (selected) focusRing(g, x, y, w, h, {t, r: 3})
     })
 
     const hint = isHost ? this.canStart ? 'Open seats become CPUs.' : 'Waiting for guests.'
       : ready ? 'Waiting for host.' : 'Ready when you are.'
     const toast = t < this.until
     text(g, toast ? this.message : hint, 254, 321, {size: 12, color: toast ? C.white : MUTED, maxWidth: 162})
-    button(g, ...exit, 'Leave', {active: active === 'exit', size: 13})
-    button(g, ...edit, 'Edit Name', {active: active === 'edit', size: 13})
+    button(g, ...exit, 'Leave', {active: active === 'exit', size: 13, t})
+    button(g, ...edit, 'Edit Name', {active: active === 'edit', size: 13, t})
     button(g, ...action, isHost ? 'START GAME' : ready ? 'UNREADY' : 'READY',
-      {size: 17, primary: true, color: !isHost && ready ? C.lilac : C.green,
+      {size: 19, primary: true, t, color: !isHost && ready ? C.lilac : C.green,
         active: active === 'action', disabled: isHost && !this.canStart})
     text(g, this.field ? 'Enter / Esc · Done' : PC_KEY_HELP, 620, 352, {size: 11, color: MUTED, align: 'right'})
   }
@@ -361,8 +370,7 @@ export class LobbyScene {
     const me = this.seat === s.seat, host = this.room.hostSeat === s.seat
     const tint = SEAT[s.seat], editable = !s.connected && isHost
     const focus = selected && (editable || me)
-    card(g, x, y, w, h, {r: 4, border: focus ? C.white : me ? tint : C.dim, lineWidth: focus ? 2 : 1.5,
-      fill: focus ? '#2E326A' : me ? '#222655' : s.connected ? '#1A1E44' : SURFACE})
+    flat(g, x, y, w, h, me ? ROW.me : s.connected ? ROW.on : ROW.empty)
     g.fillStyle = tint; g.fillRect(x + 3, y + 4, 4, h - 8)
     pill(g, 34, cy - 11, 31, 22, {r: 3, fill: tint, border: tint})
     text(g, `P${s.seat + 1}`, 50, cy + 4, {size: 12, weight: 900, color: C.deep, shadow: null, align: 'center'})
@@ -378,7 +386,7 @@ export class LobbyScene {
     if (!me || !this.field) {
       text(g, label, 96, cy + 5, {size: 15, color: s.connected ? C.white : MUTED, maxWidth: me ? 114 : 166, shadow: null})
       if (me) {
-        pill(g, 214, cy - 9, 52, 18, {r: 3, fill: '#383D74', border: focus ? C.white : C.peri})
+        pill(g, 214, cy - 9, 52, 18, {r: 3, fill: '#383D74', border: C.peri})
         text(g, 'YOU ✎', 240, cy + 4, {size: 10, color: C.white, align: 'center', shadow: null})
       }
     }
@@ -388,13 +396,14 @@ export class LobbyScene {
     g.save()
     if (s.mode === 'open' && !s.connected && !focus) g.setLineDash?.([4, 3])
     if (status === 'WAITING') g.globalAlpha *= 0.8 + 0.2 * Math.sin(this.t * 4)
-    pill(g, 274, cy - 12, 102, 24, {r: 3, fill: color + '15', border: focus ? C.white : color + '99'})
+    pill(g, 274, cy - 12, 102, 24, {r: 3, fill: color + '15', border: color + '99'})
     g.restore()
     text(g, status, 325, cy + 4, {size: 12, align: 'center', color, shadow: null})
     if (editable && focus) {
       const arrow = {size: 17, align: 'center', color: C.white, shadow: null}
       text(g, '‹', 286, cy + 5, arrow); text(g, '›', 364, cy + 5, arrow)
     }
+    if (focus) focusRing(g, x, y, w, h, {t: this.t, r: 3})
   }
 
   drawLoading(g) {
@@ -403,7 +412,7 @@ export class LobbyScene {
     drawRays(g, 320, y, 270, t, {alpha: 0.22, speed: 0.15})
     halo(g, 320, y, 115, C.peri, 0.88)
     drawHost(this.app.sprites, g, this.reported ? MC_POSE.CLAP : MC_POSE.ANNOUNCE, 320, y + 43, 0.98, {outline: C.marble})
-    text(g, '게임 입장 중...', 320, 209, {size: 23, color: C.marble, align: 'center', outline: C.deep})
+    text(g, 'Entering the match…', 320, 209, {size: 23, color: C.marble, align: 'center', outline: C.deep})
     text(g, this.reported ? 'Waiting for players…' : 'Entering Olympus Colosseum…', 320, 233,
       {size: 13, color: C.white, align: 'center', outline: C.deep})
     pill(g, 162, 254, 316, 16, {border: C.marble, fill: C.deep})

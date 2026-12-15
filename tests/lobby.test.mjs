@@ -90,7 +90,7 @@ test('로비: 이름·좌석·준비 상태가 양쪽에 반영되고 전원 로
   b.preloadMatch = () => new Promise(resolve => { finishAssets = resolve })
   const loading = Promise.all([a, b].map(app => next(app.net, 'match_loading')))
   a.step(host, {x: 520, y: 317}); await loading
-  assert.ok(labels(host).has('게임 입장 중...'))
+  assert.ok(labels(host).has('Entering the match…'))
   a.step(host, null, 0.12)
   assert.ok(host.loadAnim > 0 && host.loadAnim < 1)
   const picked = Promise.all([a, b].map(app => next(app.net, 'enter_pick')))
@@ -353,6 +353,7 @@ test('미니게임: 팀 안내가 닫히는 도중 규칙 카드가 함께 나�
   const app = shell(), mg = BY_ID['token-rush']
   const board = new BoardScene(app, roster.slice(0, 4).map(({login: id, name}, seat) => ({id, name, seat, cpu: true})))
   const scene = new MinigameScene(app, {mg, board, pending: {kind: '4way'}})
+  scene.demoOff = true // labels()의 최소 캔버스는 게임 그리기를 받지 못한다. 미리보기는 rules-preview 테스트가 본다.
   scene.enter()
   app.step(scene, null, 1.95); app.step(scene, null, 0.12)
   const mid = labels(scene)

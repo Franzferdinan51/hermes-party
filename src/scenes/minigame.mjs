@@ -20,6 +20,13 @@ export const RULES_AUTO_ONLINE = 12
 export const FINISH_HOLD = 2.4
 export const RESULT_HOLD = 1.8
 export const PRACTICE_SEC = 10
+// 규칙 카드 미리보기: 결과가 나오면 마지막 장면을 잠시 보여 준 뒤 새 시드로 다시 돈다.
+export const DEMO_HOLD = 1.2
+const DEMO_SEED = 0x5eed
+
+// 미리보기는 사람 입력을 읽지 않는다.
+const NO_INPUT = {down: () => false, pressed: () => false, pointer: () => null, swipe: () => 0}
+const idHash = id => [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7)
 
 // 앱이 이미 배속을 적용한 시계다. 비행과 도착음, 숫자 변경은 같은 시간표를 쓴다.
 const PAY = 1.45, SWAP = 2.95, RETURN = 4.9
@@ -206,6 +213,10 @@ export class MinigameScene {
     this.t = 0
     this.stageT = 0
     this.inst = null
+    this.demo = null        // 규칙 카드 뒤에서 CPU끼리 도는 미리보기 {inst, t, hold}
+    this.demoRuns = 0
+    // 자동 플레이 배속 실행에서는 미리보기 비용을 들이지 않는다.
+    this.demoOff = !!(app.params.auto && app.params.speed > 1)
     this.practiceInst = null
     this.practiceDone = false
     this.practiced = 0
@@ -294,6 +305,7 @@ export class MinigameScene {
     let covered = false
     this.app.wipe('iris', {onCovered: () => {
       covered = true
+      this.stopDemo()
       this.stage = 'practice'
       this.app.hp.stage = 'practice'
       this.stageT = 0
@@ -351,6 +363,7 @@ export class MinigameScene {
     let covered = false
     this.app.wipe('iris', {onCovered: () => {
       covered = true
+      this.stopDemo()
       this.stage = 'play'
       this.app.hp.stage = 'play'
       this.playStart = this.t
@@ -474,6 +487,7 @@ export class MinigameScene {
     this.app.canvas?.removeEventListener?.('pointerleave', this.clearHover)
     try { this.inst?.dispose?.() } catch {}
     this.inst = this.finishFrame = null
+    this.stopDemo()
   }
 
   beginFinish(internal = false) {
@@ -506,6 +520,77 @@ export class MinigameScene {
       speed: app.params.speed,
       bg: app.assets?.img(bgPath(this.mg.id)) ?? null,     // headless shells have no asset store: null (C1)
     }
+  }
+
+  /**
+   * 규칙 카드 미리보기용 ctx. 모든 좌석이 CPU이고 자기 rng만 쓴다. 소리, 종료 처리, 사람 입력은 연결하지 않으며
+   * 공유 화면(viewerSeat=null)으로 그린다. 실제 경기의 this.rng, 결과, 보상은 건드리지 않는다.
+   */
+  makeDemoCtx() {
+    const app = this.app
+    const seed = (DEMO_SEED + idHash(this.mg.id) + this.demoRuns * 7919) >>> 0
+    return {
+      width: 640, height: 360, viewerSeat: null,
+      players: this.players.map(p => ({...p, cpu: true})),
+      input: NO_INPUT,
+      sfx: () => {},
+      drawHead: (g, id, x, y, size) => app.sprites.head?.(g, id, x, y, size),
+      rng: rngFrom(seed),
+      speed: app.params.speed,
+      bg: app.assets?.img(bgPath(this.mg.id)) ?? null,
+    }
+  }
+
+  /**
+   * 규칙 카드에서만 그린다. 팀 카드(약 2초) 동안 미리 돌려 두면 카드가 열릴 때 카운트다운이 거의 끝나
+   * 실제 플레이 장면부터 보인다(갱신은 프레임당 한 번, 실제 dt).
+   */
+  get demoWanted() {
+    return !this.demoOff && (this.stage === 'rules' || this.stage === 'teams')
+  }
+
+  demoFail(where, err) {
+    this.app.logError(`minigame ${this.mg.id} demo ${where}: ${err?.stack ?? err}`)
+    this.demoOff = true
+    this.stopDemo()
+  }
+
+  stopDemo() {
+    const inst = this.demo?.inst
+    this.demo = null
+    try { inst?.dispose?.() } catch {}
+  }
+
+  updateDemo(dt) {
+    if (!this.demoWanted) return this.stopDemo()
+    try {
+      // 결과가 나왔거나 제한 시간을 넘기면 마지막 장면을 잠시 두고 새 시드로 다시 시작한다.
+      if (this.demo && this.demo.hold >= DEMO_HOLD) {
+        this.stopDemo()
+        this.demoRuns += 1
+      }
+      if (!this.demo) {
+        this.demo = {inst: null, t: 0, hold: -1}
+        this.demo.inst = this.mg.create(this.makeDemoCtx())
+        return
+      }
+      const demo = this.demo
+      demo.t += dt
+      if (demo.hold >= 0) demo.hold += dt
+      else if (demo.inst.update(dt) || demo.t > this.mg.durationSec + 3) demo.hold = 0
+    } catch (err) { this.demoFail('update', err) }
+  }
+
+  /** 미리보기 칸(x, y, w, h)에 데모 장면을 축소해 그린다. 처음 0.35초는 정지 그림 위로 서서히 나타난다. */
+  drawDemo(g, x, y, w, h) {
+    const {inst, t} = this.demo
+    if (!inst.draw) return
+    g.save()
+    g.globalAlpha *= clamp(t / 0.35, 0, 1)
+    g.translate(x, y); g.scale(w / 640, h / 360)
+    g.imageSmoothingEnabled = true
+    try { inst.draw(g) } catch (err) { this.demoFail('draw', err) }
+    finally { g.restore() }
   }
 
   start() {
@@ -548,6 +633,7 @@ export class MinigameScene {
     this.stageT += dt
     this.anim.update(dt)
     this.co.update(dt)
+    if (this.demo || this.demoWanted) this.updateDemo(dt)
     if (this.stage === 'practice' && this.practiceInst && !this.practiceDone) {
       try {
         if (this.practiceInst.update(dt)) this.practiceDone = true     // practice result is ignored
@@ -766,10 +852,17 @@ export class MinigameScene {
       const sw = bg.width / zoom, sh = bg.height / zoom
       g.drawImage(bg, (bg.width - sw) / 2, (bg.height - sh) / 2, sw, sh, x, y, w, h)
     } else drawRays(g, cx, y + 80, 190, t)
-    drawSparkles(g, t, {x, y, w, h}, {count: 24})
+    // 규칙을 읽는 동안 CPU 네 명이 실제로 하는 경기를 이 칸에 반 크기로 보여 준다.
+    if (this.demo?.inst) this.drawDemo(g, x, y, w, h)
+    else drawSparkles(g, t, {x, y, w, h}, {count: 24})
     sweep(g, x, y, w, h, t, 5)
     rect(g, x, y + h - 72, w, 72, gradient(g, x, y + h - 72, x, y + h, 'transparent', C.deep))
     g.restore()
+    if (this.demo?.inst) {
+      pill(g, x + w - 64, y + 7, 57, 20, {top: C.indigo, border: C.red})
+      rect(g, x + w - 56, y + 14, 6, 6, Math.sin(t * 5) > -0.3 ? C.red : C.indigo)
+      text(g, 'DEMO', x + w - 29, y + 21, {size: 11, color: C.white, align: 'center', shadow: null})
+    }
     const stakeText = this.duel ? (this.duel.stake === 'star' ? '1 Star!' : `${this.duel.stake} coins`) : ''
     const badge = this.duel ? `Duel  ·  ${stakeText}` : KIND_LABEL[this.kind] ?? this.kind
     const bw = this.duel ? 116 : 82

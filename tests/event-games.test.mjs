@@ -67,7 +67,7 @@ test('three-chests and oracle-doors: left / confirm and tapping the same prize a
     const seen = new Set()
     for (const i of [0, 1, 2]) {
       const key = human(id), tap = human(id)
-      key.step(3.3); tap.step(3.3)
+      key.step(5); tap.step(5)
       if (i !== 1) key.step(0.02, i === 0 ? 'left' : 'right')
       key.step(0.02, 'a'); tap.step(0.02, {x: [180, 320, 460][i], y: 180})
       assert.deepEqual(tap.game.result, key.game.result)
@@ -77,13 +77,68 @@ test('three-chests and oracle-doors: left / confirm and tapping the same prize a
   }
 })
 
+test('three-chests: 7–9 seeded shuffles that speed up, with fakes, and a 50–60% CPU', () => {
+  const counts = new Set(), kinds = new Set()
+  let hits = 0
+  for (let seed = 0; seed < 200; seed++) {
+    const game = createEventGame('three-chests', {seed, cpu: true, audio})
+    const twin = createEventGame('three-chests', {seed, cpu: false})
+    assert.deepEqual([twin.orders, twin.moves, twin.cuts], [game.orders, game.moves, game.cuts])
+    const n = game.moves.length, spans = game.cuts.slice(1).map((c, i) => c - game.cuts[i])
+    counts.add(n); game.moves.forEach(m => kinds.add(m.kind))
+    assert.ok(n >= 7 && n <= 9, `${seed}: ${n}`)
+    assert.equal(game.orders.length, n + 1); assert.equal(game.ready, game.cuts.at(-1))
+    assert.ok(game.cuts[0] < 1.1 && game.ready <= 5 && spans.every(d => d >= 0.25), `${seed}: ${spans}`)
+    // 같은 종류끼리 비교하면 뒤 교환이 앞 교환보다 확실히 짧다.
+    const base = spans.map((d, i) => d / {wide: 1.15, rotate: 1.2}[game.moves[i].kind] || d)
+    assert.ok(base.at(-1) < base[0] * 0.6 && base.every((d, i) => !i || d < base[i - 1]), `${seed}: ${base}`)
+    for (const [i, m] of game.moves.entries()) if (m.kind === 'fake') assert.deepEqual(m.pair, game.moves[i - 1].pair)
+    for (const order of game.orders) assert.deepEqual([...order].sort((a, b) => a - b), [-6, 5, 12])
+    while (!game.done) game.update(1 / 60)
+    hits += game.result.coinsDelta === 12
+  }
+  assert.deepEqual(counts, new Set([7, 8, 9]))
+  assert.deepEqual(kinds, new Set(['swap', 'wide', 'rotate', 'fake']))
+  assert.ok(hits >= 100 && hits <= 120, `CPU grand chest ${hits}/200`)
+})
+
+test('three-chests: chests glide along arcs, never jump between frames', () => {
+  // 상자 중심은 translate(x, y)로 들어온다. 매 tick 그린 좌표가 직전 tick의 어느 상자와도 멀지 않아야 한다.
+  const labels = []
+  const centers = game => {
+    const at = []
+    const g = {globalAlpha: 1, save() {}, restore() {}, translate(x, y) { if (y > 120 && y < 250) at.push([x, y]) },
+      fillText(s) { labels.push(s) }, measureText(s) { return {width: s.length * 6} }}
+    for (const op of ['beginPath', 'closePath', 'moveTo', 'lineTo', 'fill', 'stroke', 'fillRect', 'scale']) g[op] = () => {}
+    labels.length = 0; game.draw(g); return at
+  }
+  for (const seed of [3, 17, 965]) {
+    const game = createEventGame('three-chests', {seed, cpu: false})
+    game.tick = 60; centers(game)
+    for (const tag of ['+12', '+5', '−6']) assert.ok(labels.includes(tag), `${seed}: reveal shows ${tag}`)
+    game.tick = 0
+    let prev = centers(game), moved = 0
+    while (game.t < game.ready + 0.1) {
+      game.tick++
+      const frame = centers(game)
+      for (const [x, y] of frame) {
+        const near = Math.min(...prev.map(([px, py]) => Math.hypot(px - x, py - y)))
+        assert.ok(near <= 20, `${seed} t=${game.t.toFixed(3)} jump ${near.toFixed(1)}px`)
+        if (near > 0.5) moved++
+      }
+      prev = frame
+    }
+    assert.ok(moved > 100)
+  }
+})
+
 test('P1 arrows navigate choices only in a solo session', () => {
   const target = new EventTarget(), input = new Input()
   input.attach(target)
   const pay = (seats, code) => {
     input.setHumanSeats(seats)
     const game = createEventGame('three-chests', {seed: 17, seat: 0, input, audio})
-    game.update(3.5)
+    game.update(5)
     for (const key of [code, 'KeyF']) {
       target.dispatchEvent(Object.assign(new Event('keydown'), {code: key})); game.update(1/60); input.endStep()
       target.dispatchEvent(Object.assign(new Event('keyup'), {code: key}))

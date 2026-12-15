@@ -1,7 +1,7 @@
 // 초록 칸은 보드 난수와 별개다. 게임의 시계·입력은 update에서만, 그림은 draw에서만 처리한다.
 import {C, SEAT, card, pill, text, button, wings, polygon, gradient, halo, drawRays, drawSparkles, roundRectPath} from './draw.mjs'
 import {KEYCAPS} from './input.mjs'
-import {clamp, easeInOut, easeOut, lerp, rngFrom, shuffle} from './util.mjs'
+import {clamp, easeOut, lerp, rngFrom, shuffle} from './util.mjs'
 import {pop} from './widgets.mjs'
 
 const TAU = 2 * Math.PI, HZ = 120, LIMIT = 8.25, BRAKE = 1.25, ARC = 0.52
@@ -17,6 +17,8 @@ const THEMES = {
 const mod = (x, n) => (x % n + n) % n
 const signed = n => n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0'
 const chestX = i => 320 + 140 * (i - 1)
+// 상자 공개는 CHEST_SHOW초에 닫히고, 교환 한 번은 0.5초에서 0.27초로 줄어든다. CPU는 55%로 큰 상자를 따라간다.
+const CHEST_SHOW = 0.9, CHEST_SLOW = 0.5, CHEST_FAST = 0.27, CHEST_CPU_HIT = 0.55
 
 export function createEventGame(id, options) {
   if (!Object.hasOwn(THEMES, id)) throw new RangeError(`Unknown event game: ${id}`)
@@ -34,15 +36,26 @@ class EventGame {
     this.phase = rng() * TAU
     switch (id) {
       case 'three-chests': {
-        this.ready = 3.1
-        // 도착 위치를 먼저 정해 두고, 매 교환마다 두 상자의 높이를 엇갈리게 한다.
-        this.orders = [shuffle([12, 5, -6], rng)]
-        for (let i = 0; i < 4; i++) {
-          const order = this.orders.at(-1).slice(), j = Math.floor(rng() * 2)
-          ;[order[j], order[j + 1]] = [order[j + 1], order[j]]
-          this.orders.push(order)
+        // 섞기 일정 전체를 시작 때 seed로 확정한다. 관전자도 같은 seed로 같은 순서를 만들고 tick만 받는다.
+        // 7~9번, 뒤로 갈수록 빨라진다. 이웃 교환, 양끝 교환, 세 상자 회전, 같은 쌍을 되바꾸는 페이크를 섞는다.
+        const count = 7 + Math.floor(rng() * 3)
+        this.orders = [shuffle([12, 5, -6], rng)]; this.moves = []; this.cuts = [CHEST_SHOW]
+        for (let i = 0; i < count; i++) {
+          const prev = this.moves.at(-1), r = rng()
+          const move = prev?.pair && r < 0.24 ? {kind: 'fake', pair: prev.pair}
+            : r < 0.5 ? {kind: 'swap', pair: rng() < 0.5 ? [0, 1] : [1, 2]}
+            : r < 0.72 ? {kind: 'wide', pair: [0, 2]}
+            : {kind: 'rotate', dir: rng() < 0.5 ? 1 : -1}
+          const from = this.orders.at(-1), order = from.slice()
+          if (move.pair) { const [a, b] = move.pair; order[a] = from[b]; order[b] = from[a] }
+          else for (let p = 0; p < 3; p++) order[mod(p + move.dir, 3)] = from[p]
+          const dur = lerp(CHEST_SLOW, CHEST_FAST, i / (count - 1)) * (move.kind === 'wide' ? 1.15 : move.kind === 'rotate' ? 1.2 : 1)
+          this.moves.push(move); this.orders.push(order); this.cuts.push(this.cuts.at(-1) + dur)
         }
-        this.autoPick = Math.floor(rng() * 3)
+        this.ready = this.cuts.at(-1)
+        const grand = this.orders.at(-1).indexOf(12)
+        this.autoPick = rng() < CHEST_CPU_HIT ? grand : mod(grand + 1 + Math.floor(rng() * 2), 3)
+        this.autoAt = this.ready + 0.55 + rng() * 0.6
         break
       }
       case 'oracle-doors':
@@ -72,6 +85,15 @@ class EventGame {
   }
 
   get t() { return this.tick / HZ }
+  // 섞기 몇 번째(stage)의 몇 % 진행(k)인지. cuts[i]~cuts[i+1] 동안 orders[i] → orders[i+1]로 움직인다.
+  shufflePhase(t) {
+    const {cuts} = this, n = cuts.length - 1
+    if (t < cuts[0]) return {stage: 0, k: 0}
+    if (t >= cuts[n]) return {stage: n, k: 0}
+    let i = 0
+    while (t >= cuts[i + 1]) i++
+    return {stage: i, k: (t - cuts[i]) / (cuts[i + 1] - cuts[i])}
+  }
   get endTime() { return Math.max(5, this.resolved + 1.35) }
   get choosing() { return this.id === 'three-chests' || this.id === 'oracle-doors' || (this.id === 'scale-bet' && !this.bet) }
   get needle() { return Math.sin(this.phase + (this.bet ? (this.resolved ?? this.t) - this.bet : 0) * 5.4) }
@@ -281,13 +303,19 @@ function door(g, hint, open, t) {
 
 function choices(g, s) {
   const {t, result, index} = s, doors = s.id === 'oracle-doors'
-  const swap = clamp((t - 1.1) / 0.5, 0, 4), stage = Math.floor(swap), k = easeInOut(swap - stage)
+  const {stage, k} = doors ? {stage: 0, k: 0} : s.shufflePhase(t)
   const lift = result ? easeOut((t - s.resolved) / 0.34) : 0
-  for (let i = 0; i < 3; i++) {
-    const selected = i === index && t >= s.ready
+  // 움직이는 상자를 나중에 그려 서 있는 상자 위로 지나가게 한다. 호의 높이는 거리에 비례하되 화면 안에 머문다.
+  const slots = [0, 1, 2].map(i => {
     const value = s.orders?.[stage][i]
-    const dx = !doors && t >= 1.1 && stage < 4 ? s.orders[stage+1].indexOf(value) - i : 0
-    const x = chestX(i) + dx * 140 * k, y = 188 + dx * 38 * Math.sin(k * Math.PI) - (selected ? 6 : 0)
+    return {i, value, dx: !doors && t >= s.cuts[0] && stage < s.moves.length ? s.orders[stage+1].indexOf(value) - i : 0}
+  }).sort((a, b) => Math.abs(a.dx) - Math.abs(b.dx))
+  for (const {i, value, dx} of slots) {
+    const selected = i === index && t >= s.ready
+    // 사인 이징: 최고 속도가 3차 이징의 절반이라 빠른 후반 교환도 눈으로 따라갈 수 있다.
+    const glide = (1 - Math.cos(Math.PI * k)) / 2
+    const x = chestX(i) + dx * 140 * glide
+    const y = 188 + Math.sign(dx) * Math.min(Math.abs(dx) * 38, 48) * Math.sin(glide * Math.PI) - (selected ? 6 : 0)
     g.save(); g.translate(x, y)
     if (selected) {
       halo(g, 0, 4, 92, C.green, 0.8)
@@ -297,10 +325,10 @@ function choices(g, s) {
       const truth = i === s.trueDoor
       door(g, truth && ((t >= 0.62 && t < 1.65) || !!result), selected ? lift : 0, t)
       if (selected && lift) symbol(g, 0, -4, truth ? 0 : 3, lift)
-    } else chest(g, value, result ? lift : clamp((1.1 - t) * 4, 0, 1))
+    } else chest(g, value, result ? lift : clamp((CHEST_SHOW - t) * 4, 0, 1))
     g.restore()
-    if (!dx && (t >= s.ready || (!doors && t < 1.03))) {
-      const show = !doors && (result || t < 1.03)
+    if (!dx && (t >= s.ready || (!doors && t < CHEST_SHOW - 0.07))) {
+      const show = !doors && (result || t < CHEST_SHOW - 0.07)
       pill(g, x-28, 244, 56, 24, {border: selected ? C.green : C.lilac, pulse: selected, t, top: selected ? '#116858' : C.indigo})
       center(g, show ? signed(value) : selected ? `› ${i+1} ‹` : `${i+1}`, x, 261, 15, show && value < 0 ? C.red : ivory)
     }
