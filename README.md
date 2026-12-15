@@ -5,6 +5,39 @@ Pick from **35 developers**, roll dice around the **Olympus Colosseum**, play a 
 
 Vanilla ES modules + Canvas 2D. **No `npm install`, no build step, and no runtime dependencies** — only Node.js is needed.
 
+![Hermes Party running inside Hermes Agent Desktop](docs/images/demo-board.gif)
+
+---
+
+## Play in 6 Steps (Hermes Agent Desktop)
+
+**0. Install once.** In Hermes Desktop open **Hermes Market → `+` (Install from Git)**, type `rlaope/hermes-party`, keep **Enable** on. **Hermes Party** shows up in the left sidebar.
+
+**1. Make a room.** Open **Hermes Party** → **Start Hosting & Create Room** → **CREATE ROOM**. Pick **LAN (Same Wi-Fi)** for friends on your network or **Online (Code)** for friends anywhere, type a nickname, press **Create**.
+
+![Create a room](docs/images/01-create-room.jpg)
+
+**2. Invite friends.** Press **Copy Invite** in the top bar and send the link (or the 5-letter code). Friends paste it into the box at the top of *their* Hermes Party and press **Join Room**, then **READY**. Empty seats become CPUs.
+
+![Party Room with the invite link](docs/images/02-lobby-invite.jpg)
+
+**3. Start.** When everyone is READY, the host presses **START GAME**.
+
+**4. Pick a character.** Arrow keys to move, **C** to pick (**X** to cancel).
+
+![Character select](docs/images/03-pick-character.jpg)
+
+**5. Roll and move.** On your turn press **C** to roll, arrows + **C** to choose a path. Reach the Star shrine with 20 coins to buy a Star — or press **Don't buy**.
+
+![Roll the dice](docs/images/04-roll-dice.jpg)
+![Star shrine](docs/images/05-star-shrine.jpg)
+
+**6. Minigame.** After every round a minigame starts. The How-to-Play card shows a live CPU demo of the game; press **P** to practice or **C** to start.
+
+![How to Play with a live demo](docs/images/06-how-to-play.jpg)
+
+When the match ends, the host presses **Lobby** and everyone is back in the same room for a rematch.
+
 ---
 
 ## Quick Start
