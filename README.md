@@ -13,13 +13,25 @@ Vanilla ES modules + Canvas 2D. **No `npm install`, no build step, and no runtim
 
 Install Hermes Party as a native **Hermes Agent Desktop** plugin to host on your computer and create/join rooms directly inside the app:
 
+**From the app (easiest):** in Hermes Desktop open **Hermes Market → `+` (Install from Git)**, enter `rlaope/hermes-party`, and keep **Enable** checked. The app turns on both halves for you.
+
+**From a terminal:**
+
 ```sh
 hermes plugins install rlaope/hermes-party --enable
 ```
 
-1. Open **Hermes Desktop** → **Capabilities → Plugins** and make sure **Hermes Party** is toggled **ON**.
-2. Click **Hermes Party** in the left sidebar (or press `⌘K` → **Hermes Party: Open & Host**).
-3. Click **Start Hosting & Play** — the game server starts locally on your computer and opens right inside Hermes Desktop, where you can **CREATE ROOM**, **JOIN ROOM**, copy room codes/LAN links, or type `/party` in chat.
+A terminal install enables the agent half only. Hermes Desktop ships a package's desktop half **off** until you switch it on, so do this once:
+
+1. In Hermes Desktop open **Hermes Market**, search `party`, and flip the **Hermes Party** card's switch to **On**.
+2. **Hermes Party** appears in the left sidebar (also `⌘K` → **Hermes Party: Open & Host**).
+
+**Play:**
+
+- **Host:** click **Start Hosting & Create Room**. The game server starts on your computer and the game opens inside Hermes Desktop. Create a room, then use **Copy Invite** in the top bar to share the link.
+- **Guests:** open **Hermes Party** in their own Hermes Desktop, paste the host's invite URL (e.g. `http://192.168.x.x:8765/?join=ABCDE`) or a 5-letter code, and press **Join Room**. Guests do not need to start a server.
+- LAN links work on the same Wi-Fi, office network, or Tailscale. Across different home networks, create the room with **Online (P2P)** and share the 5-letter code instead.
+- You can also type `/party start`, `/party status`, or `/party stop` in chat.
 
 ### Option B: Standalone Terminal + Browser
 
