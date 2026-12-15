@@ -1,0 +1,8 @@
+{
+  "name": "hermes-party",
+  "label": "Hermes Party",
+  "description": "Host and play Hermes Party (Mario Party DS-style board game) right inside Hermes Desktop.",
+  "icon": "Gamepad2",
+  "version": "1.0.0",
+  "api": "plugin_api.py"
+}

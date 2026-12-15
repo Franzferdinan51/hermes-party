@@ -9,6 +9,20 @@ Vanilla ES modules + Canvas 2D. **No `npm install`, no build step, and no runtim
 
 ## Quick Start
 
+### Option A: Inside Hermes Agent Desktop (Recommended · 1-Command Install)
+
+Install Hermes Party as a native **Hermes Agent Desktop** plugin to host on your computer and create/join rooms directly inside the app:
+
+```sh
+hermes plugins install rlaope/hermes-party --enable
+```
+
+1. Open **Hermes Desktop** → **Capabilities → Plugins** and make sure **Hermes Party** is toggled **ON**.
+2. Click **Hermes Party** in the left sidebar (or press `⌘K` → **Hermes Party: Open & Host**).
+3. Click **Start Hosting & Play** — the game server starts locally on your computer and opens right inside Hermes Desktop, where you can **CREATE ROOM**, **JOIN ROOM**, copy room codes/LAN links, or type `/party` in chat.
+
+### Option B: Standalone Terminal + Browser
+
 ```sh
 git clone https://github.com/rlaope/hermes-party.git
 cd hermes-party
@@ -68,6 +82,7 @@ Click **LOCAL PLAY** on the title screen, set each seat to **HUMAN**, **CPU**, o
 | Confirm / Dice / Minigame Action | **`C`**, `Enter`, `Space`, `Z`, or **Mouse Click** |
 | Back / Cancel | **`X`**, `Esc`, or `Backspace` |
 | Minigame 10 s Practice (on Rules card) | **`P`** (press `X` to exit practice early) |
+| Board Emote Reactions (synced online) | **`1`** (`HAHA!`) · **`2`** (`WHAT?!`) · **`3`** (`NOOO!`) · **`4`** (`GG!`) |
 | Speed up CPU turns (local only) | Hold `Shift` or `Space` |
 
 ### Shared Keyboard (Local Multi-Human)
@@ -118,26 +133,28 @@ The **2560×1440** board has **56 spaces** connecting the southern Start Plaza, 
 
 ### Item Shop
 
-Passing either **Shop Shrine** costs no step. With at least 5 coins and space in your 3-item bag, buy one of three offers or **Leave**. Use at most one item before rolling each turn.
+Passing either **Shop Shrine** costs no step. With at least 6 coins and space in your 3-item bag, buy one of three offers or **Leave**. Use at most one item before rolling each turn.
 
 | Item | Coins | Effect |
 | --- | ---: | --- |
-| Double Dice | 5 | Roll two blocks and move their sum. |
-| Triple Dice | 10 | Roll three blocks. |
-| Hermes Glove | 7 | Pick a rival and steal one random item from their bag. |
-| Lightning Trap | 6 | Place a trap up to 3 steps ahead; the first rival to **land** there pays you up to 5 coins. |
-| Golden Pipe | 15 | Warp to the space before the current Star (Star still costs 20 coins). |
+| Double Dice | 6 | Roll two blocks and move their sum. |
+| Triple Dice | 12 | Roll three blocks. |
+| Cursed Dice | 7 | Pick a rival and lock their next roll to **1–3**. |
+| Hermes Glove | 8 | Pick a rival and steal one random item from their bag. |
+| Lightning Trap | 8 | Place a trap up to 3 steps ahead; the first rival to **land** there pays you **10c** (**15c** in Frenzy). |
+| Warp Swap | 12 | Pick a rival and immediately swap board positions before rolling. |
+| Golden Pipe | 18 | Warp to the space before the current Star (Star still costs 20 coins). |
 
 ### Green `?` Spaces
 
 Landing on a green `?` space starts a quick solo challenge (does not replace the round minigame):
 
-- **Three Chests** — follow the shuffled chest for +12, +5, or −5 coins.
-- **Clock Strike** — hit the gold arc 3 times in a row for +15; a miss costs 3.
-- **Oracle Doors** — remember the glowing door for +10; wrong door costs 4.
-- **Zeus’ Coin Wheel** — brake the wheel for coins, a loss, or a random item.
-- **Scales of Fate** — pass or risk 5 coins; stop the needle in gold for +10.
-- **Hermes Slots** — stop three reels (triple +15, pair +6, miss −3).
+- **Three Chests** — follow the shuffled chest for +12, +5, or −6 coins.
+- **Clock Strike** — hit the gold arc 3 times in a row for +12; a miss costs 5.
+- **Oracle Doors** — remember the glowing door for +10; wrong door costs 6.
+- **Zeus’ Coin Wheel** — brake the wheel for +12, a random item, **Top Warp**, **Coin Swap**, or a loss (−5 / −8).
+- **Scales of Fate** — pass or risk coins; stop the needle in gold for +10 (miss −6).
+- **Hermes Slots** — stop three reels (triple +12 & random item, pair +5, miss −4).
 
 ---
 

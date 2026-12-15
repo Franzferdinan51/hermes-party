@@ -1,0 +1,10 @@
+name: hermes-party
+kind: standalone
+version: "1.0.0"
+requires_hermes: ">=0.21.1"
+description: "Mario Party DS-style multiplayer board game for Nous Research & Hermes Agent — one-click local hosting, room creation, and in-app play inside Hermes Desktop."
+author: rlaope
+provides_tools:
+  - hermes_party
+provides_commands:
+  - party
