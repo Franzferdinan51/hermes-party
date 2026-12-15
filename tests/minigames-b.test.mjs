@@ -600,7 +600,7 @@ if (mods['gpu-heist']) {
 
 if (mods['pair-programming']) {
   const pump = mods['pair-programming'];
-  const gauges = rig => rig.draw().filter(s=>/^\d+(?:\.5)?%$/.test(s)).map(s=>parseFloat(s));
+  const gauges = rig => rig.draw().filter(s=>/^\d+ L$/.test(s)).map(s=>parseInt(s));
   const mash = (rig, n, ...buttons) => {
     for (let i=0; i<n; i++) { rig.step(1,...buttons); rig.step(9); }
   };
@@ -623,7 +623,7 @@ if (mods['pair-programming']) {
     const own = rig.draw(3);
     assert.ok(rig.scales[0] > 1.05 && rig.scales[0] < 1.28);
     assert.ok(own.includes('SYNC FEVER ×2!') && own.includes('RIVAL'));
-    assert.ok(rig.draw(1).includes('38%'));
+    assert.ok(rig.draw(1).includes('76 L'));
   });
   test('Pump: 0.18초 안에 서로 다른 펌프를 맞춰야 피버를 잇는다', () => {
     const rig=humanRig(pump);
@@ -657,29 +657,64 @@ if (mods['pair-programming']) {
     for (const button of ['a','up','down']) {
       const rig = humanRig(pump);
       mash(rig, 12, '0'+button);
-      assert.deepEqual(gauges(rig), [6,0]);
+      assert.deepEqual(gauges(rig), [12,0]);
       assert.ok(!rig.sfx.includes('bonus'));
       assert.ok(!rig.draw().includes('SYNC FEVER ×2!'));
       assert.deepEqual(rig.step(1800).winners, ['p0','p1'], 'highest fill wins at timeout');
     }
     const rig = humanRig(pump);
     rig.step(100, '0a', '0up', '0down', '2left');
-    assert.deepEqual(gauges(rig), [0.5,0], 'held inputs cannot auto-pump');
+    assert.deepEqual(gauges(rig), [1,0], 'held inputs cannot auto-pump');
     rig.step(1); mash(rig, 5, '0a', '0up', '0down', '2left');
-    assert.deepEqual(gauges(rig), [3,0], 'one stroke per player per step');
+    assert.deepEqual(gauges(rig), [6,0], 'one stroke per player per step');
   });
-  test('Pump: both partners must keep mashing to double strokes and pop early', () => {
+  test('Pump: both partners must keep mashing to double strokes; passing 200 L never ends the round', () => {
     const rig = humanRig(pump);
     mash(rig, 6, '2up', '3down');
     assert.ok(rig.draw().includes('SYNC FEVER ×2!'));
     assert.equal(rig.sfx.filter(s => s === 'bonus').length, 1);
     const initial = gauges(rig)[1];
     mash(rig, 4, '2a', '3a');
-    assert.equal(gauges(rig)[1] - initial, 8, 'each new stroke counts twice');
+    assert.equal(gauges(rig)[1] - initial, 16, 'each new stroke counts twice');
     mash(rig, 6, '2a');
     assert.ok(!rig.draw().includes('SYNC FEVER ×2!'));
     mash(rig, 50, '2down', '3a');
-    assert.ok(rig.sfx.includes('hit'), 'balloon popped');
-    assert.deepEqual(rig.step(145).winners, ['p2','p3']);
+    assert.ok(gauges(rig)[1] >= 200, 'past the old 200 cap');
+    assert.ok(!rig.sfx.includes('hit') && !rig.sfx.includes('finish'), 'no early pop or finish');
+    assert.ok(!rig.step(60), 'still pumping after the cap');
+    const result = rig.step(1800);
+    assert.ok(rig.sfx.includes('hit'), 'the losing balloon pops at the horn');
+    assert.deepEqual(result.winners, ['p2','p3']);
+  });
+  test('Pump (timed): passing the old 200 cap never ends early, the bigger balloon wins, seeds replay exactly', () => {
+    const play = (seed, human) => {
+      const players=makePlayers(4,TEAMS['2v2']);
+      if (human) players[2].cpu=players[3].cpu=false;
+      let frame=0, rngCalls=0, finishAt=null;
+      const base=mulberry32(seed);
+      const game=pump.create({players,speed:1,rng:()=>{rngCalls++;return base();},
+        sfx:n=>{ if (n==='finish' && finishAt==null) finishAt=game.state.left; },
+        input:{down:()=>false, pressed:(i,k)=>human && (i===2||i===3) && k==='a' && frame%4===(i-2)*2}});
+      let result, over=null;
+      for (;frame<1800 && !result;frame++) {
+        result=game.update(1/60);
+        const st=game.state;
+        if (over==null && Math.max(...st.air)>=200 && st.phase==='play') over=st.left;
+      }
+      return {result, state:game.state, rngCalls, over, finishAt};
+    };
+    const r=play(3,true);
+    assert.ok(r.over>3, `red reached 200 L with ${r.over}s left`);
+    assert.equal(r.finishAt,0,'finish only at the time limit');
+    assert.ok(r.state.air[1]>r.state.air[0] && r.state.air[1]>=300, `air ${r.state.air}`);
+    assert.deepEqual(r.result.winners,['p2','p3']);
+    assert.deepEqual(r.state.popped,[true,false],'the losing balloon pops at the horn');
+    for (let seed=1;seed<=12;seed++) {
+      const a=play(seed,false), b=play(seed,false);
+      assert.deepEqual(a.result,b.result); assert.equal(a.rngCalls,b.rngCalls); assert.deepEqual(a.state,b.state);
+      assert.equal(a.finishAt,0);
+      const [blue,red]=a.state.air;
+      if (blue!==red) assert.deepEqual(a.result.winners, blue>red ? ['p0','p1'] : ['p2','p3'], `seed ${seed} ${blue}-${red}`);
+    }
   });
 }

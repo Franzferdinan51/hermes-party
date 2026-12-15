@@ -6,17 +6,18 @@ import { C, drawRays, gradient, halo, keyCap, pill, polygon, text, wings } from 
 
 const center = { align: 'center', base: 'middle', weight: 900 };
 const GOLD = '#FFD457', LIGHT = '#FFF7B9', BASE = 267, TAU = Math.PI * 2;
-const REVEAL = 1.3, TIMEOUT = 1.65;
+// 선취 2점 대신 제한시간 동안 계속 겨룬다. 남은 시간이 한 판보다 짧고 동점이면 짧은 서든데스 판을 연다.
+const REVEAL = 1.3, TIMEOUT = 1.65, LAST_ROUND = 3.6;
 const seconds = t => `${t.toFixed(2)}s!`;
 
 export default {
   id: 'gradient-descent', kind: 'duel', title: 'Quick-Draw Duel', durationSec: 26,
-  rules: 'Wait for the golden bolt, then strike first! Ignore the dove. Jump the gun and your rival scores. Ties replay. First to two wins!',
+  rules: 'Wait for the golden bolt, then strike first! Ignore the dove. Jump the gun and your rival scores. Duel until the horn: most points wins, fastest draw breaks ties.',
   controls: 'A: slash on DRAW! • Left click also works.',
   create(ctx) {
     const fx = makeJuice(ctx), flow = makeJuiceFlow(ctx, fx, 20);
     const n = ctx.players.length, size = n === 2 ? 108 : 78;
-    const fighters = ctx.players.map((p, i) => ({ p, wins: 0, side: i % 2 ? 1 : -1,
+    const fighters = ctx.players.map((p, i) => ({ p, wins: 0, best: Infinity, side: i % 2 ? 1 : -1,
       x: 320 + (i % 2 ? 1 : -1) * (n === 2 ? 193 : i < 2 ? 152 : 250) }));
     let round = 1, phase = 'wait', age = 0, delay, trick, outcome = null, drum = 0;
     let sudden = false;
@@ -45,6 +46,7 @@ export default {
         return;
       }
       winner.wins++;
+      if (!foul) winner.best = Math.min(winner.best, age);
       outcome = { winner, foul, slipped: foul ? pressed : [], time: !foul ? age : null };
       phase = 'reveal'; age = 0;
       fx.sfx('hit'); fx.shake(foul ? JUICE.SHAKE.bust : JUICE.SHAKE.hit);
@@ -55,18 +57,21 @@ export default {
     }
 
     function finish() {
-      const result = resultByScore(ctx.players, p => fighters.find(s => s.p === p).wins);
+      // 점수가 먼저, 같으면 가장 빠른 정타(초)가 이긴다. 정타가 없으면 무승부.
+      const rank = s => s.wins * 100 - (Number.isFinite(s.best) ? s.best : 50);
+      const result = resultByScore(ctx.players, p => rank(fighters.find(s => s.p === p)));
       const score = fighters.map(s => s.wins).sort((a, b) => b - a).join('-');
-      const call = result.winners.length > 1 ? 'DEAD HEAT' : 'QUICK DRAW';
-      flow.finish(result, `${call}   ${score}   •   ROUND ${round}/3`);
+      const even = fighters.every(s => s.wins === fighters[0].wins);
+      const call = result.winners.length > 1 ? 'DEAD HEAT' : even ? 'FASTEST DRAW' : 'QUICK DRAW';
+      flow.finish(result, `${call}   ${score}   •   ${round} ROUNDS`);
     }
 
     function step(h) {
       age += h;
       if (phase === 'reveal') {
         if (age >= REVEAL - 1e-8) {
-          if (round === 3 || fighters.some(s => s.wins >= 2)) finish();
-          else { round++; prepare(); }
+          const even = fighters.every(s => s.wins === fighters[0].wins);
+          round++; prepare(even && flow.left < LAST_ROUND);
         }
       } else {
         const waiting = phase === 'wait';
@@ -109,7 +114,8 @@ export default {
       const col = seatColor(s.p);
       pill(g, x - 40, ty - 11, 80, 23, { border: col, lineWidth: 1.7 });
       text(g, label(s.p), x - 23, ty + 1, { ...center, size: 13, color: col, shadow: null });
-      for (let i = 0; i < 2; i++) star(g, x + 3 + 21 * i, ty, 8, s.wins > i);
+      star(g, x + 6, ty, 8, s.wins > 0);
+      text(g, `×${s.wins}`, x + 25, ty + 1, { ...center, size: 13, color: C.white, shadow: null });
       if (slip) {
         for (let i = 0; i < 3; i++) star(g, x + s.side * 44 + Math.sin(fx.t * 6 + i * 2.1) * 24, BASE - 73 + Math.cos(fx.t * 6 + i * 2.1) * 6, 6, true);
       }
@@ -161,15 +167,16 @@ export default {
         }
         wings(g, 320, 24, 67, 28, GOLD);
         pill(g, 251, 10, 138, 28, { border: GOLD, top: '#50365A' });
-        text(g, sudden ? 'SUDDEN DEATH' : `ROUND ${round}/3`, 320, 25, { ...center, size: sudden ? 13 : 15, color: LIGHT });
+        text(g, sudden ? 'SUDDEN DEATH' : `ROUND ${round}`, 320, 25, { ...center, size: sudden ? 13 : 15, color: LIGHT });
+        fx.drawTimer(g, 446, 24, flow.clockLeft);
         cue(g, key);
         if (phase === 'wait') {
-          text(g, 'First to 2', 320, 299, { ...center, size: 14, color: LIGHT, outline: C.deep });
+          text(g, 'Most points at the horn', 320, 299, { ...center, size: 14, color: LIGHT, outline: C.deep });
           text(g, `${key} or click on the golden bolt!`, 320, 326, { ...center, size: 17, color: C.white, outline: C.deep });
         }
       },
       get state() {
-        return { phase: flow.playing ? phase : flow.phase, round, sudden, wins: fighters.map(s => s.wins),
+        return { phase: flow.playing ? phase : flow.phase, round, sudden, wins: fighters.map(s => s.wins), left: flow.left,
           decoy: flow.playing && decoy(), untilBolt: phase === 'wait' ? delay - age : 0, age, reaction: outcome?.time ?? null };
       },
       dispose() {},

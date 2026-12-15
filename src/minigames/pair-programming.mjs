@@ -2,7 +2,8 @@ import { splitPairs, drawBg, drawActor, makeJuice, makeJuiceFlow, drawJuiceFlow,
   shadow, text, seatOf, tagColor } from './lib-b/common.mjs';
 import { gradient, halo, polygon, pill, wings, card } from '../ui/draw.mjs';
 
-const PLAY = 19, CAPACITY = 200, BEAT = 0.18;
+// 상한 없이 제한시간 내내 펌프한다. FILL은 '꽉 찬' 기준 크기일 뿐이고, 넘으면 풍선이 천천히 더 부푼다.
+const PLAY = 19, FILL = 200, BEAT = 0.18, MILESTONE = 100, MIN_GAP = 0.105;
 const worldW = 860, fit = 640/worldW;
 const gold = '#FFD159', cream = '#FFF5C7', brass = '#965323', ink = '#191333';
 const paints = [
@@ -11,7 +12,8 @@ const paints = [
 ];
 const TAU = Math.PI * 2;
 const mid = side => side ? 640 : 220;
-const percent = team => 100*team.air/CAPACITY;
+// 기준(FILL)까지는 제곱근으로 부풀고, 넘으면 로그로 천천히 커져 화면 밖으로 나가지 않는다.
+const swellOf = air => { const f=Math.max(0,air)/FILL; return f<=1 ? Math.sqrt(f) : Math.min(1.6, 1+0.42*Math.log(f)); };
 
 function disc(g,x,y,r,fill) {
   g.beginPath(); g.arc(x,y,r,0,TAU); g.fillStyle=fill; g.fill();
@@ -96,7 +98,7 @@ function envelope(g,c,r,hot,t) {
 }
 
 function airship(g,b,t,endT,fx) {
-  const x=mid(b.side), c=paints[b.side], swell=Math.sqrt(b.air/CAPACITY);
+  const x=mid(b.side), c=paints[b.side], swell=swellOf(b.air);
   const pressure=b.pumps.reduce((sum,a)=>sum+Math.max(0,1-(t-a.last)/0.16),0);
   const wobble=Math.sin(t*(b.fever?25:9))*(b.fever?0.035:0.012)+pressure*0.019;
   const r=44+55*swell, y=194-49*swell+Math.sin(t*3+b.side)*3;
@@ -141,23 +143,24 @@ function promptBar(g,b,x,y,key) {
   if (b.fever) for (const s of [-1,1]) bolt(g,x+s*86,y-1,0.8);
 }
 
-function pressureBar(g,b,x,rival) {
-  const c=paints[b.side], f=b.air/CAPACITY;
+function pressureBar(g,b,x,rival,top) {
+  // 막대는 앞선 풍선을 기준으로 채운다(상한 없음). 숫자는 누적 공기량.
+  const c=paints[b.side], f=b.air/Math.max(FILL,top);
   pill(g,x-111,6,222,29,{border:c.light,lineWidth:2});
   text(g,rival?'RIVAL':c.name.toUpperCase(),x-80,21,{size:13,color:c.sky});
   pill(g,x-51,14,103,13,{fill:ink,border:c.light});
   if (f) pill(g,x-49,16,Math.max(4,99*f),9,{fill:b.fever?gold:c.mid,border:cream});
-  const pct=percent(b);
-  text(g,`${pct}%`,x+79,21,{size:Number.isInteger(pct)?16:13,color:cream,shadow:false});
+  text(g,`${b.air} L`,x+80,21,{size:b.air>=1000?11:13,color:cream,shadow:false});
 }
 
 export default {
   id:'pair-programming', kind:'2v2', title:'Balloon Pump!', durationSec:PLAY+5.2,
-  rules:'Pop your balloon first! Match three beats with your partner for SYNC FEVER ×2! The fullest balloon wins at time up.',
+  rules:'Pump until the horn! Your balloon keeps growing. Match three beats with your partner for SYNC FEVER ×2! The biggest balloon at time up wins.',
   controls:'Tap A, ↑ or ↓ in time with your partner.',
   create(ctx) {
     const fx = makeJuice(ctx), flow = makeJuiceFlow(ctx,fx,PLAY);
     const teams = splitPairs(ctx.players).map((people,side) => ({side,air:0,fever:false,popped:false,streak:0,pending:null,last:-1,gustT:0,
+      milestone:0,
       pumps:people.map((p,i) => ({p, x:mid(side)+(i?128:-128), right:!!i, last:-1, next:0.1+ctx.rng()*0.18}))}));
 
     let soundAt=0;
@@ -173,11 +176,16 @@ export default {
           const pause=ctx.rng()<0.055 ? 0.16 : 0;
           a.next=t+(0.11+ctx.rng()*0.055+pause)/flow.tempo;
         }
+        // 한 사람의 펌프 사이 최소 간격(Lead Out!과 같은 방식). 너무 빠른 입력도 박자 판정에는 들어가지만
+        // 공기는 넣지 않는다. 박자 없는 10 Hz 광클이 상한 없는 경기를 그냥 이기지 못하게 한다.
+        const rushed=a.last>=0 && t-a.last<MIN_GAP-1e-8;
         // 한 박자에는 한 사람당 한 번만 참여한다. 같은 쪽이 먼저 또 누르면 연속 성공은 끊긴다.
         if (team.pending===a) team.streak=0;
         else if (team.pending) { paired=true; team.streak++; }
         team.pending=paired ? null : a;
-        team.last=a.last=t; strokes++;
+        team.last=t;
+        if (rushed) continue;
+        a.last=t; strokes++;
         fx.squash(a.p.id,'land');
         fx.burst(a.x,263,[cream,paints[team.side].light],3);
       }
@@ -196,24 +204,31 @@ export default {
       if (!strokes) return;
       // 짝이 완성된 틱에만 두 번의 보너스를 준다. 한 명뿐인 팀은 두 펌프를 함께 누른다.
       const extra=team.pumps.length===1 ? strokes : hot && paired ? 2 : 0;
-      team.air=Math.min(CAPACITY,team.air+strokes+extra);
+      team.air+=strokes+extra;
       if (t>=soundAt) { fx.sfx('tick'); soundAt=t+0.16; }
+      // 100L마다 풍선이 한 단계 부푼 것을 알린다. 경기는 끝나지 않는다.
+      const level=Math.floor(team.air/MILESTONE);
+      if (level>team.milestone) {
+        team.milestone=level;
+        fx.burst(mid(team.side),150,[cream,paints[team.side].light],12);
+      }
     }
 
     function step() {
       for (const team of teams) pump(team);
-      if (!flow.timeUp() && teams.every(b=>b.air<CAPACITY)) return;
+      if (!flow.timeUp()) return;
       const [blue,red]=teams;
       const win = !red.pumps.length ? 0 : blue.air===red.air ? Number(ctx.rng()<0.5) : Number(red.air>blue.air);
       const ids = side => teams[side].pumps.map(a=>a.p.id);
       const winners=ids(win);
-      for (const b of teams) if (b.air>=CAPACITY) {
+      // 혼은 경기 끝: 진 쪽 풍선이 터지고 이긴 풍선만 남는다.
+      for (const b of teams) if (b.pumps.length && b.side!==win) {
         b.popped=true;
         fx.burst(mid(b.side),136,[gold,cream,paints[b.side].light],44);
         fx.sfx('hit'); fx.shake(0.27);
       }
       flow.finish({winners, ranking:[...winners,...ids(1-win)]},
-        `${paints[win].name} wins!   ${percent(blue)}%  –  ${percent(red)}%`);
+        `${paints[win].name} wins!   ${blue.air} L  –  ${red.air} L`);
     }
 
     function draw(g) {
@@ -223,8 +238,8 @@ export default {
       drawBg(g,ctx,640,360,()=>disc(g,320,180,390,'#161F56'));
       if (!flow.carding) {
         // 860 너비의 무대를 맞춘 뒤 두 풍선 중 더 큰 쪽에 맞춰 물러난다.
-        const swell=Math.sqrt(Math.max(...teams.map(b=>b.air))/CAPACITY);
-        const zoom=own ? 1.28-0.23*swell : 1;
+        const swell=swellOf(Math.max(...teams.map(b=>b.air)));
+        const zoom=own ? Math.max(0.98,1.28-0.23*swell) : 1;
         const center=worldW/2+(own ? (own.side ? 1 : -1)*65 : 0);
         g.save(); g.translate(320,304); g.scale(zoom,zoom); g.scale(fit,fit); g.translate(-center,-302);
         fx.beginWorld(g);
@@ -234,15 +249,16 @@ export default {
           fx.drawTimer(g,320,18,flow.clockLeft);
           for (const team of teams) {
             const x=team.side ? 516 : 124;
-            pressureBar(g,team,x,own && own!==team);
+            pressureBar(g,team,x,own && own!==team,Math.max(...teams.map(b=>b.air)));
             if (!own || own===team) promptBar(g,team,own ? 320 : x,333,key);
           }
         }
       }
       drawJuiceFlow(g,640,360,flow,fx,ctx.players,null,`Tap ${key}, ↑ or ↓    •    Match three beats for double air!`,
-        [{s:'Pop yours first!    Pump together for SYNC FEVER ×2!'}],
+        [{s:'Grow the biggest balloon!    Pump together for SYNC FEVER ×2!'}],
         {x:136,y:own ? 45 : 48,w:368,numX:320,numY:124,numSize:43});
     }
-    return {update(dt) { flow.update(dt,step); return flow.done ? flow.result : null; }, draw, dispose() {}};
+    return {update(dt) { flow.update(dt,step); return flow.done ? flow.result : null; }, draw, dispose() {},
+      get state() { return {phase:flow.phase, air:teams.map(b=>b.air), left:flow.left, popped:teams.map(b=>b.popped)}; }};
   },
 };

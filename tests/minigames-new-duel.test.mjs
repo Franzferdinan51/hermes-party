@@ -164,7 +164,7 @@ function humans(mod, seed = 7) {
   return { game, until, step, labels, sfx: h.sfx };
 }
 
-test('Quick-Draw: early A forfeits to the opponent, then a clean draw wins 2-0', () => {
+test('Quick-Draw: early A forfeits to the opponent, a clean draw makes 2-0, and the duel keeps going to the horn', () => {
   const h = humans(draw);
   h.until('wait'); h.step(['a']);
   assert.equal(h.game.state.phase, 'reveal');
@@ -177,9 +177,11 @@ test('Quick-Draw: early A forfeits to the opponent, then a clean draw wins 2-0',
   assert.equal(h.game.state.phase, 'reveal');
   assert.ok(h.labels().includes('0.20s!'));
   assert.deepEqual(h.game.state.wins, [0, 2]);
+  const next = h.until('wait', st => st.round === 3);
+  assert.ok(!next.sudden, 'a 2-0 lead no longer ends the duel');
   h.until('card'); h.game.update(0.4);
   assert.ok(h.labels().some(x => x.includes('2-0')));
-  assert.equal(h.game.state.round, 2);
+  assert.equal(h.game.state.left, 0, 'the duel ran to the time limit');
   assert.deepEqual(h.game.update(2).winners, ['p1']);
 });
 
@@ -271,16 +273,65 @@ test('Tug: a clean stroke on each gold beat beats indiscriminate 10 Hz mashing o
   }
 });
 
-test('Tug: pulling either way beats an idle opponent early, mirrored inputs tie at the deadline', () => {
+test('Tug: pulling either way beats an idle opponent at the horn, mirrored inputs tie at the deadline', () => {
   for (const active of [0, 1, null]) {
     const r = run(tug, 4, 2, { humans: [0, 1], script: (i, f) => ({ pressed: (active == null || i === active) && f % 10 === 0 ? ['a'] : [] }) });
     checkResult(tug, r, 'timing');
+    assert.equal(r.state.left, 0, 'the tug always runs to the time limit');
     if (active == null) {
       assert.deepEqual(r.res.winners, ['p0', 'p1']);
-      assert.equal(r.state.chest, 0); assert.equal(r.state.left, 0);
+      assert.equal(r.state.chest, 0); assert.deepEqual(r.state.banked, [0, 0]);
     } else {
       assert.deepEqual(r.res.winners, [`p${active}`]);
-      assert.ok(r.state.left > 0);
     }
+  }
+});
+
+test('Tug (timed): a banked chest respawns and play runs to the horn; most chests wins; seeds replay exactly', () => {
+  const h = humans(tug);
+  h.until('play');
+  let beat = -1, result, bankedAt = null;
+  for (let i = 0; i < tug.durationSec * 60 && !result; i++) {
+    const st = h.game.state;
+    const hit = st.gold && beat !== Math.floor(st.beat);
+    if (hit) beat = Math.floor(st.beat);
+    result = h.step([], hit ? ['a'] : []);
+    if (bankedAt == null && h.game.state.banked[1] > 0) bankedAt = h.game.state.left;
+  }
+  assert.ok(bankedAt > 2, `first chest banked with ${bankedAt}s left`);
+  assert.equal(h.game.state.left, 0, 'banking a chest does not end the tug');
+  assert.ok(h.game.state.banked[1] >= 2, `banked ${h.game.state.banked}`);
+  assert.ok(h.sfx.includes('bonus'));
+  assert.deepEqual(result.winners, ['p1']);
+  for (let seed = 1; seed <= 20; seed++) {
+    const a = run(tug, seed, 2), b = run(tug, seed, 2);
+    assert.deepEqual(a.res, b.res); assert.deepEqual(a.state, b.state); assert.deepEqual(a.sfx, b.sfx);
+    assert.equal(a.state.left, 0, `seed ${seed}: ended before the horn`);
+    const [l, r] = a.state.banked;
+    const lead = l !== r ? r - l : a.state.chest;
+    if (lead) assert.deepEqual(a.res.winners, [lead > 0 ? 'p1' : 'p0'], `seed ${seed}: banked ${l}-${r}, chest ${a.state.chest}`);
+  }
+});
+
+test('Quick-Draw (timed): 2 points no longer end it, rounds continue to the horn, more points wins, seeds replay exactly', () => {
+  const h = humans(draw);
+  for (let k = 0; k < 2; k++) { h.until('draw'); h.step(['a']); }
+  assert.deepEqual(h.game.state.wins, [2, 0]);
+  h.until('wait', st => st.round === 3);
+  h.until('draw'); h.step([], ['a']);
+  assert.deepEqual(h.game.state.wins, [2, 1], 'a third point is still contested');
+  const last = h.until('card');
+  assert.equal(h.game.state.left, 0);
+  assert.ok(last.round >= 4, `rounds played: ${last.round}`);
+  h.game.update(0.4);
+  const res = h.game.update(2);
+  const w = h.game.state.wins;
+  assert.deepEqual(res.winners, [w[0] > w[1] ? 'p0' : 'p1']);
+  for (let seed = 1; seed <= 20; seed++) {
+    const a = run(draw, seed, 2), b = run(draw, seed, 2);
+    assert.deepEqual(a.res, b.res); assert.deepEqual(a.state, b.state); assert.deepEqual(a.sfx, b.sfx);
+    assert.equal(a.state.left, 0, `seed ${seed}: ended before the horn`);
+    const [x, y] = a.state.wins;
+    if (x !== y) assert.deepEqual(a.res.winners, [x > y ? 'p0' : 'p1'], `seed ${seed}: ${x}-${y}`);
   }
 });

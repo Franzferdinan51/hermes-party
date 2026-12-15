@@ -397,45 +397,50 @@ function valuesOnScreen(r, pattern) {
 
 test('Lead Out!: an edge presses the plunger once, holding still never pumps; arrows count too', () => {
   const r = rig(lead); r.tick(108);
-  const progress = () => valuesOnScreen(r, /^\d+%$/);
+  // 길이 패널은 레인 순서(좌석 순)로 같은 x에 그려진다.
+  const progress = () => valuesOnScreen(r, /^\d+ mm$/);
   assert.deepEqual(progress(), [0, 0, 0, 0]);
-  const before = r.draw().player(0).y;
+  const before = r.draw().player(0).x;
   r.held.add('0:a'); r.tick(1, '0:a', '1:up', '2:down', '2:a');
-  assert.ok(r.draw().player(0).y > before);
+  assert.ok(r.draw().player(0).x > before, 'the knock pushes the pilot forward');
+  r.tick(8);
   assert.deepEqual(progress(), [2, 2, 2, 0]);
   r.tick(60); assert.deepEqual(progress(), [2, 2, 2, 0]);
 });
 
-test('Lead Out!: rapid streaks earn fever, break the seal and end the race early', () => {
+test('Lead Out!: rapid streaks earn fever and keep pulling past 100 mm until the horn', () => {
   const r = rig(lead); r.tick(108);
   for (let n = 0; n < 8; n++) r.tick(8, '2:a');
-  assert.ok(valuesOnScreen(r, /^\d+%$/)[2] > 16);
+  assert.ok(valuesOnScreen(r, /^\d+ mm$/)[2] > 16);
   assert.ok(r.draw().words.some(w => w.word === 'FEVER'));
-  // 링 두 개의 추가 12%로 31타에 결승선을 통과한다. 결과 카드가 게이지를 덮기 전에 확인한다.
-  for (let n = 0; n < 23; n++) r.tick(8, '2:a');
-  assert.equal(valuesOnScreen(r, /^\d+%$/)[2], 100);
-  assert.ok(r.sounds.includes('hit') && r.sounds.includes('bonus'));
-  assert.deepEqual(r.tick(180)?.winners, ['s2']);
+  let result = null;
+  for (let n = 0; n < 60 && !result; n++) result = r.tick(8, '2:a');
+  assert.equal(result, null, 'no early finish');
+  assert.ok(valuesOnScreen(r, /^\d+ mm$/)[2] > 100);
+  assert.ok(r.sounds.includes('bonus'));
+  assert.deepEqual(r.tick(lead.durationSec * 60)?.winners, ['s2']);
+  assert.ok(r.sounds.includes('hit'), 'the horn');
 });
 
-test('Lead Out!: timing A at each gold ring grants exactly one +6% boost per ring', () => {
+test('Lead Out!: timing A at each gold flash grants exactly one +6 boost per mark', () => {
   const r = rig(lead, 2); r.tick(108);
-  // 같은 틱에 첫 링에 닿아도 섣불리 누른 쪽만 피버가 끊긴다.
-  for (let i = 0; i < 18; i++) r.tick(6, '0:a', '1:a');
-  const scores = () => valuesOnScreen(r, /^\d+%$/);
-  assert.deepEqual(scores(), [50, 50]);
+  // 20 mm 눈금을 같은 틱에 넘긴 뒤, 플래시 전에 누른 쪽만 Fever가 끊기고 보너스가 없다.
+  for (let i = 0; i < 8; i++) r.tick(6, '0:a', '1:a');
+  const scores = () => valuesOnScreen(r, /^\d+ mm$/);
+  assert.deepEqual(scores(), [20, 20]);
   r.tick(2, '0:a'); r.tick(6, '1:a');
-  assert.deepEqual(scores(), [52, 59]);
-  for (let i = 0; i < 7; i++) r.tick(8, '0:a', '1:a');
-  assert.deepEqual(scores(), [70, 80]);
+  assert.deepEqual(scores(), [22, 29]);
+  assert.ok(r.sounds.includes('wrong'));
+  assert.ok(r.draw().words.some(w => w.word === 'TOO EARLY'));
   r.tick(8, '0:a', '1:a');
-  assert.deepEqual(scores(), [73, 89]);
+  assert.deepEqual(scores(), [24, 32]);
 });
 
-test('Lead Out!: simultaneous finishes tie; idle seats time out within the advertised cap', () => {
+test('Lead Out!: equal pulls at the horn tie; idle seats time out within the advertised cap', () => {
   const r = rig(lead, 2); r.tick(108);
-  for (let i = 0; i < 36; i++) r.tick(7, '0:a', '1:down');
-  assert.deepEqual(r.tick(180)?.winners, ['s0', 's1']);
+  let result = null;
+  for (let i = 0; i < 200 && !result; i++) result = r.tick(7, '0:a', '1:down');
+  assert.deepEqual(result?.winners, ['s0', 's1']);
   assert.equal(rig(lead).tick(lead.durationSec * 60).winners.length, 4);
 });
 

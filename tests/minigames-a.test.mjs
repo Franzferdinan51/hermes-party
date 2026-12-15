@@ -235,7 +235,7 @@ for (const id of IDS) {
   });
 }
 
-test('token-rush: the personal camera tracks the lead and includes both adjacent jumpers', async () => {
+test('token-rush: the personal view keeps all four lanes and marks the viewer’s gap to 1st', async () => {
   const { default: mod } = await import('../src/minigames/token-rush.mjs');
   const ctx = makeCtx(9, 4);
   ctx.viewerSeat = 2;
@@ -245,25 +245,85 @@ test('token-rush: the personal camera tracks the lead and includes both adjacent
   const game = mod.create(ctx);
   function frame() {
     const g = recG(); game.draw(g);
-    const sprites = g.log.filter(e => e.op === 'img');
-    const gauges = g.log.filter(e => /^\d+%$/.test(e.s));
-    const visible = sprites.filter(s => s.x >= 24 && s.x <= 616 && s.y >= 82 && s.y < 300);
-    assert.equal(visible.length, 3);
-    assert.ok(Math.abs(visible[1].x - 320) < 1);
-    assert.ok(Math.abs(visible[2].x - visible[1].x - 220 * 1.32) < 1);
-    assert.equal(gauges.length, 4);
-    return { pilot: visible[1], gauges: gauges.map(e => e.s) };
+    const sprites = g.log.filter(e => e.op === 'img' && e.x > 20 && e.x < 120);
+    assert.equal(sprites.length, 4, 'every pilot stays on screen');
+    return { words: g.log.filter(e => e.op === 'text').map(e => e.s), lens: g.log.filter(e => /^\d+ mm$/.test(e.s)).map(e => e.s) };
   }
   game.update(108 * DT);
-  const start = frame();
+  assert.ok(frame().words.includes('P3 · YOU'));
   for (let i = 0; i < 14; i++) {
     tap = true; game.update(DT); tap = false; game.update(8 * DT);
   }
   game.update(18 * DT);
   const mid = frame();
-  assert.ok(mid.pilot.y < start.pilot.y - 9);
-  assert.deepEqual(mid.gauges, ['0%', '0%', '38%', '0%']);
+  // 14탭(9틱 간격): 2 mm × 4 + Fever 3 mm × 10, 20·40 mm 눈금 뒤 탭이 금색 박자에 걸려 +6 × 2.
+  assert.deepEqual(mid.lens, ['0 mm', '0 mm', '50 mm', '0 mm']);
+  assert.ok(mid.words.includes('LEADING'));
   game.dispose();
+});
+
+test('Lead Out!: (a) passing 100 mm never ends the game; the horn ends it at exactly PLAY seconds', async () => {
+  const { default: mod } = await import('../src/minigames/token-rush.mjs');
+  const ctx = makeCtx(3, 2);
+  ctx.players.forEach(p => { p.cpu = false; });
+  let tick = 0;
+  ctx.input.pressed = (i, k) => i === 0 && k === 'a' && tick % 7 === 0;
+  const game = mod.create(ctx);
+  let res = null, over100 = null;
+  for (; !res && tick < mod.durationSec * 60; tick++) {
+    res = game.update(DT);
+    const g = recG(); game.draw(g);
+    const len = g.log.filter(e => /^\d+ mm$/.test(e.s)).map(e => parseInt(e.s))[0];
+    if (over100 == null && len > 100) over100 = tick;
+  }
+  assert.ok(over100 != null && over100 < 108 + 9 * 60, `passed 100 mm at tick ${over100}`);
+  assert.ok(res, 'result by durationSec');
+  assert.deepEqual(res.winners, ['p0']);
+  // 끝은 카운트다운 1.8 s + 12 s + 슬로모·카드뿐이다(조기 종료 없음).
+  assert.ok(tick >= (1.8 + 12) * 60, `ended at tick ${tick}`);
+  game.dispose();
+});
+
+test('Lead Out!: (b) fast mashing beats slow mashing; (c) same seed replays the same game', async () => {
+  const { default: mod } = await import('../src/minigames/token-rush.mjs');
+  function duel(seed, fast, slow) {
+    const ctx = makeCtx(seed, 2), sfx = [];
+    ctx.sfx = n => sfx.push(n);
+    ctx.players.forEach(p => { p.cpu = false; });
+    let tick = 0;
+    ctx.input.pressed = (i, k) => k === 'a' && tick % (i === 0 ? fast : slow) === 0;
+    const game = mod.create(ctx);
+    let res = null;
+    for (; !res; tick++) res = game.update(DT);
+    game.dispose();
+    return { res, sfx, tick };
+  }
+  assert.deepEqual(duel(5, 7, 12).res.winners, ['p0']);
+  assert.deepEqual(duel(5, 12, 7).res.winners, ['p1']);
+  for (let s = 1; s <= 5; s++) {
+    const a = run(mod, s), b = run(mod, s);
+    assert.deepEqual([b.res, b.sfx, b.t], [a.res, a.sfx, a.t], `seed ${s}`);
+  }
+  assert.deepEqual(duel(9, 7, 9), duel(9, 7, 9));
+});
+
+test('Lead Out!: (d) draw never calls ctx.rng, in shared, personal and comparison frames', async () => {
+  const { default: mod } = await import('../src/minigames/token-rush.mjs');
+  for (const seat of [null, 0, 3]) {
+    const ctx = makeCtx(11, 4), base = ctx.rng;
+    let drawing = false, bad = 0, calls = 0;
+    ctx.rng = () => { if (drawing) bad++; calls++; return base(); };
+    ctx.viewerSeat = seat;
+    const game = mod.create(ctx);
+    let res = null;
+    for (let f = 0; !res; f++) {
+      res = game.update(DT);
+      if (f % 3 === 0) { const before = calls; drawing = true; game.draw(recG()); drawing = false; assert.equal(calls, before); }
+    }
+    drawing = true; game.draw(recG()); drawing = false;
+    assert.equal(bad, 0, `seat ${seat}`);
+    game.dispose();
+  }
 });
 
 for (const id of ['token-rush', 'rate-limit-dash']) test(`${id}: 개인 표시는 초상화 띠와 키 안내 사이를 침범하지 않는다`, async () => {
@@ -293,7 +353,7 @@ test('Lead Out!: 버튼이 복귀하기 전의 15 Hz 연타는 중복으로 눌�
     game.update(DT);
   }
   const g = recG(); game.draw(g);
-  assert.deepEqual(g.log.filter(l => /^\d+%$/.test(l.s)).map(l => l.s), ['6%', '6%', '0%', '0%']);
+  assert.deepEqual(g.log.filter(l => /^\d+ mm$/.test(l.s)).map(l => l.s), ['6 mm', '6 mm', '0 mm', '0 mm']);
   game.dispose();
 });
 

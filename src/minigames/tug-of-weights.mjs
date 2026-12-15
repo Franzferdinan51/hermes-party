@@ -12,7 +12,7 @@ const inGold = u => Math.abs(u % 1 - 0.5) <= ZONE;
 
 export default {
   id: 'tug-of-weights', title: 'Tug of Titans', kind: 'duel', durationSec: 21,
-  rules: 'Pull the treasure to your side! Tap once in gold for a SUPER HEAVE! Miss and you slip. Cross the mark or lead at time up.',
+  rules: 'Drag chests past your mark to bank them, then a new one drops in! Tap once in gold for a SUPER HEAVE! Miss and you slip. Most chests at time up wins.',
   controls: 'Tap A, Left or Right in gold.',
   create(ctx) {
     const fx = makeJuice(ctx), flow = makeJuiceFlow(ctx, fx, PLAY);
@@ -22,7 +22,10 @@ export default {
       pulls: 0, supers: 0, last: -1, lastGold: -1, surge: -1, slipUntil: 0, drag: 0,
       target: 0.5 + (ctx.rng() - 0.5) * 0.3, accuracy: 0.66 + 0.22 * ctx.rng() }));
     for (const s of seats) s.teamSize = seats.filter(o => o.side === s.side).length;
-    let chest = 0, shown = 0, beat = 0, time = 0, kick = 0;
+    // 표시선을 넘긴 상자는 그 편에 적립되고 새 상자가 가운데로 떨어진다. 경기는 제한시간까지 이어진다.
+    let chest = 0, shown = 0, beat = 0, time = 0, kick = 0, drop = -9;
+    const banked = { '-1': 0, '1': 0 };
+    const score = p => { const side = seats.find(s => s.p === p).side; return (banked[side] - banked[-side]) * 1000 + side * chest; };
     const position = s => CX + s.side * s.reach + shown * (n === 2 ? 0.32 : 0.15);
 
     function pull(s) {
@@ -69,11 +72,20 @@ export default {
       beat += h * flow.tempo / BEAT;
       chest = clamp(chest + impulse, -WIN, WIN);
       kick = impulse || kick * 0.82;
-      if (Math.abs(chest) === WIN || flow.timeUp()) {
-        const result = resultByScore(ctx.players, p => seats.find(s => s.p === p).side * chest);
-        const tie = Math.abs(chest) < 1e-6;
+      if (Math.abs(chest) === WIN) {
+        const side = Math.sign(chest);
+        banked[side]++;
         fx.burst(CX + chest, FEET - 25, [GOLD, C.white, BRIGHT], 24);
-        flow.finish(result, tie ? 'DEAD EVEN!' : Math.abs(chest) === WIN ? 'TREASURE CLAIMED!' : 'TIME!  CLOSEST SIDE WINS!');
+        fx.pop(null, 'BANKED!', CX, FEET - 150, BRIGHT, 18);
+        fx.sfx('bonus'); fx.shake(JUICE.SHAKE.hit);
+        chest = 0; shown = 0; kick = 0; drop = time;
+      }
+      if (flow.timeUp()) {
+        const result = resultByScore(ctx.players, score);
+        const tie = result.winners.length > 1;
+        const lead = banked[-1] !== banked[1];
+        fx.burst(CX + chest, FEET - 25, [GOLD, C.white, BRIGHT], 24);
+        flow.finish(result, `${tie ? 'DEAD EVEN!' : lead ? 'MOST CHESTS WIN!' : 'TIME!  CLOSEST SIDE WINS!'}   ${banked[-1]} – ${banked[1]}`);
       }
     }
 
@@ -128,7 +140,11 @@ export default {
         const xs = seats.map(position);
         rope(g, Math.min(...xs) + 6, Math.max(...xs) - 6, shown);
         for (const s of seats) actor(g, s, key);
+        // 새 상자는 위에서 떨어져 착지한다(그리기 전용 보간).
+        const fall = Math.max(0, 1 - (time - drop) / 0.35);
+        g.save(); g.translate(0, -150 * fall * fall);
         treasure(g, CX + shown, fx.t, kick);
+        g.restore();
         fx.endWorld(g);
         fx.drawOverlay(g);
         if (counting) {
@@ -140,16 +156,25 @@ export default {
           pill(g, 222, 48, 196, 28, { border: GOLD, top: hot ? '#9F2C39' : C.indigo });
           keyCap(g, key, 232, 53, GOLD, { w: 20, h: 20, size: 13 });
           text(g, hot ? 'FINAL PULL   ×1.5' : 'TAP IN GOLD!', 332, 63, { ...center, size: 15, color: BRIGHT });
+          for (const side of [-1, 1]) tally(g, CX + side * 118, 23, banked[side], seatColor(seats.find(s => s.side === side).p));
         }
       },
       get state() {
-        return { phase: flow.phase, chest, left: flow.left, gold: inGold(beat), beat,
+        return { phase: flow.phase, chest, banked: [banked[-1], banked[1]], left: flow.left, gold: inGold(beat), beat,
           slipping: seats.map(s => time < s.slipUntil), pulls: seats.map(s => s.pulls), supers: seats.map(s => s.supers) };
       },
       dispose() {},
     };
   },
 };
+
+// 상단 적립판: 작은 상자 아이콘과 적립 수.
+function tally(g, x, y, n, col) {
+  pill(g, x - 34, y - 12, 68, 24, { border: col, lineWidth: 1.8 });
+  card(g, x - 26, y - 6, 20, 13, { r: 2, border: INK, lineWidth: 1.5, top: '#FFF588', bottom: '#E77C14', shadow: false });
+  polygon(g, [[x - 26, y - 1], [x - 6, y - 1], [x - 6, y + 1], [x - 26, y + 1]], INK);
+  text(g, `×${n}`, x + 13, y + 1, { ...center, size: 15, color: C.white, shadow: null });
+}
 
 function arc(g, x, y, r, start, end, c, w) {
   g.beginPath(); g.arc(x, y, r, start, end); g.strokeStyle = c; g.lineWidth = w; g.stroke();

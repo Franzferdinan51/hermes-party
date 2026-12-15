@@ -229,212 +229,261 @@ export function viewerTag(g, p) {
   label(g, `P${seatOf(p) + 1} · YOU`, 143, 14, 12, seatColor(p));
 }
 
-const PLAY = 12, NIB = 232, SEAL = 316;
-const RINGS = [50, 80], RIM = [...RINGS, 100];
+// ---------------------------------------------------------------- Lead Out!
+// 제한시간 동안 계속 연타해 샤프심을 가장 길게 뽑은 사람이 이긴다. 길이(mm)에는 상한이 없다.
+// 2 mm/탭, Fever(다섯 번 연속 빠른 탭) 3 mm/탭, MARK mm마다 금색 플래시가 켜지고 한 박자
+// 쉬고 그 박자에 누르면 +6 mm. 플래시보다 먼저 누르면 Fever가 끊긴다.
+const PLAY = 12, MARK = 20;
+// CPU 케이던스(초/탭)와 플래시를 박자에 맞출 확률. 좌석마다 rng로 범위 안에서 고른다.
+const CPU_PACE = [0.12, 0.05], CPU_SKILL = [0.35, 0.5];
+// 가로 레인: 캐릭터(HERO) → 샤프 → 촉(NIB)에서 오른쪽으로 심이 나온다. REACH를 넘으면 축척이 줄어든다.
+const HERO = 50, NIB = 172, REACH = 548, K0 = 3.2, PLATE = 562;
+const MARBLE = '#F2EEE4', STONE = '#D8D0C0', NAVY = '#171740', DEEP = '#0D0D24', PERI = '#8585F9', LILAC = '#B2B2FF';
+const BRONZE = '#A86F3B', BRONZE_DK = '#5A361B', FLASH = '#F5C842', CROWN = '#F5C842', HOT = '#FF9E96';
 const onBeat = age => age >= 0.125 && age <= 0.2 + 1e-8;
-const guideY = fraction => NIB + (SEAL - NIB) * fraction;
 const fever = (s, t) => s.chain >= 5 && t - s.click < 0.22;
+const laneGap = n => n > 1 ? Math.min(80, 180 / (n - 1)) : 0;
+const laneY = (i, n) => Math.round(190 + (i - (n - 1) / 2) * laneGap(n));
+const fitK = len => Math.min(K0, (REACH - NIB) / Math.max(1, len * 1.05));
+const easeOut = u => 1 - (1 - clamp(u, 0, 1)) ** 3;
+const box = (g, x, y, w, h, paint) => polygon(g, [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], paint);
 
-// The lacquered barrel stays fixed. Only the spring, the button and the
-// graphite feed move, so the tip is a stable ruler against the other seats.
-function stylus(g, fx, s, t, shatter, close = false) {
-  const x = s.x, c = seatColor(s.p), hot = fever(s, t), age = t - s.click;
-  const press = Math.max(0, 1 - age * 11), jump = Math.sin(Math.PI * clamp((age - 0.04) / 0.16, 0, 1));
-  const cap = 154 + 8 * press, feet = cap - 2 - jump * 13;
-  const tip = guideY(s.score / 100), done = s.score === 100;
-  const metal = gradient(g, x - 23, 0, x + 23, 0, '#8D4619', '#FFD751', '#FFF6C7', '#F7AF23', '#A05017');
-  const enamel = gradient(g, x - 22, 0, x + 22, 0, '#201843', c, '#FFF9ED', c, c, '#342251');
-  const band = (y, w, h, paint) => {
-    line(g, '#281732', w + 3, x, y - 1, x, y + h + 1);
-    line(g, paint, w, x, y, x, y + h);
-    oval(g, x, y, w / 2, 3.5, paint, '#FFF1B1');
-    oval(g, x, y + h, w / 2, 3, paint, '#472031');
-  };
-  g.save(); g.lineCap = 'butt';
-  oval(g, x, SEAL + 3, 45, 7, '#25103673');
-  for (const side of [-1, 1]) {
-    line(g, '#54335285', 3, x + side * 16, NIB, x + side * 16, SEAL);
-    line(g, '#FFE9A5', 1, x + side * 16, NIB, x + side * 16, SEAL);
+// 레인마다 깔린 대리석 자. 10 mm마다 청동 눈금, 50 mm마다 긴 눈금.
+function laneRuler(g, y, k) {
+  box(g, NIB - 2, y + 3, REACH - NIB + 10, 9, '#0D0D2440');
+  box(g, NIB - 2, y - 6, REACH - NIB + 8, 13, gradient(g, 0, y - 6, 0, y + 7, '#FFFDF6', MARBLE, STONE));
+  line(g, BRONZE, 1, NIB - 2, y - 6.5, REACH + 6, y - 6.5);
+  line(g, BRONZE_DK, 1, NIB - 2, y + 7.5, REACH + 6, y + 7.5);
+  const top = (REACH + 4 - NIB) / k;
+  for (let m = 10; m <= top; m += 10) {
+    const x = NIB + m * k, big = m % 50 === 0;
+    line(g, big ? BRONZE_DK : BRONZE, big ? 1.5 : 1, x, y + 7, x, y + (big ? 1 : 4));
   }
-  for (const k of RIM) {
-    const y = guideY(k / 100), w = k === 100 ? 31 : 20;
-    if (k === 100 && done) continue;
-    if (s.ring === k && age <= 0.2) halo(g, x, y, 45, '#FFF042', onBeat(age) ? 1 : 0.45);
-    oval(g, x, y, w, 6, '#2A132EBF', '#632E10', 5);
-    oval(g, x, y - 1, w, 6, null, tip >= y ? '#FFFAAA' : '#FFBE33', 3);
-  }
-  if (tip > NIB) {
-    line(g, '#110F25', 12, x, NIB - 5, x, tip);
-    line(g, '#545575', 7, x, NIB - 4, x, tip - 1);
-    line(g, '#C3D4F6', 2, x - 2, NIB - 4, x - 2, tip - 1);
-    oval(g, x, tip, 6, 2.5, '#17172B', '#867F97');
-  }
-  for (const k of RIM) {
-    const y = guideY(k / 100), w = k === 100 ? 31 : 20, reached = tip >= y;
-    if (done && k === 100) continue;
-    line(g, '#7D3F13', 5, x - w, y, x - w * 0.62, y + 4, x, y + 6, x + w * 0.62, y + 4, x + w, y);
-    line(g, reached ? '#FFFCA3' : '#FFB526', 3, x - w, y - 1, x - w * 0.62, y + 3, x, y + 5, x + w * 0.62, y + 3, x + w, y - 1);
-    if (reached) star(g, x + w, y, 5, '#FFFFCF');
-  }
-  const nextRing = RINGS.find(k => s.score < k && k - s.score <= 9);
-  if (nextRing || (s.ring && age <= 0.2)) {
-    const ring = s.ring || nextRing, y = guideY(ring / 100);
-    const flash = s.ring && onBeat(age);
-    const width = s.ring ? 33 - 60 * age : 33 + (ring - s.score) * 1.6;
-    oval(g, x, y, width, 10, null, flash ? '#FFFFFF' : '#FFDD54', 3);
-    label(g, flash ? (close ? 'C' : 'A') : `${ring}`, x, y, 13, '#FFF7A4');
-  } else if (t < s.bonusUntil) label(g, '+6%', x, NIB + 13, 16, '#FFFA79');
-  if (done) {
-    for (let i = 0; i < 16; i++) {
-      const u = shatter, a = i * 2.4, dx = Math.cos(a) * (17 + 43 * u), dy = u * (115 * u - 90 - 51 * Math.sin(a));
-      star(g, x + dx, SEAL + dy, 6 - 3 * u, ['#FFED79', '#FFFDF5', '#24203D', c][i % 4], 3, 0.45);
-    }
-  }
-  if (hot) {
-    halo(g, x, 160, 63, '#FF6000', 0.8, 74);
-    for (const side of [-1, 1]) for (let i = 0; i < 3; i++) {
-      const dx = x + side * (23 + 6 * i), y = 190 - i * 7;
-      const h = 54 - 10 * i + Math.sin(t * 38 + i * 2) * 7;
-      polygon(g, [[dx, y], [dx - 9, y - 17], [dx + 6 * side, y - h], [dx + 9, y - 16]], '#FF681A');
-      polygon(g, [[dx, y], [dx - 6, y - 14], [dx, y - h * 0.72], [dx + 6, y - 14]], '#FFED4C');
-    }
-  }
-  band(cap, 32, 20 - press * 8, enamel);
-  band(cap - 1, 45 + 4 * press, 7, metal);
-  oval(g, x, cap - 2, 19, 4, c, '#FFFCDF');
-  band(175, 45, 23, enamel);
-  band(173, 51, 6, metal);
-  for (const side of [-1, 1]) {
-    const dx = x + side * 20;
-    line(g, '#44294F', 3, dx, 180, dx, 199);
-    line(g, '#FFE389', 1.5, dx + 1, 180, dx + 1, 199);
-  }
-  polygon(g, [[x - 21, 205], [x + 21, 205], [x + 6, 228], [x - 6, 228]], metal);
-  band(198, 48, 7, metal);
-  band(225, 15, 7, metal);
-  for (const dy of [0, 4, 8]) line(g, '#684027', 1.5, x - 16 + dy / 2, 210 + dy, x + 16 - dy / 2, 210 + dy);
-  oval(g, x, 187, 14, 13, '#281B45', '#FEE188', 2);
-  star(g, x, 187, 11, c); star(g, x, 187, 6, '#FFFFFF');
-  if (hot) label(g, 'FEVER', x, 188, 13, '#FFF98B', '#891C1A');
-  fx.drawSprite(g, s.p, x, feet, { size: 42, action: hot || press > 0, air: jump > 0.2 });
-  seatTab(g, s.p, x, Math.round(feet) - 55);
-  if (close) {
-    if (s.score && !s.ring && !nextRing) {
-      halo(g, x, tip, 19, '#FFF896', 0.82);
-      star(g, x - 3, tip, 6 + 4 * press, '#FFFCEE');
-    }
-    for (const side of [-1, 1]) {
-      const burst = clamp(age * 7, 0, 1);
-      if (burst < 1) for (let i = 0; i < 3; i++) {
-        const dx = side * (24 + burst * (12 + i * 7)), dy = cap + (i - 1) * burst * 25;
-        star(g, x + dx, dy, (1 - burst) * 6, i === 1 ? c : '#FFFA9B');
-      }
-    }
-    g.restore(); return;
-  }
-  pill(g, x - 55, 328, 110, 24, { border: c, lineWidth: 2 });
-  if (s.score) {
-    const w = Math.max(1, s.score);
-    line(g, hot ? '#FC8020' : c, 13, x - 50, 340, x - 50 + w, 340);
-    line(g, '#FFFFFF99', 2, x - 50, 335, x - 50 + w, 335);
-  }
-  label(g, `${s.score}%`, x, 341, 16);
-  g.restore();
 }
 
-// 공용 책상은 960px. 공유 화면은 기존 구도에 맞춰 중심 간격만 좁히고,
-// 개인 화면은 맨 끝 좌석에서도 이웃의 버튼과 발이 보이도록 화면 경계를 고정한다.
-const zoom = 1.32, worldW = 960, spacing = 220;
-const overviewX = s => 320 + (s.x - worldW / 2) * 0.7;
-const cameraX = s => clamp(s.x, 320 / zoom, worldW - 320 / zoom);
-function desk(g, fx, team, viewer, t, shatter) {
-  if (!viewer) {
-    for (const s of team) stylus(g, fx, { ...s, x: overviewX(s) }, t, shatter);
-    return;
+// 아래쪽 공용 자: 그리스 뇌문 띠와 숫자. 축척이 줄면 숫자 간격을 50 → 100 → 200으로 넓힌다.
+function masterRuler(g, k, top, bottom) {
+  const y = 318, step = 50 * k >= 34 ? 50 : 100 * k >= 34 ? 100 : 200;
+  const max = (REACH + 4 - NIB) / k;
+  for (let m = step; m <= max; m += step) {
+    const x = NIB + m * k;
+    g.save(); g.globalAlpha *= 0.55; g.setLineDash?.([2, 4]);
+    line(g, NAVY, 1, x, top, x, bottom);
+    g.restore();
   }
-  const age = t - viewer.click + shatter * 0.6;
-  const eased = viewer.score - viewer.stroke * Math.max(0, 1 - age * 8) ** 2;
-  const tip = guideY(eased / 100);
-  g.save();
-  g.translate(320, -44 - (tip - NIB) * 0.31);
-  g.scale(zoom, zoom); g.translate(-cameraX(viewer), 0);
-  for (const s of team) {
-    if (s === viewer) halo(g, s.x, 202, 102, '#FFF3AE', 0.62);
-    stylus(g, fx, s, t, shatter, true);
+  box(g, NIB - 10, y - 9, REACH - NIB + 26, 28, '#0D0D2459');
+  box(g, NIB - 12, y - 11, REACH - NIB + 26, 28, gradient(g, 0, y - 11, 0, y + 17, '#FFFDF6', MARBLE, STONE));
+  line(g, BRONZE, 1.5, NIB - 12, y - 11, REACH + 14, y - 11);
+  line(g, BRONZE_DK, 2, NIB - 12, y + 17, REACH + 14, y + 17);
+  g.save(); g.lineCap = 'butt'; g.lineJoin = 'miter';
+  line(g, BRONZE, 1.2, NIB - 10, y + 14, REACH + 12, y + 14);
+  for (let x = NIB - 10; x + 10 <= REACH + 12; x += 11) {
+    line(g, BRONZE, 1.2, x, y + 14, x, y + 6, x + 8, y + 6, x + 8, y + 11, x + 4, y + 11, x + 4, y + 9);
+  }
+  for (let m = 0; m <= max; m += 10) {
+    const x = NIB + m * k, big = m % step === 0;
+    line(g, big ? BRONZE_DK : BRONZE, big ? 1.5 : 1, x, y - 11, x, y - (big ? 5 : 8));
+    if (big) label(g, m, x, y, 9, '#1C1C44', null);
   }
   g.restore();
+  label(g, 'mm', NIB - 24, y + 1, 9, MARBLE, NAVY);
 }
 
-function standings(g, team, viewer) {
-  const x = 320 + (viewer.x - cameraX(viewer) + (viewer.x > worldW / 2 ? -1 : 1) * spacing / 2) * zoom;
-  for (const [i, s] of team.entries()) {
-    const y = 156 + i * 28, c = seatColor(s.p);
-    pill(g, x - 59, y - 11, 118, 22, { border: c, lineWidth: s === viewer ? 2.5 : 1 });
-    label(g, `P${seatOf(s.p) + 1}`, x - 43, y, 12, c, null);
-    line(g, '#100E32', 9, x - 29, y, x + 14, y);
-    if (s.score) line(g, c, 8, x - 29, y, x - 29 + s.score * 0.43, y);
-    label(g, `${s.score}%`, x + 35, y, 12, s === viewer ? '#FFF492' : '#FFF', null);
+// 남색 에나멜 샤프. 뒤쪽 노크 버튼이 눌리고, 몸통 뒤에는 헤르메스의 날개 장식이 달려 있다.
+function pencil(g, y, press, c, hot) {
+  const back = 78 + 3 * press;
+  box(g, 84, y + 6, NIB - 86, 3, '#0D0D2440');
+  box(g, back, y - 4, 11, 8, gradient(g, 0, y - 4, 0, y + 4, '#FFFFFF', '#C9CCE0', '#6F7499'));
+  line(g, DEEP, 1, back, y - 4, back, y + 4);
+  for (const [dx, dy] of [[8, 4], [4, 2], [0, 0]]) {
+    const pts = [[91 + dx, y - 6], [82 + dx, y - 16 + dy], [89 + dx, y - 14 + dy], [99 + dx, y - 6]];
+    polygon(g, pts, MARBLE);
+    line(g, PERI, 1, ...pts.flat());
   }
+  box(g, 88, y - 7, 62, 14, gradient(g, 0, y - 7, 0, y + 7, '#4A4AA8', NAVY, DEEP));
+  line(g, '#6C6CD0', 1, 88, y - 4.5, 150, y - 4.5);
+  box(g, 92, y - 7, 5, 14, c);
+  for (let x = 129; x <= 146; x += 4) line(g, hot ? LILAC : PERI, 1.5, x, y - 6, x, y + 6);
+  polygon(g, [[150, y - 7], [165, y - 2.5], [165, y + 2.5], [150, y + 7]], gradient(g, 0, y - 7, 0, y + 7, '#EEF0FA', '#A9AECB', '#62678C'));
+  box(g, 165, y - 1.5, NIB - 165, 3, '#9CA1C4');
+}
+
+// 흑연 심. 탭 직후 0.1초 동안 쭉 밀려 나오고 Fever 때는 lilac 기운이 감싼다.
+function graphite(g, y, x1, hot, rush) {
+  if (x1 <= NIB + 0.5) return;
+  if (hot) line(g, '#B2B2FF73', 9, NIB, y, x1 + 3, y);
+  if (rush > 0) for (const dy of [-5, 5]) line(g, '#FFFFFFB3', 1, x1 - 30 * rush, y + dy, x1 - 6, y + dy);
+  line(g, '#15162A', 5, NIB, y, x1, y);
+  line(g, '#4B4F6B', 3, NIB, y - 0.5, x1, y - 0.5);
+  line(g, '#A9B0D6', 1, NIB, y - 1.5, x1 - 1, y - 1.5);
+  polygon(g, [[x1, y - 2.5], [x1 + 3, y - 0.8], [x1 + 3, y + 0.8], [x1, y + 2.5]], '#15162A');
+}
+
+function crown(g, x, y) {
+  polygon(g, [[x - 6, y], [x - 7, y - 7], [x - 3, y - 3], [x, y - 8], [x + 3, y - 3], [x + 7, y - 7], [x + 6, y]], CROWN);
+  line(g, '#8A6A14', 1, x - 6, y, x + 6, y);
+}
+
+// view: { k, t, viewer, key, cmp: null | { u, card, max, top } }
+function lane(g, fx, s, y, view, leaders) {
+  const { t, k, cmp, viewer } = view, c = seatColor(s.p), age = t - s.click;
+  const hot = !cmp && fever(s, t), press = cmp ? 0 : Math.max(0, 1 - age * 11);
+  const pop = cmp ? 0 : Math.max(0, 1 - age * 10) ** 2;
+  const shown = cmp ? s.score : s.score - s.stroke * pop;
+  const tip = NIB + shown * k, win = leaders.has(s);
+  if (viewer === s) {
+    box(g, 4, y - 30, 632, 54, '#8585F92E');
+    line(g, LILAC, 1, 4, y - 30, 636, y - 30); line(g, LILAC, 1, 4, y + 24, 636, y + 24);
+  }
+  if (cmp?.card && win) box(g, 4, y - 30, 632, 54, gradient(g, 0, 0, 640, 0, '#8585F900', '#8585F966', '#FFFFFF66'));
+  laneRuler(g, y, k);
+  if (hot) halo(g, 120, y, 50, PERI, 0.55, 18);
+  pencil(g, y, press, c, hot);
+  graphite(g, y, tip, hot, pop);
+  if (shown > 0 && win && (!cmp || cmp.u >= 1)) {
+    const tw = Math.sin(t * 9) * 1.5;
+    star(g, tip + 5, y, (cmp?.card ? 8 : 5) + tw, '#FFFFFF');
+    star(g, tip + 5, y, 2.5, LILAC);
+  }
+  // 금색 플래시: 눈금을 넘긴 직후 링이 줄어들다가 한 박자 뒤에 번쩍인다.
+  if (!cmp && s.ring && age <= 0.2) {
+    const on = onBeat(age), x = Math.min(tip, REACH + 2);
+    if (on) halo(g, x, y, 26, FLASH, 0.9);
+    oval(g, x, y, on ? 11 : 11 + 80 * (0.125 - age), on ? 11 : 11 + 80 * (0.125 - age), null, on ? '#FFFFFF' : FLASH, 2.5);
+    label(g, on ? view.key : `${s.ring}`, x, y - 17, 11, on ? '#FFFFFF' : MARBLE);
+  } else if (!cmp && t < s.bonusUntil) label(g, '+6', Math.min(tip, REACH), y - 17, 13, '#FFFFFF', NAVY);
+  if (hot) label(g, 'FEVER', 126, y - 16, 11, LILAC, DEEP);
+  else if (!cmp && t - s.broke < 0.45) label(g, 'TOO EARLY', 126, y - 16, 10, HOT, DEEP);
+  fx.drawSprite(g, s.p, HERO + 3 * press, y + 17, { size: 42, action: press > 0 || hot });
+  seatTab(g, s.p, HERO, y - 33);
+  if (cmp?.card && !win) box(g, 4, y - 30, 632, 54, '#0D0D2459');
+  // 길이 패널: 오른쪽 고정 칸. 1등은 왕관.
+  pill(g, PLATE, y - 9, 72, 18, { border: c, lineWidth: win || viewer === s ? 2 : 1.2, top: '#2A2A66', bottom: DEEP });
+  label(g, `${Math.round(shown)} mm`, PLATE + 36, y, 12, '#FFFFFF', null);
+  if (win && shown > 0) crown(g, PLATE + 64, y - 10);
+  if (viewer === s && !cmp) {
+    const best = Math.max(...view.team.map(o => o.score));
+    label(g, win ? 'LEADING' : `${best - s.score} mm to 1st`, PLATE + 36, y + 17, 9, LILAC, DEEP);
+  }
+  if (cmp?.card && win) {
+    const x = clamp(tip, NIB + 40, REACH - 30);
+    pill(g, x - 38, y - 31, 76, 16, { border: '#FFFFFF', lineWidth: 1.5, top: PERI, bottom: '#3C3CA0' });
+    label(g, leaders.size > 1 ? 'TIE!' : 'LONGEST!', x, y - 23, 11, '#FFFFFF', DEEP);
+  }
+}
+
+function desk(g, fx, team, view) {
+  const n = team.length, top = laneY(0, n) - 30, bottom = laneY(n - 1, n) + 24;
+  const best = Math.max(...team.map(s => s.score));
+  const leaders = new Set(best > 0 ? team.filter(s => s.score === best) : []);
+  masterRuler(g, view.k, top, bottom);
+  if (view.cmp) {
+    // 비교: 대리석 측정선이 촉에서 가장 긴 심 끝까지 훑고, 끝에 점선 결승선을 남긴다.
+    const x = NIB + view.cmp.u * view.cmp.max * view.k;
+    halo(g, x, (top + bottom) / 2, 30, LILAC, 0.5, (bottom - top) / 2);
+    g.save(); if (view.cmp.u >= 1) g.setLineDash?.([5, 4]);
+    line(g, view.cmp.u >= 1 ? '#FFFFFF' : MARBLE, 2, x, top - 4, x, bottom + 4);
+    g.restore();
+  }
+  team.forEach((s, i) => lane(g, fx, s, laneY(i, n), view, leaders));
 }
 
 export default {
   id: 'token-rush', title: 'Lead Out!', kind: '4way', durationSec: PLAY + 4,
-  rules: 'Pop the seal first! Five quick taps ignite Fever. Tap on the gold flash for +6%. Too early breaks Fever.',
+  rules: 'Mash to pull the longest lead before time runs out! Five quick taps ignite Fever. Tap on the gold flash for a bonus. Too early breaks Fever.',
   controls: 'A: Mash • ↑ or ↓ also pumps',
   create(ctx) {
     const fx = makeJuice(ctx);
-    const team = ctx.players.map((p, i) => ({ p, x: worldW / 2 + (i - (ctx.players.length - 1) / 2) * spacing,
-      score: 0, chain: 0, click: -1, ring: 0, bonusUntil: 0, stroke: 0,
-      next: ctx.rng() * 0.16, pace: 0.11 + ctx.rng() ** 2 * 0.05 }));
-    return arena(ctx, fx, PLAY, {
-      roster: team, personalLayout: v => [team.length === 4 && v === team[3] ? 62 : 116, 106], personalHint: 'Mash Click / C • Time the gold flash for +6%!',
-      title: 'Lead Out!', hint: 'Mash A or ↑ ↓ • Time the gold flash for +6%!',
-      layout: [team.length % 2 ? 397 : 320, 210, 32],
+    const n = ctx.players.length, cam = { k: K0 };
+    const team = ctx.players.map(p => ({ p, score: 0, chain: 0, click: -1, ring: 0, bonusUntil: 0, stroke: 0, broke: -1,
+      taps: 0, bonuses: 0, next: ctx.rng() * 0.16,
+      pace: CPU_PACE[0] + ctx.rng() * CPU_PACE[1], skill: CPU_SKILL[0] + ctx.rng() * CPU_SKILL[1] }));
+    let flowRef = null;
+    const ease = h => { cam.k += (fitK(Math.max(...team.map(s => s.score))) - cam.k) * Math.min(1, h * 5); };
+    const compare = flow => {
+      const st = flow.st;
+      if (st.phase === 'play' || st.phase === 'count') return null;
+      return { u: st.phase === 'slow' ? easeOut(st.slowT / 0.6) : 1, card: st.phase !== 'slow',
+        max: Math.max(1, ...team.map(s => s.score)) };
+    };
+    const viewOf = (flow, viewer) => ({ k: cam.k, t: flow.st.playT, viewer, team, key: viewer ? 'C' : 'A', cmp: compare(flow) });
+    const game = arena(ctx, fx, PLAY, {
+      roster: team, personalLayout: [360, 196, 30], personalHint: 'Mash Click / C • Hit the gold flash for +6!',
+      title: 'Lead Out!', hint: 'Mash A or ↑ ↓ • Hit the gold flash for +6!',
+      layout: [360, 196, 30],
+      idle: ease,
       step(h, humans, flow) {
+        flowRef = flow;
         const t = flow.st.playT;
         for (const [i, s] of team.entries()) {
           const key = humans[i]?.pressed;
           if (key ? !(key.a || key.up || key.down) : t < s.next) continue;
-          const interval = t - s.click, bonus = s.ring && onBeat(interval);
+          const interval = t - s.click;
           if (interval < 0.1 - 1e-8) continue;
+          const bonus = s.ring && onBeat(interval);
           // 불빛이 켜지기 한 틱 전이면 연속 입력만 유지하고 금색 보너스는 주지 않는다.
           const keepFever = !s.ring || onBeat(interval) || onBeat(interval + h);
+          const hadFever = s.chain >= 5;
           s.chain = interval <= 0.21 && keepFever ? s.chain + 1 : 1;
-          s.click = t;
-          const prev = s.score, x = overviewX(s);
-          s.score = Math.min(100, prev + (fever(s, t) ? 3 : 2) + (bonus ? 6 : 0));
+          const early = !!s.ring && !keepFever && hadFever;
+          if (early) s.broke = t;
+          s.click = t; s.taps++;
+          const prev = s.score, y = laneY(i, n);
+          s.score = prev + (fever(s, t) ? 3 : 2) + (bonus ? 6 : 0);
           s.stroke = s.score - prev;
-          s.ring = RINGS.find(k => prev < k && s.score >= k) ?? 0;
-          if (bonus) s.bonusUntil = t + 0.38;
+          s.ring = Math.floor(s.score / MARK) > Math.floor(prev / MARK) ? Math.floor(s.score / MARK) * MARK : 0;
+          if (bonus) { s.bonusUntil = t + 0.45; s.bonuses++; }
           if (!key) {
-            const cadence = clamp(s.pace + (ctx.rng() - 0.5) * 0.035, 0.11, 0.16);
-            s.next = s.ring ? t + 0.13 : s.next + cadence;
+            if (s.ring) s.next = t + (ctx.rng() < s.skill ? 0.135 : 0.104);
+            else s.next += clamp(s.pace + (ctx.rng() - 0.5) * 0.03, 0.105, 0.2);
           }
           fx.squash(s.p.id, 'land');
-          fx.burst(x, 154, seatColor(s.p), 3);
-          if (s.score === 100) {
-            fx.shake(0.38); fx.sfx('hit', s.p.id);
-            for (const c of ['#FFF9AE', '#FFAE29', seatColor(s.p)]) fx.burst(x, SEAL, c, 18);
-          } else if (s.chain === 5 || bonus || s.ring) {
-            fx.sfx('bonus', 'gate'); fx.burst(x, guideY(s.score / 100), '#FFEE81', 10);
-          } else fx.sfx('tick', 'plunger');
+          fx.burst(NIB, y, '#4B4F6B', 3);
+          if (bonus || s.chain === 5) {
+            fx.sfx('bonus', 'gate'); fx.burst(Math.min(REACH, NIB + s.score * cam.k), y, '#FFFFFF', 10);
+          } else if (early) fx.sfx('wrong', s.p.id);
+          else fx.sfx('tick', 'plunger');
         }
-        // Resolve the whole tick first: simultaneous seal breaks are ties.
-        if (team.some(s => s.score === 100)) flow.finish();
+        ease(h);
+        // 종료 호른: 마지막 틱에 한 번 울리고 가장 긴 심 끝에서 터진다.
+        if (flow.timeLeft <= 1e-9) {
+          const best = Math.max(...team.map(s => s.score));
+          fx.shake(0.3); fx.sfx('hit', 'horn');
+          team.forEach((s, i) => { if (s.score === best && best) fx.burst(Math.min(REACH, NIB + best * cam.k), laneY(i, n), '#FFFFFF', 16); });
+        }
       },
       result: () => rankBy(ctx.players, i => team[i].score),
-      summary: () => `Graphite • ${Math.max(...team.map(s => s.score))}%`,
       hud(g, t, flow, viewer) {
-        label(g, viewer ? 'MASH  CLICK / C  /  ↑ ↓' : 'MASH  A   /   ↑ ↓', 543, 14, 13, '#FFED9A');
-        if (viewer) {
-          standings(g, team, viewer);
-          viewerTag(g, viewer.p);
+        label(g, viewer ? 'MASH  CLICK / C  /  ↑ ↓' : 'MASH  A   /   ↑ ↓', 543, 14, 13, MARBLE);
+        if (viewer) viewerTag(g, viewer.p);
+        // 마지막 3초: 큰 숫자가 초마다 튀어나온다.
+        const left = flow.clockLeft;
+        if (flow.playing && left <= 3 && left > 0) {
+          const whole = Math.ceil(left - 1e-9), u = whole - left, s = 1.3 - 0.3 * Math.min(1, u * 5);
+          halo(g, 320, 50, 34, '#F26D6D', 0.55);
+          oval(g, 320, 50, 17 * s, 17 * s, NAVY, '#F26D6D', 2.5);
+          label(g, whole, 320, 51, Math.round(24 * s), '#FFFFFF', DEEP);
         }
       },
-      draw(g, t, flow, viewer) {
-        const shatter = flow.st.slowT / 0.6;
-        desk(g, fx, team, viewer, t, shatter);
-      },
+      draw(g, t, flow, viewer) { desk(g, fx, team, viewOf(flow, viewer)); },
     });
+    return {
+      ...game,
+      // 결과 카드 대신 '심 길이 비교' 장면을 유지한다. 씬의 FINISH! 정지 화면도 이 프레임을 쓴다.
+      draw(g) {
+        if (!flowRef?.carding) return game.draw(g);
+        if (ctx.bg) g.drawImage(ctx.bg, 0, 0, 640, 360);
+        else polygon(g, [[0, 0], [640, 0], [640, 360], [0, 360]], gradient(g, 0, 0, 0, 360, '#70AEEB', '#DEECFF', '#7071AB'));
+        const seat = ctx.viewerSeat, viewer = seat == null ? null : team.find(s => seatOf(s.p) === seat);
+        fx.beginWorld(g);
+        desk(g, fx, team, viewOf(flowRef, viewer));
+        fx.endWorld(g);
+        if (!viewer) fx.drawOverlay(g);
+        const best = Math.max(...team.map(s => s.score)), tops = team.filter(s => s.score === best);
+        const who = tops.map(s => `P${seatOf(s.p) + 1}`).join(' & ');
+        pill(g, 190, 339, 260, 18, { border: LILAC, lineWidth: 1.5, top: '#2A2A66', bottom: DEEP });
+        label(g, `LONGEST LEAD  ${who}  ${best} mm`, 320, 348, 11, '#FFFFFF', null);
+      },
+    };
   },
 };
