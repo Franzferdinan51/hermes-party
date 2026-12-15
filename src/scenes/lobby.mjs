@@ -67,18 +67,38 @@ export class LobbyScene {
 
   async lanURL() {
     // P2P 모드이거나 이미 외부 도메인/터널 주소로 접속했다면 현재 공개 초대 주소를 그대로 유지한다.
-    if (this.net?.mode === 'p2p' || !this.origin || !isLoopbackOrigin(this.origin)) return
-    if (globalThis.location && this.origin !== location.origin) return
+    if (this.net?.mode === 'p2p' || !this.origin || !isLoopbackOrigin(this.origin)) {
+      this.notifyHost()
+      return
+    }
+    if (globalThis.location && this.origin !== location.origin) {
+      this.notifyHost()
+      return
+    }
     try {
       const res = await fetch(`${this.origin}/api/info`)
-      if (!res.ok) return
+      if (!res.ok) { this.notifyHost(); return }
       const {lanUrls} = await res.json()
       this.url = lanUrls.includes(this.origin) ? this.origin : lanUrls[0] ?? this.origin
     } catch { /* 정적 호스팅에서는 접속 주소를 그대로 보여 준다. */ }
+    this.notifyHost()
+  }
+
+  notifyHost(cleared = false) {
+    try {
+      if (!globalThis.parent || globalThis.parent === globalThis) return
+      globalThis.parent.postMessage(
+        cleared
+          ? {type: 'hermes-party:room', code: '', inviteUrl: '', isP2P: false}
+          : {type: 'hermes-party:room', code: this.room?.code ?? '', inviteUrl: this.isLocalP2P ? '' : this.inviteLink, isP2P: this.isLocalP2P},
+        '*'
+      )
+    } catch {}
   }
 
   leave() {
     this.stopEditing()
+    this.notifyHost(true)
     for (const off of this.off) off()
   }
 

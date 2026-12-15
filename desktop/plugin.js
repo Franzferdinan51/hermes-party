@@ -40,23 +40,28 @@ const LOCALES = {
     title: 'Hermes Party',
     openCmd: 'Hermes Party: Open & Host',
     hosting: port => `Hosting :${port}`,
-    stopped: 'Stopped',
+    joinedBadge: hostLabel => `Joined ${hostLabel}`,
+    stopped: 'Not connected',
     startBtn: 'Start Hosting',
-    startHeroBtn: 'Start Hosting & Play',
-    stopBtn: 'Stop',
+    startHeroBtn: 'Start Hosting & Create Room',
+    stopBtn: 'Stop Host',
+    leaveBtn: 'Leave',
     reloadBtn: 'Reload',
     browserBtn: 'Browser',
     copyLan: 'Copy LAN URL',
-    joinPlaceholder: 'Room code (e.g. W97ZN)',
-    joinBtn: 'Join',
+    copyInvite: code => `Copy Invite (${code})`,
+    copyCode: code => `Copy Code (${code})`,
+    joinPlaceholder: 'Invite URL (http://...) or 5-letter code',
+    joinBtn: 'Join Room',
+    joinSectionTitle: 'Or join a friend’s room',
+    joinSectionHint: 'Paste the host’s invite URL (e.g. http://192.168.x.x:8765/?join=ABCDE) or enter a 5-letter code.',
+    invalidTarget: 'Enter a valid http(s):// invite URL or 5-letter room code.',
     roomsMeta: (rooms, peers) => `${rooms} rooms · ${peers} online`,
-    emptyTitle: 'Host & Play Hermes Party on This Computer',
+    emptyTitle: 'Host or Join Hermes Party in Hermes Desktop',
     emptyDesc:
-      'Start the local server in one click, then create a room (Online 5-letter code or Same Wi-Fi LAN) or join a friend right inside Hermes Desktop.',
+      'Host a local server on your computer to create a room, or paste a friend’s invite URL below to join straight into their lobby.',
     backendHint:
-      'Enable the Hermes Party plugin backend in Capabilities → Plugins for one-click hosting, or connect to an already-running local URL below.',
-    manualPlaceholder: 'http://127.0.0.1:8765',
-    connectBtn: 'Open URL',
+      'Enable the Hermes Party plugin in Capabilities → Plugins for 1-click hosting. You can still join a friend’s invite URL directly below.',
     startedToast: url => `Hermes Party hosting started at ${url}`,
     stoppedToast: 'Hermes Party hosting stopped.',
     statusTip: (port, peers) => `Hermes Party hosting on :${port} (${peers} online)`
@@ -65,23 +70,28 @@ const LOCALES = {
     title: 'Hermes Party',
     openCmd: 'Hermes Party: 열기 및 호스팅',
     hosting: port => `호스팅 중 :${port}`,
-    stopped: '중지됨',
+    joinedBadge: hostLabel => `참가 중 · ${hostLabel}`,
+    stopped: '미연결',
     startBtn: '호스팅 열기',
-    startHeroBtn: '내 컴퓨터에 호스팅 열고 플레이',
-    stopBtn: '중지',
+    startHeroBtn: '내 컴퓨터에 서버 열고 방 파기',
+    stopBtn: '서버 중지',
+    leaveBtn: '나가기',
     reloadBtn: '새로고침',
     browserBtn: '브라우저',
     copyLan: 'LAN 주소 복사',
-    joinPlaceholder: '방 코드 5자리',
-    joinBtn: '입장',
+    copyInvite: code => `초대 URL 복사 (${code})`,
+    copyCode: code => `방 코드 복사 (${code})`,
+    joinPlaceholder: '초대 URL (http://.../?join=ABCDE) 또는 5자리 코드',
+    joinBtn: '방 입장',
+    joinSectionTitle: '또는 친구 서버 초대 URL로 바로 입장',
+    joinSectionHint: '방장이 공유한 초대 URL(예: http://192.168.x.x:8765/?join=ABCDE)이나 5자리 방 코드를 붙여넣으세요.',
+    invalidTarget: '올바른 http(s):// 초대 URL 또는 5자리 방 코드를 입력하세요.',
     roomsMeta: (rooms, peers) => `방 ${rooms}개 · 접속 ${peers}명`,
-    emptyTitle: '내 컴퓨터에서 바로 호스팅하고 방 파기·입장',
+    emptyTitle: 'Hermes Desktop에서 바로 호스팅하거나 초대 URL로 입장',
     emptyDesc:
-      '버튼 한 번으로 로컬 호스팅을 연 뒤, Hermes Desktop 창 안에서 바로 방을 파거나(온라인 5자리 코드 / 같은 Wi-Fi LAN) 친구 코드로 입장할 수 있습니다.',
+      '방장은 내 컴퓨터에 서버를 열어 방을 파고, 참가자는 방장이 준 초대 URL을 아래에 입력해 바로 로비로 입장할 수 있습니다.',
     backendHint:
-      '원클릭 호스팅을 쓰려면 Capabilities → Plugins에서 Hermes Party를 켜 주세요. 이미 실행 중인 로컬 서버가 있다면 아래 주소로 바로 열 수 있습니다.',
-    manualPlaceholder: 'http://127.0.0.1:8765',
-    connectBtn: '주소 열기',
+      '원클릭 호스팅은 Capabilities → Plugins에서 Hermes Party를 켜면 사용할 수 있습니다. 친구의 초대 URL 입장은 지금 바로 가능합니다.',
     startedToast: url => `Hermes Party 호스팅 시작: ${url}`,
     stoppedToast: 'Hermes Party 호스팅을 중지했습니다.',
     statusTip: (port, peers) => `Hermes Party 호스팅 중 :${port} (접속 ${peers}명)`
@@ -92,21 +102,50 @@ let apiRest = null
 let apiOs = null
 let apiStorage = null
 
-function cleanCode(raw) {
-  return String(raw || '')
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, '')
-    .slice(0, 5)
+/**
+ * Parse a user-entered invite target into either:
+ *  - { kind: 'url', url: 'http://host:port/?join=CODE' }
+ *  - { kind: 'code', code: 'ABCDE' }
+ *  - null if invalid.
+ */
+function parseJoinTarget(raw) {
+  const s = String(raw || '').trim()
+  if (!s) return null
+  if (/^[a-z0-9]{5}$/i.test(s)) {
+    return { kind: 'code', code: s.toUpperCase() }
+  }
+  const candidate = /^https?:\/\//i.test(s)
+    ? s
+    : /^[a-z0-9.-]+(:\d+)?(\/.*|\?.*)?$/i.test(s) && (s.includes('.') || s.includes(':') || s.startsWith('localhost'))
+      ? `http://${s}`
+      : ''
+  if (!candidate) return null
+  try {
+    const u = new URL(candidate)
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
+    return { kind: 'url', url: u.toString() }
+  } catch {
+    return null
+  }
 }
 
 function buildGameUrl(baseUrl, joinCode, nonce) {
   try {
     const u = new URL(baseUrl)
-    if (joinCode && joinCode.length === 5) u.searchParams.set('join', joinCode)
+    if (joinCode && /^[A-Z0-9]{5}$/.test(joinCode)) u.searchParams.set('join', joinCode)
     if (nonce) u.searchParams.set('_r', String(nonce))
     return u.toString()
   } catch {
     return baseUrl
+  }
+}
+
+function hostLabelOf(url) {
+  try {
+    const u = new URL(url)
+    return u.host
+  } catch {
+    return url.replace(/^https?:\/\//, '')
   }
 }
 
@@ -146,11 +185,11 @@ function HermesPartyPage() {
   const t = usePluginI18n(ID)
   const qc = useQueryClient()
   const frameRef = useRef(null)
-  const [joinCode, setJoinCode] = useState('')
+  const [joinInput, setJoinInput] = useState(() => apiStorage?.get('lastInvite') || '')
+  const [remoteUrl, setRemoteUrl] = useState('')
   const [activeJoin, setActiveJoin] = useState('')
   const [reloadNonce, setReloadNonce] = useState(0)
-  const [manualUrl, setManualUrl] = useState(() => apiStorage?.get('manualUrl') || 'http://127.0.0.1:8765')
-  const [connectedManual, setConnectedManual] = useState('')
+  const [roomInfo, setRoomInfo] = useState({ code: '', inviteUrl: '', isP2P: false })
 
   const statusQuery = useQuery({
     queryKey: STATUS_KEY,
@@ -165,7 +204,7 @@ function HermesPartyPage() {
     onSuccess: data => {
       qc.setQueryData(STATUS_KEY, data)
       if (data?.localUrl) {
-        setConnectedManual('')
+        setRemoteUrl('')
         host.notify({ kind: 'success', message: t('startedToast', data.localUrl) })
       }
     },
@@ -179,6 +218,7 @@ function HermesPartyPage() {
     onSuccess: data => {
       qc.setQueryData(STATUS_KEY, data)
       setActiveJoin('')
+      setRoomInfo({ code: '', inviteUrl: '', isP2P: false })
       host.notify({ kind: 'info', message: t('stoppedToast') })
     },
     onError: err => {
@@ -188,36 +228,62 @@ function HermesPartyPage() {
 
   const st = statusQuery.data
   const backendError = statusQuery.isError
-  const runningUrl = st?.running && st?.localUrl ? st.localUrl : connectedManual
-  const lanUrl = st?.lanUrls?.[0] || ''
-  const iframeSrc = runningUrl ? buildGameUrl(runningUrl, activeJoin, reloadNonce) : ''
+  const isRemote = Boolean(remoteUrl)
+  const activeUrl = isRemote ? remoteUrl : st?.running && st?.localUrl ? st.localUrl : ''
+  const lanUrl = !isRemote ? st?.lanUrls?.[0] || '' : ''
+  const iframeSrc = activeUrl ? buildGameUrl(activeUrl, isRemote ? '' : activeJoin, reloadNonce) : ''
 
   useEffect(() => {
-    if (runningUrl && frameRef.current) {
+    const onMessage = ev => {
+      const msg = ev?.data
+      if (!msg || typeof msg !== 'object' || msg.type !== 'hermes-party:room') return
+      setRoomInfo({
+        code: typeof msg.code === 'string' ? msg.code : '',
+        inviteUrl: typeof msg.inviteUrl === 'string' ? msg.inviteUrl : '',
+        isP2P: Boolean(msg.isP2P)
+      })
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [])
+
+  useEffect(() => {
+    if (activeUrl && frameRef.current) {
       frameRef.current.focus?.()
     }
-  }, [runningUrl, reloadNonce])
+  }, [activeUrl, reloadNonce])
 
   const submitJoin = e => {
     e.preventDefault()
-    const code = cleanCode(joinCode)
-    if (code.length !== 5) return
+    const parsed = parseJoinTarget(joinInput)
+    if (!parsed) {
+      host.notify({ kind: 'error', message: t('invalidTarget') })
+      return
+    }
     haptic('tap')
-    setActiveJoin(code)
+    apiStorage?.set('lastInvite', String(joinInput).trim())
+    setRoomInfo({ code: '', inviteUrl: '', isP2P: false })
+    if (parsed.kind === 'url') {
+      setActiveJoin('')
+      setRemoteUrl(parsed.url)
+      setReloadNonce(n => n + 1)
+      return
+    }
+    setRemoteUrl('')
+    setActiveJoin(parsed.code)
     setReloadNonce(n => n + 1)
-    if (!runningUrl && !backendError && !startMut.isPending) {
+    if (!st?.running && !backendError && !startMut.isPending) {
       startMut.mutate()
     }
   }
 
-  const openManual = e => {
-    e.preventDefault()
-    const trimmed = String(manualUrl || '').trim()
-    if (!/^https?:\/\//i.test(trimmed)) return
-    apiStorage?.set('manualUrl', trimmed)
-    setConnectedManual(trimmed)
-    setReloadNonce(n => n + 1)
-  }
+  const copyPayload = roomInfo.inviteUrl
+    ? { text: roomInfo.inviteUrl, label: t('copyInvite', roomInfo.code || 'ROOM') }
+    : roomInfo.isP2P && roomInfo.code
+      ? { text: roomInfo.code, label: t('copyCode', roomInfo.code) }
+      : lanUrl
+        ? { text: lanUrl, label: t('copyLan') }
+        : null
 
   const headerBar = jsxs('div', {
     className:
@@ -226,17 +292,17 @@ function HermesPartyPage() {
       jsxs('div', {
         className: 'flex items-center gap-2',
         children: [
-          jsx(StatusDot, { tone: runningUrl ? 'good' : 'muted' }),
+          jsx(StatusDot, { tone: activeUrl ? 'good' : 'muted' }),
           jsx('span', { className: 'font-medium text-foreground', children: t('title') }),
           jsx(Badge, {
-            variant: runningUrl ? 'default' : 'muted',
-            children: st?.running
-              ? t('hosting', st.port)
-              : connectedManual
-                ? connectedManual.replace(/^https?:\/\//, '')
+            variant: activeUrl ? 'default' : 'muted',
+            children: isRemote
+              ? t('joinedBadge', hostLabelOf(remoteUrl))
+              : st?.running
+                ? t('hosting', st.port)
                 : t('stopped')
           }),
-          st?.running
+          !isRemote && st?.running
             ? jsx('span', {
                 className: 'text-(--ui-text-tertiary) tabular-nums',
                 children: t('roomsMeta', st.rooms || 0, st.peers || 0)
@@ -247,38 +313,37 @@ function HermesPartyPage() {
       jsxs('div', {
         className: 'flex flex-wrap items-center gap-1.5',
         children: [
-          runningUrl
+          activeUrl
             ? jsxs('form', {
                 onSubmit: submitJoin,
                 className: 'flex items-center gap-1',
                 children: [
                   jsx(Input, {
-                    value: joinCode,
-                    onChange: e => setJoinCode(cleanCode(e.target.value)),
+                    value: joinInput,
+                    onChange: e => setJoinInput(e.target.value),
                     placeholder: t('joinPlaceholder'),
-                    className: 'h-7 w-28 font-mono text-xs uppercase',
-                    maxLength: 5
+                    className: 'h-7 w-56 font-mono text-xs'
                   }),
                   jsx(Button, {
                     type: 'submit',
                     size: 'sm',
                     variant: 'secondary',
-                    disabled: cleanCode(joinCode).length !== 5,
+                    disabled: !parseJoinTarget(joinInput),
                     children: t('joinBtn')
                   })
                 ]
               })
             : null,
-          lanUrl
+          copyPayload
             ? jsx(CopyButton, {
-                text: lanUrl,
-                label: t('copyLan'),
+                text: copyPayload.text,
+                label: copyPayload.label,
                 showLabel: true,
                 buttonSize: 'sm',
                 buttonVariant: 'ghost'
               })
             : null,
-          runningUrl
+          activeUrl
             ? jsx(Button, {
                 type: 'button',
                 size: 'sm',
@@ -290,48 +355,60 @@ function HermesPartyPage() {
                 children: t('reloadBtn')
               })
             : null,
-          runningUrl && apiOs
+          activeUrl && apiOs
             ? jsx(Button, {
                 type: 'button',
                 size: 'sm',
                 variant: 'ghost',
                 onClick: () => {
                   haptic('tap')
-                  void apiOs.openExternal(runningUrl)
+                  void apiOs.openExternal(activeUrl)
                 },
                 children: t('browserBtn')
               })
             : null,
-          !backendError && st?.running
+          isRemote
             ? jsx(Button, {
                 type: 'button',
                 size: 'sm',
                 variant: 'outline',
-                disabled: stopMut.isPending,
                 onClick: () => {
                   haptic('tap')
-                  stopMut.mutate()
+                  setRemoteUrl('')
+                  setRoomInfo({ code: '', inviteUrl: '', isP2P: false })
                 },
-                children: t('stopBtn')
+                children: t('leaveBtn')
               })
-            : !backendError
+            : !backendError && st?.running
               ? jsx(Button, {
                   type: 'button',
                   size: 'sm',
-                  disabled: startMut.isPending,
+                  variant: 'outline',
+                  disabled: stopMut.isPending,
                   onClick: () => {
                     haptic('tap')
-                    startMut.mutate()
+                    stopMut.mutate()
                   },
-                  children: t('startBtn')
+                  children: t('stopBtn')
                 })
-              : null
+              : !backendError
+                ? jsx(Button, {
+                    type: 'button',
+                    size: 'sm',
+                    disabled: startMut.isPending,
+                    onClick: () => {
+                      haptic('tap')
+                      startMut.mutate()
+                    },
+                    children: t('startBtn')
+                  })
+                : null
         ]
       })
     ]
   })
 
-  const body = runningUrl
+  const body = activeUrl
     ? jsx('div', {
         className: 'relative min-h-0 flex-1 overflow-hidden',
         children: jsx('iframe', {
@@ -344,12 +421,12 @@ function HermesPartyPage() {
         })
       })
     : jsxs('div', {
-        className: 'flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-6',
+        className: 'flex min-h-0 flex-1 flex-col items-center justify-center gap-6 p-6',
         children: [
           jsx(EmptyState, {
             title: t('emptyTitle'),
             description: backendError ? t('backendHint') : t('emptyDesc'),
-            className: 'min-h-0'
+            className: 'min-h-0 max-w-lg'
           }),
           !backendError
             ? jsx(Button, {
@@ -369,25 +446,32 @@ function HermesPartyPage() {
                 children: st.error
               })
             : null,
-          backendError
-            ? jsxs('form', {
-                onSubmit: openManual,
-                className: 'flex w-full max-w-sm items-center gap-2',
+          jsxs('div', {
+            className: 'flex w-full max-w-md flex-col gap-2 border-t border-(--ui-stroke-secondary) pt-5',
+            children: [
+              jsx('div', { className: 'text-center text-xs font-medium text-foreground', children: t('joinSectionTitle') }),
+              jsx('div', { className: 'text-center text-xs text-(--ui-text-tertiary)', children: t('joinSectionHint') }),
+              jsxs('form', {
+                onSubmit: submitJoin,
+                className: 'mt-1 flex w-full items-center gap-2',
                 children: [
                   jsx(Input, {
-                    value: manualUrl,
-                    onChange: e => setManualUrl(e.target.value),
-                    placeholder: t('manualPlaceholder'),
+                    value: joinInput,
+                    onChange: e => setJoinInput(e.target.value),
+                    placeholder: t('joinPlaceholder'),
                     className: 'h-8 flex-1 font-mono text-xs'
                   }),
                   jsx(Button, {
                     type: 'submit',
                     size: 'sm',
-                    children: t('connectBtn')
+                    variant: 'secondary',
+                    disabled: !parseJoinTarget(joinInput),
+                    children: t('joinBtn')
                   })
                 ]
               })
-            : null
+            ]
+          })
         ]
       })
 
