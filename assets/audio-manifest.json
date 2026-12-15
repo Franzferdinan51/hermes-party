@@ -5,7 +5,8 @@
       "loopStart": 22.25,
       "loopEnd": 40.030159,
       "gain": 0.8,
-      "track": "Grand Opening"
+      "track": "Grand Opening",
+      "startAt": 0.68
     },
     "select": {
       "file": "assets/bgm/select.ogg",
@@ -19,7 +20,8 @@
       "loopStart": 44.5,
       "loopEnd": 83.691383,
       "gain": 0.8,
-      "track": "Wiggler's Garden"
+      "track": "Wiggler's Garden",
+      "startAt": 0.54
     },
     "board_alt": {
       "file": "assets/bgm/board_alt.ogg",
@@ -69,7 +71,8 @@
         "loopStart": 10.5,
         "loopEnd": 30.504649,
         "gain": 0.8,
-        "track": "Get Into It"
+        "track": "Get Into It",
+        "startAt": 0.24
       },
       {
         "file": "assets/bgm/minigame_5.ogg",
@@ -91,14 +94,16 @@
       "loopStart": 25.5,
       "loopEnd": 40.274263,
       "gain": 0.8,
-      "track": "The Adventure Begins"
+      "track": "The Adventure Begins",
+      "startAt": 4.45
     },
     "star_show": {
       "file": "assets/bgm/star_show.ogg",
       "loopStart": 10.0,
       "loopEnd": 24.331451,
       "gain": 0.8,
-      "track": "Where's That Star?"
+      "track": "Where's That Star?",
+      "startAt": 5.2
     }
   },
   "jingles": {
@@ -110,7 +115,8 @@
     "minigame_lose": {
       "file": "assets/bgm/jingle_minigame_lose.ogg",
       "gain": 0.8,
-      "track": "How Could I Lose"
+      "track": "How Could I Lose",
+      "startAt": 0.34
     },
     "star_get": {
       "file": "assets/bgm/jingle_star_get.ogg",

@@ -24,6 +24,34 @@ test('Hermes Desktop plugin manifest, imports and SDK contract', () => {
   assert.ok(src.includes("jsx('iframe'"))
   assert.ok(src.includes("tone: 'good'") && src.includes('text: copyPayload.text') && !src.includes("variant: runningUrl ? 'default' : 'secondary'"))
   assert.ok(src.includes('parseJoinTarget') && src.includes('hermes-party:room'))
+  assert.ok(src.includes("apiRest('/update'") && src.includes('updateAvailable'), 'in-app update button')
+})
+
+test('in-app update: check reports behind-count against a local upstream and apply fast-forwards', () => {
+  const py = `
+import json, os, subprocess, sys, tempfile, pathlib, shutil
+sys.path.insert(0, ${JSON.stringify(ROOT)})
+import party_host
+tmp = pathlib.Path(tempfile.mkdtemp())
+def git(*a, cwd): subprocess.run(['git', *a], cwd=cwd, check=True, capture_output=True)
+up = tmp / 'up'; up.mkdir()
+git('init', '-q', '-b', 'main', cwd=up)
+git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'one', cwd=up)
+git('clone', '-q', str(up), str(tmp / 'inst'), cwd=tmp)
+git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'two', cwd=up)
+party_host.APP_ROOT = tmp / 'inst'
+party_host._hermes_update_cmd = lambda: None
+party_host._refresh_desktop_half = lambda: None
+c = party_host.check_update()
+assert c['git'] and c['behind'] == 1 and c['updateAvailable'], c
+r = party_host.apply_update()
+assert r['updated'] and r['ok'] and r['behind'] == 0 and not r['restartedServer'], r
+assert party_host.check_update()['updateAvailable'] is False
+shutil.rmtree(tmp)
+print('OK')
+`
+  const out = execFileSync('python3', ['-c', py], {encoding: 'utf8', timeout: 30000})
+  assert.match(out, /^OK/m)
 })
 
 test('Python host manager, FastAPI router, and /party command start and stop a live server', () => {

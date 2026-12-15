@@ -23,6 +23,17 @@ export function equalPowerCurve(from, to, n = 48) {
   return curve
 }
 
+/**
+ * Seconds into the buffer where a cue's music starts (manifest `startAt`). OST rips can open on the previous
+ * track's tail plus a digital-silence gap (star_show had 5.25 s), so the cue was heard long after its banner.
+ * Clamped below `limit` (the loop start for BGM, the duration for jingles); missing or bad values = 0.
+ */
+export function startOffset(entry, limit = Infinity) {
+  const at = Number(entry?.startAt)
+  if (!Number.isFinite(at) || at <= 0) return 0
+  return Math.max(0, Math.min(at, (Number.isFinite(limit) ? limit : Infinity) - 0.05))
+}
+
 export class AudioDirector {
   constructor({muted = false, base = ''} = {}) {
     this.muted = muted
@@ -212,7 +223,8 @@ export class AudioDirector {
     gain.gain.setValueCurveAtTime(equalPowerCurve(0, level), now, Math.max(0.05, fade))
     src.connect(gain)
     gain.connect(this.duck)
-    src.start(now)
+    // startAt: skip a rip's lead-in (the previous OST track's tail + gap) so the cue lands on its moment.
+    src.start(now, startOffset(entry, src.loopStart))
     this.fadeOutCurrent(fade)
     this.current = {key, src, gain, level}
   }
@@ -282,8 +294,9 @@ export class AudioDirector {
       gain.gain.value = Number.isFinite(entry.gain) ? entry.gain : 0.8
       src.connect(gain)
       gain.connect(this.master)
-      src.start(start)
-      const end = start + buffer.duration
+      const offset = startOffset(entry, buffer.duration)
+      src.start(start, offset)
+      const end = start + buffer.duration - offset
       this.jingleUntil = Math.max(this.jingleUntil, end)
       if (duck) {
         const g = this.duck.gain

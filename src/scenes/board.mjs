@@ -1348,7 +1348,7 @@ export class BoardScene {
           const w = this.v(e.winner), l = this.v(e.loser)
           w.stars += e.star; w.starT = this.t
           l.stars = Math.max(0, l.stars - e.star); l.starT = this.t
-          app.audio.sfx('star_get')
+          app.audio.jingle('star_get')
           this.floats.push(new Float('+1 ★', w.x, w.y - 68, {color: C.gold}))
           this.floats.push(new Float('-1 ★', l.x, l.y - 68, {color: C.red}))
           this.updateStandings()

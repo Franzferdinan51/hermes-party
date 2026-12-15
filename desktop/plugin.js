@@ -34,6 +34,7 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 const ID = 'hermes-party'
 const ROUTE = '/hermes-party'
 const STATUS_KEY = ['plugin', ID, 'status']
+const UPDATE_KEY = ['plugin', ID, 'update']
 
 const LOCALES = {
   en: {
@@ -62,6 +63,10 @@ const LOCALES = {
       'Host a local server on your computer to create a room, or paste a friend’s invite URL below to join straight into their lobby.',
     backendHint:
       'Enable the Hermes Party plugin in Capabilities → Plugins for 1-click hosting. You can still join a friend’s invite URL directly below.',
+    updateBtn: n => `Update (${n} new)`,
+    updatingBtn: 'Updating…',
+    updatedToast: 'Hermes Party updated. Reloading the game…',
+    upToDateToast: 'Hermes Party is up to date.',
     startedToast: url => `Hermes Party hosting started at ${url}`,
     stoppedToast: 'Hermes Party hosting stopped.',
     statusTip: (port, peers) => `Hermes Party hosting on :${port} (${peers} online)`
@@ -196,6 +201,28 @@ function HermesPartyPage() {
     }
   })
 
+  // In-app update: check upstream every 10 minutes, one click pulls, refreshes this half and restarts the host.
+  const updateQuery = useQuery({
+    queryKey: UPDATE_KEY,
+    queryFn: () => apiRest('/update'),
+    enabled: Boolean(apiRest),
+    refetchInterval: 600_000,
+    retry: false
+  })
+  const updateMut = useMutation({
+    mutationFn: () => apiRest('/update', { method: 'POST', body: {} }),
+    onSuccess: data => {
+      qc.setQueryData(UPDATE_KEY, { ...data, updateAvailable: false, behind: 0 })
+      void qc.invalidateQueries({ queryKey: STATUS_KEY })
+      host.notify({ kind: 'info', message: data?.updated ? t('updatedToast') : t('upToDateToast') })
+      if (data?.updated) setReloadNonce(n => n + 1)
+    },
+    onError: err => {
+      host.notify({ kind: 'error', message: String(err?.message || err || 'Update failed') })
+    }
+  })
+  const update = updateQuery.data
+
   const st = statusQuery.data
   const backendError = statusQuery.isError
   const isRemote = Boolean(remoteUrl)
@@ -283,6 +310,18 @@ function HermesPartyPage() {
       jsxs('div', {
         className: 'flex flex-wrap items-center gap-1.5',
         children: [
+          update?.updateAvailable
+            ? jsx(Button, {
+                type: 'button',
+                size: 'sm',
+                disabled: updateMut.isPending,
+                onClick: () => {
+                  haptic('tap')
+                  updateMut.mutate()
+                },
+                children: updateMut.isPending ? t('updatingBtn') : t('updateBtn', update.behind || 1)
+              })
+            : null,
           activeUrl
             ? jsxs('form', {
                 onSubmit: submitJoin,

@@ -247,4 +247,105 @@ def stop_server() -> Dict[str, Any]:
     return get_status(port)
 
 
+# ---------------- in-app update ----------------
+PLUGIN_NAME = "hermes-party"
+
+
+def _git(*args: str, timeout: float = 30.0) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(APP_ROOT), *args], capture_output=True, text=True, timeout=timeout)
+
+
+def _rev(ref: str) -> Optional[str]:
+    res = _git("rev-parse", "--verify", "--quiet", ref)
+    return res.stdout.strip() or None if res.returncode == 0 else None
+
+
+def check_update(fetch: bool = True) -> Dict[str, Any]:
+    """Compare the installed checkout with its upstream branch. `fetch=False` skips the network."""
+    if not (APP_ROOT / ".git").exists():
+        return {"ok": True, "git": False, "current": None, "latest": None, "behind": 0, "updateAvailable": False}
+    error = None
+    if fetch:
+        try:
+            res = _git("fetch", "--quiet", "origin", timeout=20.0)
+            if res.returncode != 0:
+                error = (res.stderr or "git fetch failed").strip()[:300]
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            error = f"git fetch failed: {exc}"
+    current = _rev("HEAD")
+    latest = _rev("@{upstream}") or _rev("origin/main")
+    behind = 0
+    if current and latest and current != latest:
+        res = _git("rev-list", "--count", f"{current}..{latest}")
+        behind = int(res.stdout.strip() or 0) if res.returncode == 0 else 0
+    return {"ok": error is None, "git": True, "current": current, "latest": latest, "behind": behind,
+            "updateAvailable": behind > 0, "error": error}
+
+
+def _hermes_update_cmd() -> Optional[List[str]]:
+    """`hermes plugins update hermes-party` through the running Hermes python when it is importable."""
+    try:
+        import importlib.util
+        if importlib.util.find_spec("hermes_cli") is not None:
+            import sys
+            return [sys.executable, "-m", "hermes_cli.main", "plugins", "update", PLUGIN_NAME]
+    except (ImportError, ValueError):
+        pass
+    exe = shutil.which("hermes")
+    return [exe, "plugins", "update", PLUGIN_NAME] if exe else None
+
+
+def _refresh_desktop_half() -> Optional[str]:
+    """Copy the new desktop/plugin.js into Hermes Desktop's plugin root (what the app does on a rescan)."""
+    try:
+        from hermes_constants import get_default_hermes_root  # type: ignore
+        from hermes_cli.desktop_plugin_halves import reconcile_desktop_halves_report  # type: ignore
+        from hermes_cli.desktop_plugin_install import desktop_plugins_root  # type: ignore
+    except ImportError:
+        return None
+    try:
+        report = reconcile_desktop_halves_report(get_default_hermes_root(), desktop_plugins_root())
+        refused = [r for r in report.get("refused", []) if r.get("name") == PLUGIN_NAME]
+        return f"desktop half refused: {refused[0].get('reason')}" if refused else None
+    except Exception as exc:  # best effort: the app also reconciles on its next rescan
+        return f"desktop half refresh failed: {exc}"
+
+
+def apply_update() -> Dict[str, Any]:
+    """Pull the latest release, refresh the desktop half, and restart a running managed server."""
+    before = check_update(fetch=True)
+    if not before.get("git"):
+        return {**before, "ok": False, "error": "Not a git install; reinstall with `hermes plugins install rlaope/hermes-party`."}
+    if not before.get("updateAvailable"):
+        return {**before, "updated": False}
+    with _LOCK:
+        was_running = _PROC is not None and _PROC.poll() is None
+        port = _MANAGED_PORT
+    output, error = "", None
+    cmd = _hermes_update_cmd()
+    try:
+        if cmd:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL,
+                                 env={**os.environ, "NO_COLOR": "1"})
+            output = (res.stdout + res.stderr).strip()
+            if res.returncode != 0:
+                error = output[-400:] or f"hermes plugins update exited {res.returncode}"
+        else:
+            res = _git("pull", "--ff-only", "--quiet", timeout=120.0)
+            output = (res.stdout + res.stderr).strip()
+            if res.returncode != 0:
+                error = output[-400:] or "git pull failed"
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        error = f"update failed: {exc}"
+    after = check_update(fetch=False)
+    moved = after.get("current") != before.get("current")
+    desktop_note = _refresh_desktop_half() if moved else None
+    if moved and was_running:
+        stop_server()
+        start_server(port)
+    return {**after, "ok": error is None and moved, "updated": moved, "previous": before.get("current"),
+            "restartedServer": bool(moved and was_running), "desktopNote": desktop_note,
+            "error": error if error or moved else "Update did not move the checkout.", "log": output[-1500:]}
+
+
 atexit.register(stop_server)
