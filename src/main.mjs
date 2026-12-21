@@ -11,6 +11,7 @@ import {TitleScene} from './scenes/title.mjs'
 import {LobbyScene} from './scenes/lobby.mjs'
 import {NetClient} from './net/client.mjs'
 import {P2PGuestSocket, P2PHostSocket, hasRelayServer, isLoopbackOrigin, shareBaseURL} from './net/p2p.mjs'
+import {IuiuGuestSocket, IuiuHostSocket, getIuiuPlayUrl, initIuiu, isIuiuAvailable, startLeaderboardRun, trackEvent} from './net/iuiu.mjs'
 import {SelectScene} from './scenes/select.mjs'
 import {BoardScene} from './scenes/board.mjs'
 import {MinigameScene} from './scenes/minigame.mjs'
@@ -56,7 +57,7 @@ class App {
     this.canvas = canvas
     this.g = canvas.getContext('2d')
     this.params = readParams()
-    if (!this.params.p2p) hasRelayServer().then(ok => { this.hasServer = ok })
+    if (!this.params.p2p && !isIuiuAvailable()) hasRelayServer().then(ok => { this.hasServer = ok })
     else this.hasServer = false
     this.rng = rngFrom(this.params.seed)
     this.rules = DEFAULT_RULES
@@ -93,10 +94,12 @@ class App {
     })
     addEventListener('error', e => this.logError(`error: ${e.message} @ ${e.filename}:${e.lineno}`))
     addEventListener('unhandledrejection', e => this.logError(`unhandledrejection: ${e.reason?.stack ?? e.reason}`))
+    if (!this.params.auto) initIuiu()
     requestAnimationFrame(t => this.frame(t))
     const [manifest, source] = await Promise.all([
       this.assets.loadJson('assets/audio-manifest.json'),
       this.assets.loadJson('assets/sprites/roster.source.json'),
+      this.assets.loadAtlas('assets/sprites/atlas.json').catch(() => false),
     ])
     this.audio.setManifest(manifest)
     this.roster = buildRoster(source)
@@ -153,15 +156,19 @@ class App {
     const customServer = Boolean(url && url !== location.origin)
     const wantLan = mode === 'lan' || customServer
     const wantP2P = mode === 'p2p' || this.params.p2p
-    const relay = !wantP2P && (wantLan ? (customServer || await hasRelayServer(location.origin)) : false)
+    const wantIuiu = mode === 'iuiu' || (!wantLan && !wantP2P && isIuiuAvailable())
+    const relay = !wantIuiu && !wantP2P && (wantLan ? (customServer || await hasRelayServer(location.origin)) : false)
     if (wantLan && !relay) {
       const err = new Error('CONNECTION_FAILED'); err.code = 'CONNECTION_FAILED'; throw err
     }
-    const useP2P = !relay
-    const net = useP2P
+    const useIuiu = wantIuiu
+    const useP2P = !useIuiu && !relay
+    const net = useIuiu
+      ? new RoomClient(null, {socketFactory: () => code ? new IuiuGuestSocket(code, {nickname}) : new IuiuHostSocket({nickname})})
+      : useP2P
       ? new RoomClient(null, {socketFactory: () => code ? new P2PGuestSocket(code) : new P2PHostSocket()})
       : new RoomClient(`${(url ?? location.origin).replace(/^http/, 'ws')}/ws`)
-    net.mode = useP2P ? 'p2p' : 'lan'
+    net.mode = useIuiu ? 'iuiu' : useP2P ? 'p2p' : 'lan'
     try {
       if (code) await net.joinRoom(code, nickname)
       else await net.createRoom(nickname)
@@ -178,7 +185,8 @@ class App {
       const info = this.hp.players.find(p => p.seat === seat)
       if (info) info.cpu = true
     })
-    const lobbyBase = useP2P ? shareBaseURL()
+    const lobbyBase = useIuiu ? (getIuiuPlayUrl() || shareBaseURL())
+      : useP2P ? shareBaseURL()
       : customServer ? url
       : isLoopbackOrigin(location.origin) ? location.origin : shareBaseURL()
     const showLobby = () => {
@@ -224,6 +232,14 @@ class App {
     const rules = this.net?.room?.rules ?? this.rules ?? DEFAULT_RULES
     this.hp.rounds = rules.rounds
     this.hp.rules = rules
+    if (!this.params.auto && isIuiuAvailable()) {
+      startLeaderboardRun()
+      trackEvent('match_start', {
+        rounds: rules.rounds,
+        mode: this.net?.mode ?? 'local',
+        humans: players.filter(p => !p.cpu).length,
+      })
+    }
     this.board = new BoardScene(this, players, rules)
     this.go(this.board, 'stripe')
   }
@@ -243,6 +259,9 @@ class App {
   /** events = minigame-result events, or {winner, loser, amount} after a duel minigame. */
   backToBoard(events, {duel = false} = {}) {
     const board = this.board
+    if (!this.params.auto && isIuiuAvailable()) {
+      trackEvent('minigame_complete', {duel: Boolean(duel)})
+    }
     this.go(board, 'iris', {focusIn: {x: 320, y: 180}, focusOutFn: () => {
       if (duel) board.resumeDuel(events)
       else board.resume(events)

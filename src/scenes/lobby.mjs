@@ -4,6 +4,7 @@ import {clamp, easeInOut, rngFrom} from '../ui/util.mjs'
 import {PLAY_MINUTES, RULE_PILLS, cycleRule} from './select.mjs'
 import {saveNickname} from './title.mjs'
 import {isLoopbackOrigin} from '../net/p2p.mjs'
+import {openIuiuOverlay} from '../net/iuiu.mjs'
 
 const HOLD = 1.5
 const MODES = ['open', 'cpu', 'off']
@@ -73,8 +74,8 @@ export class LobbyScene {
   }
 
   async lanURL() {
-    // P2P 모드이거나 이미 외부 도메인/터널 주소로 접속했다면 현재 공개 초대 주소를 그대로 유지한다.
-    if (this.net?.mode === 'p2p' || !this.origin || !isLoopbackOrigin(this.origin)) {
+    // iuiu/P2P 모드이거나 이미 외부 도메인/터널 주소로 접속했다면 현재 공개 초대 주소를 그대로 유지한다.
+    if (this.net?.mode === 'iuiu' || this.net?.mode === 'p2p' || !this.origin || !isLoopbackOrigin(this.origin)) {
       this.notifyHost()
       return
     }
@@ -112,7 +113,10 @@ export class LobbyScene {
   note(msg) { this.message = msg; this.until = this.t + 2 }
 
   get isLocalP2P() { return this.net?.mode === 'p2p' && isLoopbackOrigin(this.url) }
-  get inviteLink() { return `${(this.url ?? '').replace(/\/$/, '')}/?join=${this.room.code}` }
+  get inviteLink() {
+    const base = (this.url ?? '').replace(/\/$/, '')
+    return this.net?.mode === 'iuiu' ? `${base}?room=${this.room.code}` : `${base}/?join=${this.room.code}`
+  }
 
   async copy() {
     const textToCopy = this.isLocalP2P ? this.room.code : this.inviteLink
@@ -294,6 +298,9 @@ export class LobbyScene {
       this.focus = next
     }
     if (input.anyPressed('a')) this.activate(this.focus)
+    if (this.net?.mode === 'iuiu' && globalThis.document && input.pressedKeys?.has?.('KeyV')) {
+      openIuiuOverlay('voice')
+    }
   }
 
   draw(g) {

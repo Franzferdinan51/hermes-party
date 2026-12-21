@@ -4,3 +4,9 @@ qa/
 __pycache__/
 *.pyc
 *.log
+dist/
+.env.iuiu
+.iuiu-dist/
+.agents/
+public/
+*.zip

@@ -376,12 +376,31 @@ export class Assets {
   constructor(base = '') { this.base = base; this.images = new Map(); this.json = new Map() }
   img(path) { return this.images.get(path) }
   loadImage(path) {
+    if (this.images.has(path)) return Promise.resolve(this.images.get(path))
     return new Promise(resolve => {
       const im = new Image()
       im.onload = () => { this.images.set(path, im); resolve(im) }
       im.onerror = () => { resolve(null) }
       im.src = this.base + path
     })
+  }
+  async loadAtlas(manifestPath) {
+    const atlas = await this.loadJson(manifestPath)
+    if (!atlas?.sheets?.length || !atlas?.frames) return false
+    const loaded = await Promise.all(atlas.sheets.map(s => this.loadImage(s)))
+    if (loaded.some(im => !im) || !globalThis.document?.createElement) return false
+    for (const [path, [si, x, y, w, h]] of Object.entries(atlas.frames)) {
+      const sheet = loaded[si]
+      if (!sheet) continue
+      const cv = document.createElement('canvas')
+      cv.width = w; cv.height = h
+      cv.src = path
+      const ctx = cv.getContext('2d')
+      ctx.imageSmoothingEnabled = false
+      ctx.drawImage(sheet, x, y, w, h, 0, 0, w, h)
+      this.images.set(path, cv)
+    }
+    return true
   }
   async loadAll(paths, onProgress) {
     let done = 0

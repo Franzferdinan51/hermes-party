@@ -1,0 +1,61 @@
+{
+  "$schema": "https://11i.xyz/schemas/iuiu-manifest.v1.json",
+  "name": "Hermes Party",
+  "shortName": "Hermes Party",
+  "tagline": "Mario Party DS-style 4P Olympus board game & 22 minigames — 1-link instant multiplayer!",
+  "description": "A Mario Party DS–style 4-player browser party board game set in the Olympus Colosseum! Pick from 35 pixel-art developer heroes, roll the dice across 56 board spaces packed with Item Shops, Lightning Traps, Green ? solo challenges, and Star Shrines, then battle through 22 unique minigames (4-Player, 1v3, 2v2, Battle, and Final Frenzy Duels) before the Theater Grand Finale.\n\nJump into a 1-link instant multiplayer room powered by iuiu Stateful Edge Rooms (up to 4 players, empty seats auto-fill with smart CPUs, automatic CPU takeover if anyone drops), compete on the global anti-cheat leaderboard, or play solo/local immediately with zero login wall. Includes a 100% original synthesized soundtrack & SFX.",
+  "controls": "Move: Arrow Keys / WASD · Confirm / Dice / Action: C, Enter, Space, Z, or Click · Back: X / Esc · Practice Minigame: P · Board Emotes: 1–4 · Lobby Voice/Chat: V",
+  "genre": "party",
+  "tags": [
+    "iuiu-jam",
+    "party",
+    "multiplayer",
+    "board-game",
+    "minigames"
+  ],
+  "orientation": "landscape",
+  "ageRating": "everyone",
+  "themeColor": "#191930",
+  "splashBgColor": "#0D0D24",
+  "assets": {
+    "icon": "tools/iuiu/store/icon.png",
+    "cover": "tools/iuiu/store/cover.png",
+    "localizedScreenshots": {
+      "en": {
+        "landscape": "tools/iuiu/store/en_landscape.png",
+        "portrait": "tools/iuiu/store/en_portrait.png"
+      },
+      "zh": {
+        "landscape": "tools/iuiu/store/zh_landscape.png",
+        "portrait": "tools/iuiu/store/zh_portrait.png"
+      }
+    },
+    "screenshots": [
+      "docs/images/04-roll-dice.jpg",
+      "docs/images/05-star-shrine.jpg",
+      "docs/images/06-how-to-play.jpg",
+      "docs/images/03-pick-character.jpg"
+    ]
+  },
+  "locales": {
+    "zh-CN": {
+      "name": "赫尔墨斯派对",
+      "shortName": "赫尔墨斯派对",
+      "tagline": "马里奥派对DS风格 4人奥林匹斯大富翁 & 22款小游戏 — 一键链接秒进联机！",
+      "description": "一款马里奥派对DS风格的4人浏览器派对桌游！在奥林匹斯斗兽场56格地图上掷骰子、逛道具店、布置陷阱、挑战绿问号事件、抢夺星星，每回合结束后畅玩22款原创多人小游戏（4人混战、1v3、2v2、大乱斗与终局决斗）。支持iuiu实时边缘房间一键联机、AI自动补位与掉线接管、全球防作弊排行榜，无需登录打开即玩。",
+      "controls": "方向键 / WASD 移动 · C / Enter / 空格 / 鼠标点击确认 · X / Esc 返回 · P 练习小游戏 · 1-4 发送表情"
+    }
+  },
+  "build": {
+    "dir": "./dist",
+    "entryFile": "index.html",
+    "uiMode": "hybrid",
+    "autoInjectSdk": true,
+    "detectedEngine": "canvas-2d"
+  },
+  "distribute": {
+    "channels": "all_enabled",
+    "runPreflight": true,
+    "autoDistribute": false
+  }
+}

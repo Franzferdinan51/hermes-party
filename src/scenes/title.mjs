@@ -2,8 +2,10 @@
 import {C, FONT, SEAT, POSE, MC_POSE, drawHost, text, button, drawRays, drawSparkles, gradient, halo, polygon, sweep} from '../ui/draw.mjs'
 import {PC_KEY_HELP} from '../ui/input.mjs'
 import {easeInOut, clamp} from '../ui/util.mjs'
+import {fetchLeaderboard, getAutoRoomCode, isIuiuAvailable, listPublicIuiuRooms, openIuiuOverlay} from '../net/iuiu.mjs'
 
 const MODES = ['CREATE ROOM', 'LOCAL PLAY', 'JOIN ROOM']
+const RANK_BTN = [516, 12, 112, 26]
 const left = i => 62 + i * 178
 const NICK_KEY = 'hermes-party:nickname'
 const ERRORS = {
@@ -60,13 +62,15 @@ export class TitleScene {
     }
     this.app.canvas?.addEventListener('pointermove', this.move)
     const params = new URLSearchParams(globalThis.location?.search)
-    const code = [params.get('join'), params.get('room')].find(value => /^[a-z0-9]{5}$/i.test(value ?? ''))
+    const codePat = isIuiuAvailable() ? /^[a-z0-9]{4,10}$/i : /^[a-z0-9]{5}$/i
+    const code = [params.get('join'), params.get('room'), params.get('iuiu_room'), getAutoRoomCode()]
+      .find(value => codePat.test(value ?? ''))
     if (code) {
       this.started = true
       this.logoT = 1
       this.cursor = 2
       this.openJoin(code.toUpperCase())
-      params.delete('join'); params.delete('room')
+      params.delete('join'); params.delete('room'); params.delete('iuiu_room')
       const query = params.toString()
       const path = location.pathname + (query ? `?${query}` : '') + location.hash
       globalThis.history?.replaceState?.(history.state, '', path)
@@ -115,10 +119,11 @@ export class TitleScene {
   }
 
   openCreate() {
-    if (!globalThis.document?.createElement) return void this.connect({nickname: savedNickname('Host')})
+    const iuiu = isIuiuAvailable()
+    if (!globalThis.document?.createElement) return void this.connect({nickname: savedNickname('Host'), mode: iuiu ? 'iuiu' : undefined})
     this.closing = false
-    const canLan = Boolean(!this.app.params?.p2p && this.app.hasServer)
-    let mode = 'p2p'
+    const canLan = Boolean(!iuiu && !this.app.params?.p2p && this.app.hasServer)
+    let mode = iuiu ? 'iuiu' : 'p2p'
     const d = this.dialog = document.createElement('dialog')
     d.setAttribute('aria-labelledby', 'create-title')
     d.style.cssText = `border:2px solid ${C.lilac};border-radius:6px;background:#121434;
@@ -145,7 +150,7 @@ export class TitleScene {
       #create-room output:not(:empty){padding-bottom:12px}
     </style><form id="create-room"><h2 id="create-title">CREATE ROOM</h2>
       ${canLan ? `<div class="tabs"><button type="button" class="tab on" data-mode="p2p">Online (Code)</button><button type="button" class="tab" data-mode="lan">LAN (Same Wi-Fi)</button></div>` : ''}
-      <p class="hint">Share the 5-character code — friends join from their own game anywhere.</p>
+      <p class="hint">${iuiu ? '1-link instant multiplayer — share your invite link and friends jump right in!' : 'Share the 5-character code — friends join from their own game anywhere.'}</p>
       <label>Nickname<input name="nickname" autofocus autocomplete="nickname" maxlength="16" placeholder="Your display name" required></label>
       <output role="status"></output><div class="act"><button type="button" data-cancel>Cancel</button><button type="submit">Create</button></div></form>`
     const form = d.querySelector('form')
@@ -191,9 +196,10 @@ export class TitleScene {
 
   openJoin(invite = '') {
     this.closing = false
-    const hasServer = Boolean(!this.app.params?.p2p && this.app.hasServer)
+    const iuiu = isIuiuAvailable()
+    const hasServer = Boolean(!iuiu && !this.app.params?.p2p && this.app.hasServer)
     const defaultLan = Boolean(invite && hasServer)
-    let mode = defaultLan ? 'lan' : 'p2p'
+    let mode = iuiu ? 'iuiu' : defaultLan ? 'lan' : 'p2p'
     const d = this.dialog = document.createElement('dialog')
     d.setAttribute('aria-labelledby', 'join-title')
     d.style.cssText = `border:2px solid ${C.lilac};border-radius:6px;background:#121434;
@@ -219,10 +225,17 @@ export class TitleScene {
       #join-room button:hover{border-color:${C.white}}
       #join-room output{display:block;color:${C.marble};font-size:14px;padding:2px 0 6px}
       #join-room output:not(:empty){padding-bottom:12px}
+      #join-room .pub{margin:0 0 12px}
+      #join-room .pub-h{font-size:12px;color:#A9AED6;margin:0 0 6px}
+      #join-room .pub-list{display:flex;flex-direction:column;gap:5px;max-height:112px;overflow:auto}
+      #join-room .pub-row{display:flex;justify-content:space-between;align-items:center;padding:7px 10px;
+        border:1px solid ${C.peri2};border-radius:4px;background:#1A1E48;color:${C.white};font:600 13px ${FONT};cursor:pointer}
+      #join-room .pub-row:hover{border-color:${C.green};background:#24295E}
+      #join-room .pub-code{font:700 13px ui-monospace,monospace;color:${C.gold}}
     </style><form id="join-room"><h2 id="join-title">JOIN ROOM</h2>
-      <div class="tabs"><button type="button" class="tab${mode === 'p2p' ? ' on' : ''}" data-mode="p2p">Online (Code)</button><button type="button" class="tab${mode === 'lan' ? ' on' : ''}" data-mode="lan">LAN (Same Wi-Fi)</button></div>
-      <div class="server-wrap"${mode === 'p2p' ? ' hidden' : ''}><label>Server URL<input name="server" inputmode="url" autocomplete="url"></label></div>
-      <label>Room Code<input name="code" autofocus maxlength="5" pattern="[A-Za-z0-9]{5}" placeholder="5 characters" autocapitalize="characters" style="text-transform:uppercase" required></label>
+      ${iuiu ? `<div class="pub"><div class="pub-h">LIVE PUBLIC ROOMS</div><div class="pub-list" data-pub>Checking open rooms…</div></div>` : `<div class="tabs"><button type="button" class="tab${mode === 'p2p' ? ' on' : ''}" data-mode="p2p">Online (Code)</button><button type="button" class="tab${mode === 'lan' ? ' on' : ''}" data-mode="lan">LAN (Same Wi-Fi)</button></div>`}
+      <div class="server-wrap"${mode !== 'lan' ? ' hidden' : ''}><label>Server URL<input name="server" inputmode="url" autocomplete="url"></label></div>
+      <label>Room Code<input name="code" autofocus maxlength="${iuiu ? 10 : 5}" pattern="[A-Za-z0-9]{${iuiu ? '4,10' : '5'}}" placeholder="${iuiu ? 'Room code (e.g. ABCDE)' : '5 characters'}" autocapitalize="characters" style="text-transform:uppercase" required></label>
       <label>Nickname<input name="nickname" autocomplete="nickname" maxlength="16" value="Guest" required></label>
       <output role="status"></output><div class="act"><button type="button" data-cancel>Cancel</button><button type="submit">Join</button></div></form>`
     const form = d.querySelector('form')
@@ -257,8 +270,40 @@ export class TitleScene {
       }
       saveNickname(cleanName)
       const payload = {url: location.origin, code: cleanCode, nickname: cleanName}
-      if (this.app.hasServer) payload.mode = 'p2p'
+      if (iuiu) payload.mode = 'iuiu'
+      else if (this.app.hasServer) payload.mode = 'p2p'
       this.connect(payload)
+    }
+    if (iuiu) {
+      const pubBox = d.querySelector('[data-pub]')
+      listPublicIuiuRooms().then(rooms => {
+        if (!pubBox || this.dialog !== d) return
+        if (!rooms.length) {
+          pubBox.innerHTML = `<span style="color:#9BA2CC;font-size:12px">No open rooms right now — create one or enter a friend's code!</span>`
+          return
+        }
+        pubBox.innerHTML = ''
+        for (const r of rooms) {
+          const btn = document.createElement('button')
+          btn.type = 'button'
+          btn.className = 'pub-row'
+          const label = document.createElement('span')
+          label.textContent = `${String(r.name || 'Party Room').slice(0, 20)} (${r.playerCount}/${r.maxPlayers || 4})`
+          const codeEl = document.createElement('span')
+          codeEl.className = 'pub-code'
+          codeEl.textContent = String(r.roomCode)
+          btn.append(label, codeEl)
+          btn.onclick = () => {
+            form.elements.code.value = String(r.roomCode).toUpperCase()
+            const nick = form.elements.nickname.value.trim() || savedNickname('Guest')
+            saveNickname(nick)
+            this.connect({code: String(r.roomCode).toUpperCase(), nickname: nick, mode: 'iuiu'})
+          }
+          pubBox.append(btn)
+        }
+      }).catch(() => {
+        if (pubBox && this.dialog === d) pubBox.textContent = ''
+      })
     }
     // 초대 링크로 들어오면 타이틀 대신 대화창에서 첫 입력을 받는다.
     const interact = e => {
@@ -281,6 +326,65 @@ export class TitleScene {
       form.elements.nickname.focus()
       form.elements.nickname.select()
     }
+  }
+
+  openLeaderboard() {
+    if (openIuiuOverlay('leaderboard')) return
+    if (!globalThis.document?.createElement) return
+    this.closing = false
+    const d = this.dialog = document.createElement('dialog')
+    d.setAttribute('aria-labelledby', 'lb-title')
+    d.style.cssText = `border:2px solid ${C.gold};border-radius:6px;background:#121434;
+      color:${C.white};font:600 15px ${FONT};width:min(400px,86vw);padding:20px;max-height:80vh;opacity:0`
+    d.innerHTML = `<style>
+      dialog::backdrop{background:transparent}
+      #lb-title{font-size:21px;margin:0 0 12px;border-left:4px solid ${C.gold};padding-left:10px;color:#FFE688}
+      .lb-list{display:flex;flex-direction:column;gap:6px;margin:0 0 14px;max-height:220px;overflow:auto}
+      .lb-row{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-radius:4px;background:#1A1E48;font-size:14px}
+      .lb-row.me{border:1px solid ${C.green};background:#202B5A}
+      .lb-rank{color:${C.gold};font-weight:900;width:30px}
+      .lb-name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 8px}
+      .lb-score{font:800 14px ui-monospace,monospace;color:${C.marble}}
+      .lb-close{width:100%;padding:10px;border:2px solid ${C.peri};border-radius:4px;background:#202450;color:${C.white};font:700 15px ${FONT};cursor:pointer}
+      .lb-close:hover{border-color:${C.white}}
+    </style><h2 id="lb-title">OLYMPUS TOP SCORES</h2><div class="lb-list" data-lb>Loading global leaderboard…</div>
+    <button type="button" class="lb-close" data-cancel>Close</button>`
+    d.onpointerdown = e => e.stopPropagation()
+    d.onkeydown = e => {
+      e.stopPropagation()
+      if (!e.isComposing && e.keyCode !== 229 && ['KeyX', 'Escape', 'Enter'].includes(e.code)) this.closeDialog()
+    }
+    d.oncancel = e => { e.preventDefault(); this.closeDialog() }
+    d.querySelector('[data-cancel]').onclick = () => this.closeDialog()
+    document.body.append(d)
+    d.showModal()
+    const box = d.querySelector('[data-lb]')
+    fetchLeaderboard(10).then(res => {
+      if (!box || this.dialog !== d) return
+      const rows = res?.entries ?? []
+      if (!rows.length) {
+        box.innerHTML = `<div style="color:#B6BCE0;font-size:13px;padding:8px 0">No champions yet — finish a match to claim #1!</div>`
+        return
+      }
+      box.innerHTML = ''
+      for (const e of rows) {
+        const row = document.createElement('div')
+        row.className = `lb-row${e.isCurrentPlayer ? ' me' : ''}`
+        const rk = document.createElement('span'); rk.className = 'lb-rank'; rk.textContent = `#${e.rank}`
+        const nm = document.createElement('span'); nm.className = 'lb-name'; nm.textContent = e.displayName || 'Player'
+        const sc = document.createElement('span'); sc.className = 'lb-score'; sc.textContent = Number(e.score || 0).toLocaleString()
+        row.append(rk, nm, sc)
+        box.append(row)
+      }
+    }).catch(() => {
+      if (box && this.dialog === d) box.textContent = 'Could not reach leaderboard right now.'
+    })
+  }
+
+  hitRank(p) {
+    if (!isIuiuAvailable()) return false
+    const [x, y, w, h] = RANK_BTN
+    return p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h
   }
 
   update(dt) {
@@ -310,6 +414,10 @@ export class TitleScene {
     if (this.leaving) return
     const [tap] = inp.takeTaps()
     if (tap) {
+      if (this.hitRank(tap)) {
+        this.app.audio.sfx('menu_ok')
+        return this.openLeaderboard()
+      }
       const hit = this.hit(tap)
       if (hit < 0) return
       this.cursor = hit
@@ -376,6 +484,9 @@ export class TitleScene {
       g.restore()
       if (this.leaving && this.cursor === 0) {
         text(g, 'Connecting…', 320, 317 - 6 * k, {...style, size: 16, align: 'center', alpha: (1 - k) ** 3})
+      }
+      if (isIuiuAvailable() && !this.leaving) {
+        button(g, ...RANK_BTN, 'TOP SCORES', {t, r: 4, size: 11, color: C.gold, active: false})
       }
     }
     if (this.dialog) {

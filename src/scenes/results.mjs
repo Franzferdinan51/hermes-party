@@ -5,6 +5,7 @@ import {C, SEAT, POSE, MC_POSE, drawHost, text, starIcon, coinIcon, rankMedal, c
   gradient, halo, polygon, wings, rect, ordinal} from '../ui/draw.mjs'
 import {Anim, pop} from '../ui/widgets.mjs'
 import {Co, clamp, lerp, easeInOut, easeOut, easeOutBack, easeOutBounce} from '../ui/util.mjs'
+import {isIuiuAvailable, submitMatchScore} from '../net/iuiu.mjs'
 
 const INTRO = 3.0, CATEGORY = 1.05, REVEAL = 2.15, FLIGHT = 2.37, LAND = 3.10, SWAP = 3.55, AWARD_TIME = 5.55
 const STAMP = 0.72, FALL = 0.82, MOVE = 0.68
@@ -89,6 +90,32 @@ export class ResultsScene {
     this.rows = this.app.hp.standings = rows.map(r => ({...r, name: this.board.nameOf(r.id)}))
   }
 
+  submitGlobalScore() {
+    if (this.scoreSubmitted || !isIuiuAvailable() || this.app.params?.auto) return
+    this.scoreSubmitted = true
+    const netSeat = this.app.net?.inRoom ? this.app.net.seat : null
+    const humanIds = new Set(this.board.players.filter(p => !p.cpu).map(p => p.id))
+    let row = null
+    if (netSeat !== null && netSeat !== undefined) {
+      const p = this.board.players.find(pl => pl.seat === netSeat)
+      if (p) row = this.rows.find(r => r.id === p.id) ?? null
+    }
+    if (!row) row = this.rows.find(r => humanIds.has(r.id)) ?? this.rows[0]
+    if (!row) return
+    const stats = this.result?.stats?.[row.id] ?? {}
+    submitMatchScore({
+      stars: row.stars,
+      coins: row.coins,
+      rank: row.rank,
+      minigamesWon: stats.minigamesWon ?? 0,
+      turns: this.board.rounds,
+      mode: this.app.net?.mode ?? 'local',
+      character: row.id,
+    }).then(res => {
+      if (res?.accepted) this.globalScore = res
+    }).catch(() => {})
+  }
+
   // Co는 큰 dt가 여러 대기 구간을 넘으면 남은 시간을 음수로 넘긴다.
   // 기준점을 실제 큐의 시각에 두어 효과음, 애니메이션, 점수 반영이 늘 함께 움직인다.
   get cueTime() { return this.t + this.co.wait }
@@ -130,6 +157,7 @@ export class ResultsScene {
     this.crownStart = this.t
     app.audio.bgm('results')
     app.audio.jingle('game_end')
+    this.submitGlobalScore()
     yield 2.4
     this.stage = app.hp.stage = 'menu'
     this.menuAnim = new Anim()
@@ -542,6 +570,12 @@ export class ResultsScene {
         {...center, size: 24, color: '#FFE688', maxWidth: 333})
       text(g, joint ? 'Shared victory!' : `${rows[0].name} wins!`, 320, 83, {...center, size: 18, outline: C.deep, maxWidth: 332})
     })
+    if (this.globalScore) {
+      const gs = this.globalScore
+      const label = gs.rank ? `GLOBAL #${gs.rank} · ${gs.score.toLocaleString()} PTS` : `SCORE ${gs.score.toLocaleString()} SAVED`
+      pill(g, 456, 12, 172, 24, {top: '#2A2F72', bottom: C.deep, border: C.gold, gloss: true})
+      text(g, label, 542, 28, {...center, size: 11, color: '#FFE688', maxWidth: 160})
+    }
   }
 
   drawCrown(g, x, y) {

@@ -60,7 +60,7 @@ export class RoomManager {
     if (!name) return error(peer, 'INVALID_NICKNAME')
     let room
     if (msg.type === 'create_room') {
-      const preferred = typeof msg.code === 'string' && /^[A-Z0-9]{5}$/.test(msg.code.trim().toUpperCase())
+      const preferred = typeof msg.code === 'string' && /^[A-Z0-9]{4,10}$/.test(msg.code.trim().toUpperCase())
         ? msg.code.trim().toUpperCase() : null
       let code = preferred && !this.rooms.has(preferred) ? preferred : null
       while (!code || this.rooms.has(code)) code = generateRoomCode()
