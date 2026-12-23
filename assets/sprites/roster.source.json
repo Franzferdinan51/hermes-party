@@ -261,5 +261,14 @@
    "display": "Konstantin Khlopkov",
    "twitter": null
   }
+ ],
+ "tier3_agents": [
+  {
+   "login": "juno",
+   "display": "Juno",
+   "role": "AI agent - black duck in a suit, Duckets' fleet",
+   "twitter": null,
+   "avatar": null
+  }
  ]
 }
